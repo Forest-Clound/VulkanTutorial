@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_implementing_the_late_update">Implementing the Late Update</a></li><li data-level="1"><a href="#_persistent_mapping_for_low_latency">Persistent Mapping for Low Latency</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Late Latching is a powerful optimization that minimizes "swim" by updating view and projection matrices at the last possible moment before GPU submission. To implement this in our <code>simple_game_engine</code>, we modify the <code>Render</code> loop in <code>renderer_rendering.cpp</code>. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/renderer_rendering.cpp">renderer_rendering.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_late_update"><a class="anchor" href="#_implementing_the_late_update"></a>Implementing the Late Update</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we need to delay the final UBO update until just before the <code>vkCmdDraw</code> calls. This involves using <strong>Timeline Semaphores</strong> to gate our command buffer submission until the last-second matrices are ready.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// Retrieve the ABSOLUTE LATEST view poses from OpenXR</span>
+        <span class="hljs-comment">// Note: This happens AFTER we've already waited on the frame fence</span>
+        <span class="hljs-keyword">auto</span> latestPoses = xrContext.getLatestViewPoses();
+
+        <span class="hljs-comment">// Directly update the mapped UBO memory for each eye</span>
+        <span class="hljs-comment">// Since we use persistent mapping (vk::MemoryPropertyFlagBits::eHostVisible),</span>
+        <span class="hljs-comment">// we can write directly to the GPU-resident buffers.</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> eye = <span class="hljs-number">0</span>; eye &lt; <span class="hljs-number">2</span>; ++eye) {
+            updateUniformBuffer(currentFrame, eye, &amp;latestPoses[eye]);
+        }
+
+        <span class="hljs-comment">// Use Timeline Semaphores to signal that the late update is finished</span>
+        vk::TimelineSemaphoreSubmitInfo timelineInfo{
+            .signalSemaphoreValueCount = <span class="hljs-number">1</span>,
+            .pSignalSemaphoreValues = &amp;currentFrameValue
+        };
+
+        <span class="hljs-comment">// Gate the graphics queue submission</span>
+        <span class="hljs-comment">// The GPU will wait for 'currentFrameValue' before executing</span>
+        graphicsQueue.submit(submitInfo);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_persistent_mapping_for_low_latency"><a class="anchor" href="#_persistent_mapping_for_low_latency"></a>Persistent Mapping for Low Latency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Renderer::createUniformBuffers</code>, we ensure our buffers are mapped once and held open for the lifetime of the renderer, avoiding the overhead of per-frame mapping.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createUniformBuffers</span><span class="hljs-params">(Entity* entity)</span> </span>{
+    <span class="hljs-comment">// ... create vk::raii::Buffer ...</span>
+
+    <span class="hljs-comment">// NEW: Persistently map the buffer for last-second updates</span>
+    <span class="hljs-comment">// entityRes.uniformBuffersMapped is a void* array for each frame-in-flight</span>
+    entityRes.uniformBuffersMapped[i] = entityRes.uniformBuffersAllocation[i]-&gt;<span class="hljs-built_in">map</span>(<span class="hljs-number">0</span>, VK_WHOLE_SIZE);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By moving the <code>updateUniformBuffer</code> call to the very end of the <code>Render</code> function (just before submission), we ensure that the GPU receives the most accurate head-tracking data possible. This reduces the "perceived latency" (Motion-to-Photon) from the time we recorded the frame to the time it’s actually scanned out to the headset’s display.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_implementation.html" class="xref page">Previous</a> | <a href="../07_Action_Spaces_Input/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

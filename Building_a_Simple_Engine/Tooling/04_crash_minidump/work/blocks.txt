@@ -1,0 +1,87 @@
+b001 h1       L10    | Tooling: Crash Handling and GPU Crash Dumps
+b002 h2       L12    | Crash Handling in Vulkan Applications
+b003 p        L14    | Even with thorough testing and debugging, crashes can still occur in production environments. When they do, having robust crash handling mechanisms can help you diagnose and fix issues quickly. This chapter focuses on practical GPU crash diagnostics (e.g., NVIDIA Nsight Aftermath, AMD Radeon GPU Detective) and clarifies the role and limitations of OS process minidumps, which usually lack GPU state and are rarely sufficient to root-cause graphics/device-lost issues on their own.
+b004 h3       L16    | Understanding Crashes in Vulkan Applications
+b005 p        L18    | Vulkan applications can crash for various reasons:
+b006 li       L20    | **API Usage Errors**: Incorrect use of the Vulkan API that validation layers would catch in debug builds
+b007 li       L21    | **Driver Bugs**: Issues in the GPU driver that may only manifest with specific hardware or workloads
+b008 li       L22    | **Resource Management Issues**: Memory leaks, double frees, or accessing destroyed resources
+b009 li       L23    | **Shader Errors**: Runtime errors in shaders that cause the GPU to hang
+b010 li       L24    | **System-Level Issues**: Out of memory conditions, system instability, etc.
+b011 p        L26    | Let’s explore how to handle these crashes and gather diagnostic information.
+b012 h3       L28    | Implementing Basic Crash Handling
+b013 p        L30    | First, let’s implement a basic crash handler that can catch unhandled exceptions and segmentation faults:
+b014 code cpp      L33    (152 lines, kept as is)
+b015 h3       L187   | GPU Crash Diagnostics (Vulkan)
+b016 p        L189   | While OS process minidumps capture CPU-side state, GPU crashes (device lost, TDRs, hangs) require GPU-specific crash dumps to be actionable. In practice, you’ll want to integrate vendor tooling that can record GPU execution state around the fault.
+b017 h4       L191   | NVIDIA: Nsight Aftermath (Vulkan)
+b018 p        L193   | Overview:
+b019 li       L195   | Collects GPU crash dumps with information about the last executed draw/dispatch, bound pipeline/shaders, markers, and resource identifiers.
+b020 li       L196   | Works alongside your Vulkan app; you analyze dumps with NVIDIA tools to pinpoint the failing work and shader.
+b021 p        L198   | Practical steps:
+b022 li       L200   | Enable object names and labels
+b023 li       L201   | Use VK_EXT_debug_utils to name pipelines, shaders, images, buffers, and to insert command buffer labels for major passes and draw/dispatch groups. These names surface in crash reports and greatly aid triage.
+b024 li       L202   | Add frame/work markers
+b025 li       L203   | Insert meaningful labels before/after critical rendering phases. If available on your target, also use vendor checkpoint/marker extensions (e.g., VK_NV_device_diagnostic_checkpoints) to provide fine-grained breadcrumbs.
+b026 li       L204   | Build shaders with unique IDs and optional debug info
+b027 li       L205   | Ensure each pipeline/shader can be correlated (e.g., include a stable hash/UUID in your pipeline cache and application logs). Keep the mapping from IDs to source for analysis.
+b028 li       L206   | Initialize and enable GPU crash dumps
+b029 li       L207   | Integrate the Nsight Aftermath Vulkan SDK per NVIDIA’s documentation. Register a callback to receive crash dump data, write it to disk, and include your marker string table for symbolication.
+b030 li       L208   | Handle device loss
+b031 li       L209   | On VK_ERROR_DEVICE_LOST (or Windows TDR), flush any in-memory marker logs, persist the crash dump, and then terminate cleanly. Attempting to continue rendering is undefined.
+b032 p        L211   | References: NVIDIA Nsight Aftermath SDK and documentation.
+b033 h4       L213   | AMD: Radeon GPU Detective (RGD)
+b034 li       L215   | AMD provides tools to capture and analyze GPU crash information on RDNA hardware. Similar principles apply: enable object names, label command buffers, and preserve pipeline/shader identifiers so RGD can point back to your content.
+b035 li       L216   | See AMD Radeon GPU Detective and related documentation for Vulkan integration and analysis workflows.
+b036 h4       L218   | Vendor-agnostic groundwork that helps all tools
+b037 li       L220   | Name everything via VK_EXT_debug_utils.
+b038 li       L221   | Insert command buffer labels at meaningful boundaries (frame, pass, material batch, etc.).
+b039 li       L222   | Persist build/version, driver, Vulkan API/UUID, and pipeline cache UUID in your logs and crash artifacts.
+b040 li       L223   | Implement robust device lost handling: stop submitting, free/teardown safely, write artifacts, exit.
+b041 h3       L225   | Generating Minidumps
+b042 p        L227   | Use OS process minidumps to capture CPU-side call stacks, threads, and memory snapshots at the time of a crash. For graphics issues and device loss, they rarely contain the GPU execution state you need—treat minidumps as a complement to GPU crash dumps, not a replacement.
+b043 p        L229   | Below is a brief outline for generating minidumps with platform APIs (useful for correlating CPU context with a GPU crash):
+b044 code cpp      L232   (113 lines, kept as is)
+b045 h3       L347   | Analyzing Minidumps
+b046 p        L349   | Minidumps are best used to understand CPU-side state around a crash (e.g., which thread faulted, call stacks leading to vkQueueSubmit/vkQueuePresent, allocator misuse) and to correlate with a GPU crash dump from vendor tools. Here’s a brief workflow on different platforms:
+b047 h4       L351   | Windows
+b048 p        L353   | On Windows, you can use Visual Studio or WinDbg to analyze minidumps:
+b049 li       L355   | **Visual Studio**:
+b050 li       L356   | Open Visual Studio
+b051 li       L357   | Go to File > Open > File and select the .dmp file
+b052 li       L358   | Visual Studio will load the minidump and show the call stack at the time of the crash
+b053 li       L359   | **WinDbg**:
+b054 li       L360   | Open WinDbg
+b055 li       L361   | Open the minidump file
+b056 li       L362   | Use commands like `.ecxr` to examine the exception context record
+b057 li       L363   | Use `k` to view the call stack
+b058 h4       L365   | Linux and macOS
+b059 p        L367   | On Linux and macOS, you can use tools like GDB or LLDB to analyze minidumps generated by Google Breakpad:
+b060 li       L369   | **Using minidump_stackwalk** (part of Google Breakpad): `minidump_stackwalk minidump_file.dmp /path/to/symbols > stacktrace.txt`
+b061 li       L370   | **Using GDB**: `gdb /path/to/executable (gdb) core-file /path/to/minidump (gdb) bt`
+b062 h3       L372   | Vulkan-Specific Crash Information
+b063 p        L374   | For Vulkan applications, it’s helpful to include additional information in your crash reports:
+b064 code cpp      L377   (39 lines, kept as is)
+b065 h3       L418   | Integrating with Telemetry Systems
+b066 p        L420   | For production applications, you might want to automatically upload crash reports to a telemetry system for analysis:
+b067 code cpp      L423   (76 lines, kept as is)
+b068 h3       L501   | Best Practices for Crash Handling (Vulkan/GPU-focused)
+b069 p        L503   | To make crash data actionable for graphics issues, prefer these concrete steps:
+b070 li       L505   | Name and label aggressively
+b071 li       L506   | Use VK_EXT_debug_utils to name all objects and insert command buffer labels at pass/material boundaries and before large draw/dispatch batches. Persist a small in-memory ring buffer of recent labels for inclusion in crash artifacts.
+b072 li       L507   | Prepare for device loss
+b073 li       L508   | Implement a central handler for VK_ERROR_DEVICE_LOST. Stop submitting work, flush logs/markers, request vendor GPU crash dump data, and exit. Avoid attempting recovery in the same process unless you have a robust reinitialization path.
+b074 li       L509   | Capture GPU crash dumps on supported hardware
+b075 li       L510   | Integrate NVIDIA Nsight Aftermath and/or AMD RGD depending on your target audience. Ship with crash dumps enabled in development/beta builds; provide a toggle for users.
+b076 li       L511   | Make builds symbol-friendly
+b077 li       L512   | Keep a mapping from pipeline/shader hashes to source/IR/SPIR-V and build IDs. Enable shader debug info where feasible for diagnosis builds.
+b078 li       L513   | Record environment info
+b079 li       L514   | Log driver version, Vulkan version, GPU name/PCI ID, pipeline cache UUID, app build/version, and relevant feature toggles. Include this alongside minidumps and GPU crash dumps.
+b080 li       L515   | Reproduce deterministically
+b081 li       L516   | Provide a way to disable background variability (e.g., async streaming) and to replay a captured sequence of commands/scenes to reproduce the crash locally.
+b082 li       L517   | Respect privacy and distribution concerns
+b083 li       L518   | Clearly document what crash data is collected (minidumps, GPU crash dumps, logs) and require opt‑in for uploads. Strip user-identifiable data.
+b084 h3       L520   | Conclusion
+b085 p        L522   | Robust crash handling is essential for maintaining a high-quality Vulkan application. Combine vendor GPU crash dumps (Aftermath, RGD, etc.) with CPU-side minidumps and thorough logging to quickly diagnose and fix issues in production. Treat minidumps as complementary context; the actionable details for graphics faults typically come from GPU crash dump tooling.
+b086 p        L524   | In the next section, we’ll explore Vulkan extensions for robustness, which can reduce undefined behavior and help prevent crashes in the first place.
+b087 p        L526   | [Previous: Debugging with VK_KHR_debug_utils and RenderDoc](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Tooling/03_debugging_and_renderdoc.html) \| [Next: Vulkan Extensions for Robustness](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Tooling/05_extensions.html)

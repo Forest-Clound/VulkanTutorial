@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loading Models :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Loading Models</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_library">Library</a></li><li data-level="1"><a href="#_updating_the_fragment_shader">Updating the fragment shader</a></li><li data-level="1"><a href="#_sample_mesh">Sample mesh</a></li><li data-level="1"><a href="#_loading_vertices_and_indices">Loading vertices and indices</a></li><li data-level="1"><a href="#_vertex_deduplication">Vertex deduplication</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Your program is now ready to render textured 3D meshes, but the current geometry in the <code>vertices</code> and <code>indices</code> arrays is not very interesting yet.
+In this chapter, we’re going to extend the program to load the vertices and indices from an actual model file to make the graphics card actually do some work.</p>
+</div>
+<div class="paragraph">
+<p>Many graphics API tutorials have the reader write their own OBJ loader in a chapter like this.
+The problem with this is that any remotely interesting 3D application will soon require features that are not supported by this file format, like skeletal animation.
+We <em>will</em> load mesh data from an OBJ model in this chapter, but we’ll focus more on integrating the mesh data with the program itself rather than the details of loading it from a file.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_library"><a class="anchor" href="#_library"></a>Library</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We will use the <a href="https://github.com/syoyo/tinyobjloader">tinyobjloader</a> library to load vertices and faces from an OBJ file.
+It’s fast and it’s easy to integrate because it’s a single file library like stb_image.
+This was mentioned in the <a href="02_Build_and_development_environment.html" class="xref page">Build and development environment</a> chapter and should be part of the dependencies for this portion of the tutorial.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_fragment_shader"><a class="anchor" href="#_updating_the_fragment_shader"></a>Updating the fragment shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Back in the <a href="06_Texture_mapping/02_Combined_image_sampler.html" class="xref page">combined image sampler chapter</a>, we multiplied the sampled texture color by the interpolated per-vertex color to demonstrate that both were being combined:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(vertIn.fragColor * texture.Sample(vertIn.fragTexCoord).rgb, <span class="hljs-number">1.0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The model we’re about to load has its lighting baked directly into its texture and doesn’t set any meaningful per-vertex color, so that multiplication would just tint the model an unwanted color. Change the fragment shader’s <code>fragMain</code> back to sampling the texture directly, with no per-vertex color involved:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-keyword">return</span> texture.Sample(vertIn.fragTexCoord);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you skip this step, the model will render with visibly wrong colors once you get to the end of this chapter.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_sample_mesh"><a class="anchor" href="#_sample_mesh"></a>Sample mesh</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we won’t be enabling lighting yet, so it helps to use a sample model that has lighting baked into the texture.
+An easy way to find such models is to look for 3D scans on <a href="https://sketchfab.com/">Sketchfab</a>.
+Many of the models on that site are available in OBJ format with a permissive license.</p>
+</div>
+<div class="paragraph">
+<p>For this tutorial, I’ve decided to go with the <a href="https://sketchfab.com/3d-models/viking-room-a49f1b8e4f5c4ecf9e1fe7d81915ad38">Viking room</a> model by <a href="https://sketchfab.com/nigelgoh">nigelgoh</a> (<a href="https://web.archive.org/web/20200428202538/https://sketchfab.com/3d-models/viking-room-a49f1b8e4f5c4ecf9e1fe7d81915ad38">CC BY 4.0</a>).
+I tweaked the size and orientation of the model to use it as a drop-in replacement for the current geometry:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="_attachments/assets/viking_room.obj" class="xref attachment">viking_room.obj</a></p>
+</li>
+<li>
+<p><a href="_attachments/assets/viking_room.png" class="xref attachment">viking_room.png</a></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Feel free to use your own model, but make sure that it only consists of one material and that is has dimensions of about 1.5 x 1.5 x 1.5 units.
+If it is larger than that, then you’ll have to change the view matrix.
+Put the model file in a new <code>models</code> directory next to <code>shaders</code> and <code>textures</code>, and put the texture image in the <code>textures</code> directory.</p>
+</div>
+<div class="paragraph">
+<p>Put two new configuration variables in your program to define the model and texture paths:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> WIDTH                = <span class="hljs-number">800</span>;
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HEIGHT               = <span class="hljs-number">600</span>;
+<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>  MODEL_PATH           = <span class="hljs-string">"models/viking_room.obj"</span>;
+<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>  TEXTURE_PATH         = <span class="hljs-string">"textures/viking_room.png"</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And update <code>createTextureImage</code> to use this path variable:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">stbi_uc* pixels = stbi_load(TEXTURE_PATH.c_str(), &amp;texWidth, &amp;texHeight, &amp;texChannels, STBI_rgb_alpha);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_loading_vertices_and_indices"><a class="anchor" href="#_loading_vertices_and_indices"></a>Loading vertices and indices</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’re going to load the vertices and indices from the model file now, so you should remove the global <code>vertices</code> and <code>indices</code> arrays now.
+Replace them with non-const containers as class members:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt;    vertices;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;  indices;
+vk::raii::Buffer       vertexBuffer       = <span class="hljs-literal">nullptr</span>;
+vk::raii::DeviceMemory vertexBufferMemory = <span class="hljs-literal">nullptr</span>;
+vk::raii::Buffer       indexBuffer        = <span class="hljs-literal">nullptr</span>;
+vk::raii::DeviceMemory indexBufferMemory  = <span class="hljs-literal">nullptr</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You should change the type of the indices from <code>uint16_t</code> to <code>uint32_t</code>, because there are going to be a lot more vertices than 65535.
+The somewhat complex construction <code>vk::IndexTypeValue&lt;decltype(indices)::value_type&gt;::value</code> automatically gets you the indices' type.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">commandBuffer.bindIndexBuffer(*indexBuffer, <span class="hljs-number">0</span>, vk::IndexTypeValue&lt;<span class="hljs-keyword">decltype</span>(indices)::value_type&gt;::value);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The tinyobjloader library is included in the same way as STB libraries.
+Include the <code>tiny_obj_loader.h</code> file and make sure to define <code>TINYOBJLOADER_IMPLEMENTATION</code> in one source file to include the function bodies and avoid linker errors:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> TINYOBJLOADER_IMPLEMENTATION</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;tiny_obj_loader.h&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’re now going to write a <code>loadModel</code> function that uses this library to populate the <code>vertices</code> and <code>indices</code> containers with the vertex data from the mesh.
+It should be called somewhere before the vertex and index buffers are created:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    loadModel();
+    createVertexBuffer();
+    createIndexBuffer();
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">loadModel</span><span class="hljs-params">()</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A model is loaded into the library’s data structures by calling the <code>tinyobj::LoadObj</code> function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">loadModel</span><span class="hljs-params">()</span>
+</span>{
+		tinyobj::<span class="hljs-keyword">attrib_t</span>                attrib;
+		<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;tinyobj::<span class="hljs-keyword">shape_t</span>&gt;    shapes;
+		<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;tinyobj::<span class="hljs-keyword">material_t</span>&gt; materials;
+		<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>                      warn, err;
+
+		<span class="hljs-keyword">if</span> (!tinyobj::LoadObj(&amp;attrib, &amp;shapes, &amp;materials, &amp;warn, &amp;err, MODEL_PATH.c_str()))
+		{
+			<span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(warn + err);
+		}
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>An OBJ file consists of positions, normals, texture coordinates and faces.
+Faces consist of an arbitrary amount of vertices, where each vertex refers to a position, normal and/or texture coordinate by index.
+This makes it possible to not just reuse entire vertices, but also individual attributes.</p>
+</div>
+<div class="paragraph">
+<p>The <code>attrib</code> container holds all of the positions, normals and texture coordinates in its <code>attrib.vertices</code>, <code>attrib.normals</code> and <code>attrib.texcoords</code> vectors.
+The <code>shapes</code> container contains all of the separate objects and their faces.
+Each face consists of an array of vertices, and each vertex contains the indices of the position, normal and texture coordinate attributes.
+OBJ models can also define a material and texture per face, but we will be ignoring those.</p>
+</div>
+<div class="paragraph">
+<p>The <code>err</code> string contains errors and the <code>warn</code> string contains warnings that occurred while loading the file, like a missing material definition.
+Loading only really failed if the <code>LoadObj</code> function returns <code>false</code>.
+As mentioned above, faces in OBJ files can actually contain an arbitrary number of vertices, whereas our application can only render triangles.
+Luckily the <code>LoadObj</code> has an optional parameter to automatically triangulate such faces, which is enabled by default.</p>
+</div>
+<div class="paragraph">
+<p>We’re going to combine all of the faces in the file into a single model, so just iterate over all of the shapes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; shape : shapes)
+{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The triangulation feature has already made sure that there are three vertices per face, so we can now directly iterate over the vertices and dump them straight into our <code>vertices</code> vector:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; shape : shapes)
+{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; index : shape.mesh.indices)
+    {
+        Vertex vertex{};
+
+        vertices.push_back(vertex);
+        indices.push_back(indices.size());
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For simplicity, we will assume that every vertex is unique for now, hence the simple auto-increment indices.
+The <code>index</code> variable is of type <code>tinyobj::index_t</code>, which contains the <code>vertex_index</code>, <code>normal_index</code> and <code>texcoord_index</code> members.
+We need to use these indices to look up the actual vertex attributes in the <code>attrib</code> arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vertex.pos = {
+    attrib.vertices[<span class="hljs-number">3</span> * index.vertex_index + <span class="hljs-number">0</span>],
+    attrib.vertices[<span class="hljs-number">3</span> * index.vertex_index + <span class="hljs-number">1</span>],
+    attrib.vertices[<span class="hljs-number">3</span> * index.vertex_index + <span class="hljs-number">2</span>]
+};
+
+vertex.texCoord = {
+    attrib.texcoords[<span class="hljs-number">2</span> * index.texcoord_index + <span class="hljs-number">0</span>],
+    attrib.texcoords[<span class="hljs-number">2</span> * index.texcoord_index + <span class="hljs-number">1</span>]
+};
+
+vertex.color = {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Unfortunately the <code>attrib.vertices</code> array is an array of <code>float</code> values instead of something like <code>glm::vec3</code>, so you need to multiply the index by <code>3</code>.
+Similarly, there are two texture coordinate components per entry.
+The offsets of <code>0</code>, <code>1</code> and <code>2</code> are used to access the X, Y and Z components, or the U and V components in the case of texture coordinates.</p>
+</div>
+<div class="paragraph">
+<p>Run your program now and you should see something like the following:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/inverted_texture_coordinates.png" alt="inverted texture coordinates">
+</div>
+</div>
+<div class="paragraph">
+<p>Great, the geometry looks correct, but what’s going on with the texture?
+The OBJ format assumes a coordinate system where a vertical coordinate of <code>0</code> means the bottom of the image, however we’ve uploaded our image into Vulkan in a top to bottom orientation where <code>0</code> means the top of the image.
+Solve this by flipping the vertical component of the texture coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vertex.texCoord = {
+    attrib.texcoords[<span class="hljs-number">2</span> * index.texcoord_index + <span class="hljs-number">0</span>],
+    <span class="hljs-number">1.0f</span> - attrib.texcoords[<span class="hljs-number">2</span> * index.texcoord_index + <span class="hljs-number">1</span>]
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>When you run your program again, you should now see the correct result:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/drawing_model.png" alt="drawing model">
+</div>
+</div>
+<div class="paragraph">
+<p>All that hard work is finally beginning to pay off with a demo like this!</p>
+</div>
+<div class="quoteblock">
+<blockquote>
+<div class="paragraph">
+<p>As the model rotates you may notice that the rear (backside of the walls) looks a bit funny.
+This is normal and is simply because the model is not really designed to be viewed from that side.</p>
+</div>
+</blockquote>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vertex_deduplication"><a class="anchor" href="#_vertex_deduplication"></a>Vertex deduplication</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Unfortunately, we’re not really taking advantage of the index buffer yet.
+The <code>vertices</code> vector contains a lot of duplicated vertex data, because many vertices are included in multiple triangles.
+We should keep only the unique vertices and use the index buffer to reuse them whenever they come up.
+A straightforward way to implement this is to use a <code>map</code> or <code>unordered_map</code> to keep track of the unique vertices and respective indices:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;unordered_map&gt;</span></span>
+
+...
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;Vertex, <span class="hljs-keyword">uint32_t</span>&gt; uniqueVertices{};
+
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; shape : shapes)
+{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; index : shape.mesh.indices)
+    {
+        Vertex vertex{};
+
+        ...
+
+				<span class="hljs-keyword">auto</span> [it, inserted] = uniqueVertices.insert({vertex, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(vertices.size())});
+				<span class="hljs-keyword">if</span> (inserted)
+				{
+            vertices.push_back(vertex);
+				}
+
+				indices.push_back(it-&gt;second);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Every time we read a vertex from the OBJ file, we insert the <code>{ vertex, index }</code> pair, where the index is the current size of the <code>vertices</code> array.
+Only if the vertex is actually <code>inserted</code>, the index value is set as well. Otherwise the index for the <code>vertex</code> is in the map is not changed.
+And if the vertex is <code>inserted</code>, we store it in the <code>vertices</code>.
+In any case, the index of that vertex in the <code>vertices</code> vector is added to the <code>indices</code> vector.</p>
+</div>
+<div class="paragraph">
+<p>The program will fail to compile right now, because using a user-defined type like our <code>Vertex</code> struct as key in a hash table requires us to implement two functions: equality test and hash calculation.
+The former is easy to implement by overriding the <code>==</code> operator in the <code>Vertex</code> struct:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-keyword">bool</span> <span class="hljs-keyword">operator</span>==(<span class="hljs-keyword">const</span> Vertex&amp; other) <span class="hljs-keyword">const</span>
+{
+    <span class="hljs-keyword">return</span> pos == other.pos &amp;&amp; color == other.color &amp;&amp; texCoord == other.texCoord;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A hash function for <code>Vertex</code> is implemented by specifying a template specialization for <code>std::hash&lt;T&gt;</code>.
+Hash functions are a complex topic, but <a href="https://en.cppreference.com/w/cpp/utility/hash">cppreference.com recommends</a> the following approach combining the fields of a struct to create a decent quality hash function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)"><span class="hljs-keyword">namespace</span> <span class="hljs-built_in">std</span>
+{
+    <span class="hljs-keyword">template</span>&lt;&gt; <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">hash</span>&lt;Vertex&gt;
+    {</span>
+        <span class="hljs-function"><span class="hljs-keyword">size_t</span> <span class="hljs-title">operator</span><span class="hljs-params">()</span><span class="hljs-params">(Vertex <span class="hljs-keyword">const</span>&amp; vertex)</span> <span class="hljs-keyword">const</span>
+        </span>{
+            <span class="hljs-keyword">return</span> ((hash&lt;glm::vec3&gt;()(vertex.pos) ^ (hash&lt;glm::vec3&gt;()(vertex.color) &lt;&lt; <span class="hljs-number">1</span>)) &gt;&gt; <span class="hljs-number">1</span>) ^ (hash&lt;glm::vec2&gt;()(vertex.texCoord) &lt;&lt; <span class="hljs-number">1</span>);
+        }
+    };
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This code should be placed outside the <code>Vertex</code> struct.
+The hash functions for the GLM types need to be included using the following header:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> GLM_ENABLE_EXPERIMENTAL</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/gtx/hash.hpp&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The hash functions are defined in the <code>gtx</code> folder, which means that it is technically still an experimental extension to GLM.
+Therefore, you need to define <code>GLM_ENABLE_EXPERIMENTAL</code> to use it.
+It means that the API could change with a new version of GLM in the future, but in practice the API is very stable.</p>
+</div>
+<div class="paragraph">
+<p>You should now be able to successfully compile and run your program.
+If you check the size of <code>vertices</code>, then you’ll see that it has shrunk down from 11,484 to 3,566!
+That means that each vertex is reused in an average number of ~3 triangles.
+This definitely saves us a lot of GPU memory.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="09_Generating_Mipmaps.html" class="xref page">next chapter,</a> we’ll learn about a technique to improve texture rendering.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/28_model_loading.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="_attachments/27_shader_depth.slang">slang shader</a> /
+<a href="_attachments/27_shader_depth.vert">GLSL Vertex shader</a> /
+<a href="_attachments/27_shader_depth.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

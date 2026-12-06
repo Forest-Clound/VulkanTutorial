@@ -1,0 +1,83 @@
+@@ b001
+图像屏障：实现 `vk::ImageMemoryBarrier2`
+
+@@ b002
+核心机制
+
+@@ b003
+在现代 Vulkan 的世界里，图像内存屏障（image memory barrier）是管理资源如何流经管线的权威工具。同步的理论讲的是“执行”和“可见性”，而图像屏障在此之上增加了第三个同样关键的组成部分：**布局转换（layout transition）**。缓冲区只是一条线性的内存带，图像则不同——它有一个布局，决定其中的纹素（texel）是如何组织的。
+
+@@ b004
+如果我们想以颜色附件的身份向图像写入，GPU 硬件期望它处于 `VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL`。如果之后想在着色器里采样这张图像，就必须把它转换到 `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`。这不只是驱动侧的一个“标志”——在某些硬件上，这种转换可能会触发数据的物理重组或缓存刷新。
+
+@@ b005
+图像屏障的结构剖析
+
+@@ b006
+当我们说“物理重组”时，指的是不同的硬件单元如何看到同一批数据。例如，光栅化器（rasterizer）可能使用一种专门的瓦片化压缩格式（比如 Delta Color Compression）来节省带宽；然而，采样同一张图像的计算着色器可能并不认识这种压缩。布局转换确保数据被“解压”或移动到下一个阶段能够读取的格式。
+
+@@ b007
+拆解图像屏障
+
+@@ b008
+当我们录制管线屏障时，本质上是在定义一个 GPU 必须通过的“闸门”。下面看看如何用我们引擎里所用的 RAII 风格 Vulkan-Hpp 封装来构造它：
+
+@@ b010
+在这个例子里，我们对一个颜色附件做转换，让随后的片元着色器能够采样它。`srcStageMask` 告诉 GPU“等待先前命令的颜色附件输出阶段完成”，而 `srcAccessMask` 则说明我们具体等待的是该阶段的内存**写入**全部完成。在闸门的另一侧，`dstStageMask` 和 `dstAccessMask` 确保片元着色器阶段会等到布局转换和缓存刷新都结束后，才开始它的读取操作。
+
+@@ b011
+布局丢弃的威力
+
+@@ b012
+Vulkan 里最常见的性能优化之一，是把 `vk::ImageLayout::eUndefined` 用作 `oldLayout`。当我们把旧布局设为 undefined 时，等于在告诉驱动程序：“我不在乎这张图像里之前有什么。”
+
+@@ b013
+这一点威力巨大。如果驱动程序知道之前的内容是垃圾数据，就可以省去布局转换过程中保存数据的昂贵开销。例如，如果你打算清空一张图像并把它用作全新的颜色附件，那么从 `eUndefined` 转换到 `eColorAttachmentOptimal` 会比从 `eShaderReadOnlyOptimal` 转换快得多（后者可能需要对上一帧的数据做“解析（resolve）”或“解压”）。
+
+@@ b014
+子资源范围与方面掩码
+
+@@ b015
+Vulkan 不只让我们同步整张图像；它还通过 `subresourceRange` 让我们对图像的特定部分做精细到局部的控制。这对复杂的效果至关重要：
+
+@@ b016
+**生成 Mipmap**：我们可以把 mip 级别 0 转换为 `eTransferSrcOptimal`、级别 1 转换为 `eTransferDstOptimal` 来执行一次 blit，然后再把它们转换回去。
+
+@@ b017
+**方面掩码（aspect mask）**：对于深度-模板格式，我们可以只转换 `eDepth` 方面而让 `eStencil` 保持不动（反之亦然）。
+
+@@ b018
+**分层渲染（layered rendering）**：在 VR 或立方体贴图渲染中，我们可以独立地转换各个数组层，让 GPU 的不同部分同时处理不同的视图。
+
+@@ b019
+动态渲染中的同步
+
+@@ b020
+现代 Vulkan 的一个重大转变是转向 **动态渲染（Dynamic Rendering）**（自 Vulkan 1.3 起进入核心，也可以通过扩展获得）。在旧式的“渲染通道（Render Pass）”体系中，转换往往隐藏在子通道依赖（subpass dependency）或渲染通道定义本身之中，这常常让人困惑，也导致了过度同步。
+
+@@ b021
+有了动态渲染，转换的责任就完全落在了我们自己身上。我们通常在调用 `beginRendering` 和 `endRendering` **之间**执行转换。这或许让人觉得工作量更大，但清晰度高得多：转换发生在哪里我们一清二楚，因为它是我们显式录制的。这也让与现代引擎架构的整合容易得多——在这样的架构里，渲染通道比旧式体系更灵活、更少僵化。
+
+@@ b022
+在引擎中组合运用
+
+@@ b023
+在真实的引擎里，你很少只发出一个屏障，而是会把它们批量提交。下面看看我们的 `Renderer` 会如何处理一个常见的“后处理（Post-Process）”序列：在最终的 UI 通道之前，同时转换场景颜色和深度缓冲区（用于景深）：
+
+@@ b025
+把这些批量合并进单个 `DependencyInfo` 之后，驱动程序就能优化状态切换和缓存刷新，让 GPU 把更多时间花在绘制上、更少时间花在等待屏障上。
+
+@@ b026
+简单引擎：统一的屏障
+
+@@ b027
+在 `Simple Engine`（简单引擎）里，我们合并图像转换，把驱动程序的开销降到最低。如果你去看 `renderer_rendering.cpp` 里的 `Renderer::Render`，就能看到我们如何处理从 **Opaque Pass（不透明通道）** 到 **Post-Processing Pass（后处理通道）** 的转换。我们不只转换颜色缓冲区，通常还会在单个 `vk::DependencyInfo` 里一并转换深度缓冲区和所有辅助缓冲区（比如用于 Forward+ 光照的 G-Buffer）。
+
+@@ b028
+我们在 `Simple Engine` 里用的一个特定技巧是 **布局追踪（Layout Tracking）** 系统。因为我们的 `Renderer` 可以在不同的渲染路径之间切换（比如光栅化 vs. 光线查询），所以我们会跟踪主要图像的当前布局（比如 `opaqueSceneColorImageLayouts`）。开始一个通道时，我们会检查当前布局，只在确实需要转换时才发出屏障。如果图像已经处于正确的布局，就完全跳过屏障，省下宝贵的 GPU 周期。
+
+@@ b029
+导航
+
+@@ b030
+上一页：[简介](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/01_introduction.html) \| 下一页：[队列族所有权](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/03_queue_family_ownership.html)

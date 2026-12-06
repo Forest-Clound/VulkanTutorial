@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Refined Pipeline Stages: Precision is Performance :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Refined Pipeline Stages: Precision is Performance</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a><ul><li data-level="2"><a href="#_the_pipeline_bubble">The Pipeline Bubble</a></li><li data-level="2"><a href="#_choosing_the_right_stage">Choosing the Right Stage</a></li><li data-level="2"><a href="#_the_power_of_access_flags">The Power of Access Flags</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li><li data-level="1"><a href="#_simple_engine_targeting_the_right_units">Simple Engine: Targeting the Right Units</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous sections, we saw how Synchronization 2 unifies the API. But the real performance gains come from how you use it. Mastering <code>vk::PipelineStageFlagBits2</code> and <code>vk::AccessFlagBits2</code> is about precision. In legacy Vulkan, many developers fell into the trap of using <code>eAllCommands</code> (or worse, <code>eTopOfPipe</code> and <code>eBottomOfPipe</code>) as a catch-all solution. While this "works" in the sense that it prevents data corruption, it’s the digital equivalent of stopping every car in the city just so one pedestrian can cross the street.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_pipeline_bubble"><a class="anchor" href="#_the_pipeline_bubble"></a>The Pipeline Bubble</h3>
+<div class="paragraph">
+<p>When you use an overly broad stage mask, you create what’s known as a <strong>Pipeline Bubble</strong>. Modern GPUs are designed to keep as many specialized hardware units—the rasterizers, the compute cores, the fixed-function blit engines—busy as possible. If you tell the GPU to wait at <code>eAllCommands</code>, you are essentially draining the entire pipeline. The GPU must wait until every previous operation is completely finished before it can start even the smallest part of the next operation.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/vulkan_pipeline_block_diagram.png" alt="A block diagram of the Vulkan graphics pipeline showing its various stages" width="800">
+</div>
+</div>
+<div class="paragraph">
+<p>With Synchronization 2, we can be far more surgical. If you’re only interested in ensuring that a compute shader has finished writing to a storage buffer before a fragment shader reads it, you can target <code>eComputeShader</code> and <code>eFragmentShader</code> specifically. This allows other parts of the GPU, like the geometry engine or the rasterizer, to keep working on independent tasks.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_choosing_the_right_stage"><a class="anchor" href="#_choosing_the_right_stage"></a>Choosing the Right Stage</h3>
+<div class="paragraph">
+<p>Picking the right stage mask requires a solid understanding of where your data is coming from and where it’s going. Here are a few common patterns we use in our engine:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Render to Texture</strong>: If you’re transitioning a color attachment so it can be sampled in a later pass, your source stage should be <code>eColorAttachmentOutput</code>.</p>
+</li>
+<li>
+<p><strong>Compute Post-Processing</strong>: When a compute shader finishes a pass that will be used by the fragment shader, use <code>eComputeShader</code> as the source and <code>eFragmentShader</code> as the destination.</p>
+</li>
+<li>
+<p><strong>Transfer to Graphics</strong>: When you’ve finished uploading a buffer or image using a transfer queue, the source stage is <code>eTransfer</code>.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_power_of_access_flags"><a class="anchor" href="#_the_power_of_access_flags"></a>The Power of Access Flags</h3>
+<div class="paragraph">
+<p>Stage flags tell the GPU <strong>when</strong> to wait, but <strong>Access Flags</strong> tell it <strong>why</strong>. They control the cache flushes and invalidations we discussed in the "Execution vs. Memory" section.</p>
+</div>
+<div class="paragraph">
+<p>Pairing a stage with the correct access flag is vital. For example, if you’re reading a storage buffer in a compute shader, you need <code>eShaderRead</code> or <code>eShaderStorageRead</code>. If you’re writing to it, you need <code>eShaderWrite</code> or <code>eShaderStorageWrite</code>. Being specific here allows the hardware to perform only the necessary cache operations, which can significantly reduce the overhead of the barrier itself.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>As we move forward into the more complex parts of this series—like asynchronous compute and asset streaming—keep this "precision-first" mindset. Every bit you set in a barrier is a hint to the hardware. The more accurate your hints, the smoother your frame rates will be.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_targeting_the_right_units"><a class="anchor" href="#_simple_engine_targeting_the_right_units"></a>Simple Engine: Targeting the Right Units</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we apply this precision-first approach in our <code>Renderer::Render</code> loop. For example, when transitioning our depth buffer from a "Depth-Only" pass (like our shadow map generation or depth pre-pass) to a "Depth-Test" pass (like our main opaque pass), we use:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Depth transition in Renderer::Render</span>
+vk::ImageMemoryBarrier2 depthToRead2{
+  .srcStageMask = vk::PipelineStageFlagBits2::eLateFragmentTests,
+  .srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+  .dstStageMask = vk::PipelineStageFlagBits2::eEarlyFragmentTests,
+  .dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentRead,
+  .oldLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+  .newLayout = vk::ImageLayout::eDepthAttachmentOptimal,
+  <span class="hljs-comment">// ...</span>
+  .image = *depthImage,
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By specifying <code>eLateFragmentTests</code> and <code>eEarlyFragmentTests</code>, we tell the GPU that it only needs to wait for the fixed-function depth units to finish writing before it can start reading for the next pass. The vertex shaders for the next pass can actually start running and even begin processing their geometry while the previous pass’s depth writes are still being finalized. This overlap is what prevents the "Pipeline Bubble" and keeps our frame rates high even in complex scenes.</p>
+</div>
+<div class="paragraph">
+<p>Next, we’ll take these foundational concepts and apply them to the most common synchronization task in Vulkan: the image layout transition.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="03_sync2_advantage.html" class="xref page">The Synchronization 2 Advantage</a> | Next: <a href="../Pipeline_Barriers_Transitions/01_introduction.html" class="xref page">Pipeline Barriers and Transitions - Introduction</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

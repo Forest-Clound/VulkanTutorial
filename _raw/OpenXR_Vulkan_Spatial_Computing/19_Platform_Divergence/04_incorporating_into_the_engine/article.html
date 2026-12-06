@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating Platform Divergence into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating Platform Divergence into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_defining_hardware_profiles">Defining Hardware Profiles</a></li><li data-level="1"><a href="#_handling_direct_mode_on_desktop">Handling Direct Mode on Desktop</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Integrating <strong>Platform Divergence</strong> allows our <code>simple_game_engine</code> to automatically optimize its spatial pipeline for both high-end desktop and low-power mobile hardware. We achieve this by adding a configuration layer to our <code>Renderer</code> in <code>renderer_core.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_defining_hardware_profiles"><a class="anchor" href="#_defining_hardware_profiles"></a>Defining Hardware Profiles</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_core.cpp</code>, we introduce a method to apply rendering presets based on the detected hardware. This logic ensures that our engine scales its fidelity to match the platform’s constraints.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::applySpatialPlatformPresets</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Note: platform is our Engine's platform abstraction</span>
+    <span class="hljs-keyword">if</span> (platform-&gt;isMobile()) {
+        <span class="hljs-comment">// 1. Mobile Mastery: Optimize for Tile-Based GPUs</span>
+        renderScale = <span class="hljs-number">0.75f</span>; <span class="hljs-comment">// Lower initial resolution for stability</span>
+
+        <span class="hljs-comment">// 2. Explicitly set Load/Store ops for tile memory efficiency</span>
+        <span class="hljs-comment">// Discarding depth/multisample data saves massive bandwidth</span>
+        mainColorAttachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+        mainDepthAttachment.storeOp = vk::AttachmentStoreOp::eDontCare;
+
+        <span class="hljs-comment">// 3. Enable Application SpaceWarp for synthetic frame generation</span>
+        xrConfig.enableASW = <span class="hljs-literal">true</span>;
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// 4. Desktop High-End: Maximum Fidelity</span>
+        renderScale = <span class="hljs-number">1.0f</span>;
+        useHDR10 = <span class="hljs-literal">true</span>; <span class="hljs-comment">// Use 10-bit color formats</span>
+
+        <span class="hljs-comment">// Enable high-bandwidth features like Ray Query</span>
+        vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures{};
+        <span class="hljs-comment">// ... request features from the runtime-required physical device ...</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_direct_mode_on_desktop"><a class="anchor" href="#_handling_direct_mode_on_desktop"></a>Handling Direct Mode on Desktop</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For desktop headsets, we must ensure our engine’s windowing system (GLFW) doesn’t interfere with the headset’s <strong>Direct Mode</strong> display. In <code>main.cpp</code>, we configure our window creation logic.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// main.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupEngineWindow</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">if</span> (engine.isXRMode()) {
+        <span class="hljs-comment">// On Desktop, the headset is a "hidden" display.</span>
+        <span class="hljs-comment">// We create a small "Mirror Window" for the monitor</span>
+        <span class="hljs-comment">// while the main spatial rendering bypasses the OS compositor.</span>
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        engine.createMirrorWindow(<span class="hljs-string">"XR Mirror"</span>, <span class="hljs-number">1280</span>, <span class="hljs-number">720</span>);
+    } <span class="hljs-keyword">else</span> {
+        engine.createStandardWindow(<span class="hljs-string">"Simple Engine"</span>, <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By implementing platform-specific presets and Direct Mode handling, we ensure that our engine remains performant regardless of whether it’s running on a high-end desktop GPU or a mobile SOC. The <code>simple_game_engine</code> already utilizes a modular <code>Platform</code> abstraction, which we now leverage to swap between desktop-specific logic (like 10-bit HDR) and mobile-specific optimizations (like <strong>Tile-Based</strong> discarding).</p>
+</div>
+<div class="paragraph">
+<p>This architectural flexibility is what allows our spatial applications to scale from the highest possible fidelity to the most efficient mobile standalone performance without rewriting our core rendering logic.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_mobile_mastery.html" class="xref page">Previous</a> | <a href="../20_Spatial_Diagnostics_CI_CD/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

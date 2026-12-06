@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workgroups and Invocations: The 3D Lattice :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Workgroups and Invocations: The 3D Lattice</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_three_tier_hierarchy">The Three-Tier Hierarchy</a><ul><li data-level="2"><a href="#_workgroup_locality">Workgroup Locality</a></li></ul></li><li data-level="1"><a href="#_the_math_of_indexing">The Math of Indexing</a></li><li data-level="1"><a href="#_choosing_optimal_sizes">Choosing Optimal Sizes</a><ul><li data-level="2"><a href="#_the_rule_of_3264">The Rule of 32/64</a></li></ul></li><li data-level="1"><a href="#_dispatching_the_work">Dispatching the Work</a></li><li data-level="1"><a href="#_whats_next">What’s Next?</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the basic compute tutorial, we used a simple one-dimensional dispatch. While that works for simple tasks, it doesn’t represent how the GPU actually schedules work. To write high-performance kernels, you need to understand how Vulkan’s 3D grid system maps to the physical silicon of the GPU.</p>
+</div>
+<div class="paragraph">
+<p>The grid system is more than just a convenient way to index into textures; it defines how your workload is subdivided and scheduled across the hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_three_tier_hierarchy"><a class="anchor" href="#_the_three_tier_hierarchy"></a>The Three-Tier Hierarchy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you define a compute dispatch, you are working with a hierarchy of units. Getting these dimensions right is the first step toward high performance.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Global Dispatch Grid</strong>: This is the entire workload, defined in <code>vkCmdDispatch(x, y, z)</code>.</p>
+</li>
+<li>
+<p><strong>Workgroups</strong>: The global grid is subdivided into workgroups. The GPU’s hardware scheduler assigns these workgroups to physical compute units.</p>
+</li>
+<li>
+<p><strong>Invocations</strong>: Each workgroup contains multiple individual threads, defined by the <code>local_size</code> in your shader.</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_workgroup_locality"><a class="anchor" href="#_workgroup_locality"></a>Workgroup Locality</h3>
+<div class="paragraph">
+<p>In the previous section, we mentioned that a workgroup cannot be split across multiple physical <strong>Compute Units</strong> (CU, on AMD/Intel) or <strong>Streaming Multiprocessors</strong> (SM, on NVIDIA). This means that all invocations within a workgroup are physically executed on the same hardware block.</p>
+</div>
+<div class="paragraph">
+<p>This locality is a key design constraint. It allows invocations in the same workgroup to share a fast, local memory known as <strong>LDS</strong> (Local Data Store) or <strong>groupshared</strong> memory, but it also means that the size of your workgroup is limited by the physical resources of a single CU/SM. If your workgroup size is too large, the GPU simply won’t be able to schedule it.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_math_of_indexing"><a class="anchor" href="#_the_math_of_indexing"></a>The Math of Indexing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan provides several built-in variables to help you find your place in the grid. In Slang, these are typically passed as parameters to the entry point using semantics like <code>SV_DispatchThreadID</code>, <code>SV_GroupThreadID</code>, and <code>SV_GroupID</code>.</p>
+</div>
+<div class="paragraph">
+<p>Let’s look at how these relate in a typical shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-meta">[numthreads(16, 16, 1)]</span>
+<span class="hljs-keyword">void</span> main(
+    <span class="hljs-type">uint3</span> groupID      : <span class="hljs-built_in">SV_GroupID</span>,           <span class="hljs-comment">// gl_WorkGroupID</span>
+    <span class="hljs-type">uint3</span> localID      : <span class="hljs-built_in">SV_GroupThreadID</span>,     <span class="hljs-comment">// gl_LocalInvocationID</span>
+    <span class="hljs-type">uint3</span> globalID     : <span class="hljs-built_in">SV_DispatchThreadID</span>   <span class="hljs-comment">// gl_GlobalInvocationID</span>
+) {
+    <span class="hljs-comment">// globalID: The unique index for this thread in the entire grid</span>
+    <span class="hljs-comment">// Formula: globalID = groupID * numthreads + localID</span>
+    <span class="hljs-type">uint</span> x = globalID.x;
+    <span class="hljs-type">uint</span> y = globalID.y;
+
+    <span class="hljs-comment">// Process pixel (x, y)</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Using a 2D or 3D grid makes spatial tasks (like image processing or physics simulations) much cleaner. Instead of manually calculating a 1D index, you can use <code>.xy</code> or <code>.xyz</code> coordinates that match your data structure.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_optimal_sizes"><a class="anchor" href="#_choosing_optimal_sizes"></a>Choosing Optimal Sizes</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A common mistake is choosing workgroup sizes based solely on what "fits" your data. For example, if you’re processing a 10x10 image, you might choose a workgroup size of (10, 10, 1).</p>
+</div>
+<div class="paragraph">
+<p>However, GPUs execute invocations in bundles of 32 or 64—known as <strong>Subgroups</strong>, <strong>Warps</strong> (NVIDIA), or <strong>Wavefronts</strong> (AMD). If your workgroup size is not a multiple of the hardware’s native bundle size, you are leaving silicon idle. This is called <strong>internal fragmentation</strong>.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_rule_of_3264"><a class="anchor" href="#_the_rule_of_3264"></a>The Rule of 32/64</h3>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>NVIDIA</strong> GPUs typically prefer multiples of <strong>32</strong> (Warps).</p>
+</li>
+<li>
+<p><strong>AMD</strong> GPUs typically prefer multiples of <strong>64</strong> (Wavefronts), though modern RDNA architectures can also handle 32.</p>
+</li>
+<li>
+<p><strong>Intel</strong> GPUs have variable sizes (8, 16, 32).</p>
+</li>
+<li>
+<p><strong>Mobile</strong> GPUs vary the most: Arm Mali and Qualcomm Adreno may report a subgroup size anywhere from 4 to 128, and the maximum invocations per workgroup can be as low as 128 (versus 1024 on desktop). Never hard-code these — query them at runtime, as explained in <a href="../12_Mobile_and_Embedded_Compute/02_android_compute.html" class="xref page">Compute on Android</a>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>A safe, portable choice for many <strong>desktop</strong> workloads is a workgroup size of <strong>64</strong> or <strong>256</strong> (e.g., <code>16x16</code> or <code>8x8x4</code>). This ensures that most hardware can keep its <strong>SIMD</strong> (Single Instruction, Multiple Data) lanes full. On mobile, prefer smaller groups that respect the device’s reported <code>maxComputeWorkGroupInvocations</code> and a multiple of its actual <code>subgroupSize</code>.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_dispatching_the_work"><a class="anchor" href="#_dispatching_the_work"></a>Dispatching the Work</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you call <code>vkCmdDispatch(groupCountX, groupCountY, groupCountZ)</code>, you are defining how many times the <code>local_size</code> block is repeated.</p>
+</div>
+<div class="paragraph">
+<p>If you have an image of size <code>width</code> x <code>height</code> and a workgroup size of <code>16x16</code>, your dispatch would look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">uint32_t</span> groupCountX = (width + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+<span class="hljs-keyword">uint32_t</span> groupCountY = (height + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+commandBuffer.dispatch(groupCountX, groupCountY, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note the use of "rounding up" (<code>(width + 15) / 16</code>). This ensures that if your image size isn’t a perfect multiple of 16, you don’t miss the last few pixels. Inside the shader, you would then use a bounds check: <code>if (x &lt; width &amp;&amp; y &lt; height)</code>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_whats_next"><a class="anchor" href="#_whats_next"></a>What’s Next?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Understanding how workgroups map to hardware is the foundation of GPU compute. But mapping work to hardware is only part of the story; we also need to keep that hardware busy. In the next section, we’ll talk about <strong>Occupancy</strong> and how to hide the massive latency of VRAM.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_occupancy_and_latency_hiding.html" class="xref page">Next: Occupancy and Latency Hiding</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

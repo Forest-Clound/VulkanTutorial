@@ -1,0 +1,24 @@
+b001 h1       L10    | Refined Pipeline Stages: Precision is Performance
+b002 h2       L12    | Introduction
+b003 p        L14    | In the previous sections, we saw how Synchronization 2 unifies the API. But the real performance gains come from how you use it. Mastering `vk::PipelineStageFlagBits2` and `vk::AccessFlagBits2` is about precision. In legacy Vulkan, many developers fell into the trap of using `eAllCommands` (or worse, `eTopOfPipe` and `eBottomOfPipe`) as a catch-all solution. While this "works" in the sense that it prevents data corruption, it’s the digital equivalent of stopping every car in the city just so one pedestrian can cross the street.
+b004 h3       L16    | The Pipeline Bubble
+b005 p        L18    | When you use an overly broad stage mask, you create what’s known as a **Pipeline Bubble**. Modern GPUs are designed to keep as many specialized hardware units—the rasterizers, the compute cores, the fixed-function blit engines—busy as possible. If you tell the GPU to wait at `eAllCommands`, you are essentially draining the entire pipeline. The GPU must wait until every previous operation is completely finished before it can start even the smallest part of the next operation.
+b006 figure   L20    | A block diagram of the Vulkan graphics pipeline showing its various stages
+b007 p        L22    | With Synchronization 2, we can be far more surgical. If you’re only interested in ensuring that a compute shader has finished writing to a storage buffer before a fragment shader reads it, you can target `eComputeShader` and `eFragmentShader` specifically. This allows other parts of the GPU, like the geometry engine or the rasterizer, to keep working on independent tasks.
+b008 h3       L24    | Choosing the Right Stage
+b009 p        L26    | Picking the right stage mask requires a solid understanding of where your data is coming from and where it’s going. Here are a few common patterns we use in our engine:
+b010 li       L28    | **Render to Texture**: If you’re transitioning a color attachment so it can be sampled in a later pass, your source stage should be `eColorAttachmentOutput`.
+b011 li       L29    | **Compute Post-Processing**: When a compute shader finishes a pass that will be used by the fragment shader, use `eComputeShader` as the source and `eFragmentShader` as the destination.
+b012 li       L30    | **Transfer to Graphics**: When you’ve finished uploading a buffer or image using a transfer queue, the source stage is `eTransfer`.
+b013 h3       L32    | The Power of Access Flags
+b014 p        L34    | Stage flags tell the GPU **when** to wait, but **Access Flags** tell it **why**. They control the cache flushes and invalidations we discussed in the "Execution vs. Memory" section.
+b015 p        L36    | Pairing a stage with the correct access flag is vital. For example, if you’re reading a storage buffer in a compute shader, you need `eShaderRead` or `eShaderStorageRead`. If you’re writing to it, you need `eShaderWrite` or `eShaderStorageWrite`. Being specific here allows the hardware to perform only the necessary cache operations, which can significantly reduce the overhead of the barrier itself.
+b016 h3       L38    | Conclusion
+b017 p        L40    | As we move forward into the more complex parts of this series—like asynchronous compute and asset streaming—keep this "precision-first" mindset. Every bit you set in a barrier is a hint to the hardware. The more accurate your hints, the smoother your frame rates will be.
+b018 h2       L42    | Simple Engine: Targeting the Right Units
+b019 p        L44    | In `Simple Engine`, we apply this precision-first approach in our `Renderer::Render` loop. For example, when transitioning our depth buffer from a "Depth-Only" pass (like our shadow map generation or depth pre-pass) to a "Depth-Test" pass (like our main opaque pass), we use:
+b020 code cpp      L47    (11 lines, kept as is)
+b021 p        L60    | By specifying `eLateFragmentTests` and `eEarlyFragmentTests`, we tell the GPU that it only needs to wait for the fixed-function depth units to finish writing before it can start reading for the next pass. The vertex shaders for the next pass can actually start running and even begin processing their geometry while the previous pass’s depth writes are still being finalized. This overlap is what prevents the "Pipeline Bubble" and keeps our frame rates high even in complex scenes.
+b022 p        L62    | Next, we’ll take these foundational concepts and apply them to the most common synchronization task in Vulkan: the image layout transition.
+b023 h2       L64    | Navigation
+b024 p        L66    | Previous: [The Synchronization 2 Advantage](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/03_sync2_advantage.html) \| Next: [Pipeline Barriers and Transitions - Introduction](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/01_introduction.html)

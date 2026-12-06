@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Indirect Dispatch: Building Parameters on the GPU :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Indirect Dispatch: Building Parameters on the GPU</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_core_of_gpu_autonomy">The Core of GPU Autonomy</a></li><li data-level="1"><a href="#_how_it_works">How It Works</a></li><li data-level="1"><a href="#_writing_the_indirect_command_from_a_shader">Writing the Indirect Command from a Shader</a><ul><li data-level="2"><a href="#_glsl_manual_buffer_layout">GLSL: Manual Buffer Layout</a></li></ul></li><li data-level="1"><a href="#_synchronization_is_key">Synchronization is Key</a></li><li data-level="1"><a href="#_practical_example_variable_sized_workloads">Practical Example: Variable-Sized Workloads</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_core_of_gpu_autonomy"><a class="anchor" href="#_the_core_of_gpu_autonomy"></a>The Core of GPU Autonomy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a traditional compute pipeline, the CPU calls <code>vkCmdDispatch(x, y, z)</code>. The values of <code>x, y, z</code> are fixed at the moment the command buffer is recorded.</p>
+</div>
+<div class="paragraph">
+<p>But what if the number of workgroups you need depends on the result of a previous compute shader? For example, if you’re culling a list of objects, only the GPU knows how many survived.</p>
+</div>
+<div class="paragraph">
+<p><strong>Indirect Dispatch</strong> (<code>vkCmdDispatchIndirect</code>) solves this by reading the workgroup counts from a <strong>Vulkan Buffer</strong> (a <code>VkBuffer</code>) instead of the command buffer.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_it_works"><a class="anchor" href="#_how_it_works"></a>How It Works</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Preparation</strong>: Create a buffer with the <code>VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT</code>.</p>
+</li>
+<li>
+<p><strong>GPU Update</strong>: Run a "culling" or "analysis" compute shader. This shader calculates the number of workgroups needed for the next step and writes that value into the indirect buffer.</p>
+</li>
+<li>
+<p><strong>The Dispatch</strong>: The CPU records a call to <code>vkCmdDispatchIndirect(myIndirectBuffer, offset)</code>.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// The layout of the data in the indirect buffer (matching vk::DispatchIndirectCommand)</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">IndirectCommand</span> {</span>
+    <span class="hljs-keyword">uint32_t</span> x;
+    <span class="hljs-keyword">uint32_t</span> y;
+    <span class="hljs-keyword">uint32_t</span> z;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_writing_the_indirect_command_from_a_shader"><a class="anchor" href="#_writing_the_indirect_command_from_a_shader"></a>Writing the Indirect Command from a Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To use this, your compute shader (the "producer") must write to a buffer that matches the <code>VkDispatchIndirectCommand</code> layout.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Slang example: Writing the dispatch counts</span>
+<span class="hljs-keyword">struct</span> IndirectCommand {
+    <span class="hljs-type">uint3</span> x;
+};
+
+<span class="hljs-meta">[[vk::binding(0, 0)]</span>]
+<span class="hljs-type">RWStructuredBuffer</span>&lt;IndirectCommand&gt; cmdBuffer;
+
+<span class="hljs-meta">[numthreads(1, 1, 1)]</span>
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> numWorkgroups = calculateRequiredWorkgroups();
+    cmdBuffer<span class="hljs-meta">[0]</span>.x = <span class="hljs-type">uint3</span>(numWorkgroups, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_glsl_manual_buffer_layout"><a class="anchor" href="#_glsl_manual_buffer_layout"></a>GLSL: Manual Buffer Layout</h3>
+<div class="paragraph">
+<p>In GLSL, you define a <code>buffer</code> block that matches the expected structure. It’s crucial to use the correct alignment (<code>std430</code>) to ensure the GPU reads the values at the correct offsets.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl"><span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">buffer</span> IndirectBuffer {
+    <span class="hljs-type">uint</span> x;
+    <span class="hljs-type">uint</span> y;
+    <span class="hljs-type">uint</span> z;
+} cmd;
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> numWorkgroups = calculateRequiredWorkgroups();
+    cmd.x = numWorkgroups;
+    cmd.y = <span class="hljs-number">1</span>;
+    cmd.z = <span class="hljs-number">1</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The "win" here is that by using the same buffer in your <code>vkCmdDispatchIndirect</code> call, the GPU can autonomously determine its own workload size without any CPU intervention.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronization_is_key"><a class="anchor" href="#_synchronization_is_key"></a>Synchronization is Key</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because the GPU is writing to the buffer that it will later read from, you must ensure that the write has finished and is <strong>visible</strong> to the indirect dispatch hardware.</p>
+</div>
+<div class="paragraph">
+<p>This requires a <strong>Vulkan Barrier</strong> with the following settings:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>srcStage</code>: <code>VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT</code></p>
+</li>
+<li>
+<p><code>dstStage</code>: <code>VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT</code></p>
+</li>
+<li>
+<p><code>srcAccess</code>: <code>VK_ACCESS_SHADER_WRITE_BIT</code></p>
+</li>
+<li>
+<p><code>dstAccess</code>: <code>VK_ACCESS_INDIRECT_COMMAND_READ_BIT</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Failure to include this barrier will result in the GPU reading "garbage" or stale data, leading to incorrect dispatches or even device crashes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_practical_example_variable_sized_workloads"><a class="anchor" href="#_practical_example_variable_sized_workloads"></a>Practical Example: Variable-Sized Workloads</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Imagine you have a particle system where particles can die or be born every frame.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Dispatch 1 (Cull)</strong>: A compute shader iterates over all particles, calculates which ones are alive, and stores their IDs in a "live" buffer. It also increments an atomic counter.</p>
+</li>
+<li>
+<p><strong>Barrier</strong>: Wait for the cull to finish and make the counter visible to the indirect hardware.</p>
+</li>
+<li>
+<p><strong>Dispatch 2 (Update)</strong>: Call <code>vkCmdDispatchIndirect</code>. The GPU reads the counter and dispatches exactly enough workgroups to update only the alive particles.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This approach is much more efficient than always dispatching for the "maximum" number of particles, which would result in thousands of idle threads.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll look at how the GPU can go beyond just changing its dispatch size and start generating its own <strong>Command Chains</strong>.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction to GPU-Driven Pipelines</a> | <a href="03_gpu_side_command_generation.html" class="xref page">Next: GPU-Side Command Generation</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

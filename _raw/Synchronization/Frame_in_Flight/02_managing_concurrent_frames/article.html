@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Managing Concurrent Frames: Rebuilding the Main Loop :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Managing Concurrent Frames: Rebuilding the Main Loop</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_goal_overlap_without_chaos">The Goal: Overlap Without Chaos</a></li><li data-level="1"><a href="#_a_practical_structure">A Practical Structure</a></li><li data-level="1"><a href="#_the_main_loop_with_timeline_gating">The Main Loop With Timeline Gating</a></li><li data-level="1"><a href="#_cpu_throttle_without_fences">CPU Throttle Without Fences</a></li><li data-level="1"><a href="#_how_to_implement_this_in_simple_engine">How to implement this in Simple Engine</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_goal_overlap_without_chaos"><a class="anchor" href="#_the_goal_overlap_without_chaos"></a>The Goal: Overlap Without Chaos</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The purpose of a frame-in-flight system is simple: keep the GPU busy while the CPU prepares future frames. The trick is doing that without corrupting data or introducing unbounded latency. With timeline semaphores, we can express this cleanly using a single, monotonic value that represents "frame N is complete."</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_a_practical_structure"><a class="anchor" href="#_a_practical_structure"></a>A Practical Structure</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ll use a ring of per-frame data (command buffers, descriptor sets, transient buffers). Each frame has an associated timeline value that marks when it’s safe to reuse those resources.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">FrameContext</span> {</span>
+    vk::raii::CommandPool   pool{<span class="hljs-literal">nullptr</span>};
+    vk::raii::CommandBuffer cmd{<span class="hljs-literal">nullptr</span>};
+    vk::raii::Fence         fence{<span class="hljs-literal">nullptr</span>}; <span class="hljs-comment">// optional if you only use timeline waits on CPU</span>
+    <span class="hljs-keyword">uint64_t</span>                retireValue = <span class="hljs-number">0</span>; <span class="hljs-comment">// timeline value when this frame finishes</span>
+};
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;FrameContext, MaxFramesInFlight&gt; frames;
+
+vk::raii::Semaphore timeline = createTimelineSemaphore(device, <span class="hljs-comment">/*initial=*/</span><span class="hljs-number">0</span>);
+<span class="hljs-keyword">uint64_t</span> nextSubmitValue = <span class="hljs-number">1</span>; <span class="hljs-comment">// monotonically increasing</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_main_loop_with_timeline_gating"><a class="anchor" href="#_the_main_loop_with_timeline_gating"></a>The Main Loop With Timeline Gating</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On each frame, choose the next <code>FrameContext</code> in the ring. Before you touch any of its resources, make sure the global timeline has advanced beyond the value at which those resources were last used.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">FrameContext&amp; fc = frames[currentFrameIndex];
+
+<span class="hljs-comment">// Wait until GPU has reached the value when this frame's resources were last retired</span>
+<span class="hljs-keyword">if</span> (fc.retireValue != <span class="hljs-number">0</span>) {
+    <span class="hljs-keyword">auto</span> waitInfo = vk::SemaphoreWaitInfo{
+        .semaphoreCount = <span class="hljs-number">1</span>,
+        .pSemaphores    = &amp;(*timeline),
+        .pValues        = &amp;fc.retireValue
+    };
+    device.waitSemaphores(waitInfo, <span class="hljs-comment">/*timeoutNs=*/</span>UINT64_C(<span class="hljs-number">1'000'000'000</span>)); <span class="hljs-comment">// 1s timeout</span>
+}
+
+<span class="hljs-comment">// Record &amp; submit this frame</span>
+recordCommands(fc.cmd <span class="hljs-comment">/*, ... */</span>);
+
+<span class="hljs-comment">// Define the value that represents "this frame complete"</span>
+<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint64_t</span> frameComplete = nextSubmitValue++;
+
+vk::SemaphoreSubmitInfo signalInfo{
+    .semaphore = *timeline,
+    .value     = frameComplete,
+    .stageMask = vk::PipelineStageFlagBits2::eAllCommands
+};
+
+vk::CommandBufferSubmitInfo cmdInfo{ .commandBuffer = *fc.cmd };
+
+vk::SubmitInfo2 submit{
+    .commandBufferInfoCount  = <span class="hljs-number">1</span>,
+    .pCommandBufferInfos     = &amp;cmdInfo,
+    .signalSemaphoreInfoCount= <span class="hljs-number">1</span>,
+    .pSignalSemaphoreInfos   = &amp;signalInfo
+};
+
+graphicsQueue.submit2(submit);
+
+<span class="hljs-comment">// Tag this frame's resources with the value at which they're safe to reuse</span>
+fc.retireValue = frameComplete;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_cpu_throttle_without_fences"><a class="anchor" href="#_cpu_throttle_without_fences"></a>CPU Throttle Without Fences</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To limit latency (e.g., only 2–3 frames in flight), wait for the value that corresponds to "the oldest in-flight frame has finished" before starting a new one. No per-frame fences necessary.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">const</span> <span class="hljs-keyword">uint64_t</span> minAllowedValue = frameCompleteValueFor(currentFrameIndex - (MaxFramesInFlight - <span class="hljs-number">1</span>));
+<span class="hljs-keyword">if</span> (minAllowedValue) {
+    <span class="hljs-keyword">auto</span> waitInfo = vk::SemaphoreWaitInfo{
+        .semaphoreCount = <span class="hljs-number">1</span>,
+        .pSemaphores    = &amp;(*timeline),
+        .pValues        = &amp;minAllowedValue
+    };
+    device.waitSemaphores(waitInfo, UINT64_MAX);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach centralizes flow control around a single, debuggable counter. In the next section, we’ll use the same counter to make precise, low-overhead decisions about resource destruction and reuse.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_to_implement_this_in_simple_engine"><a class="anchor" href="#_how_to_implement_this_in_simple_engine"></a>How to implement this in Simple Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To implement this in <code>Simple Engine</code>, we will refactor the <code>Renderer::Render</code> method. Currently, it relies on <code>inFlightFences[currentFrame]</code> to stall the CPU. We will replace this with a single <code>Renderer::frameTimeline</code> semaphore.</p>
+</div>
+<div class="paragraph">
+<p>The new logic will look like this:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Calculate Retire Value</strong>: Instead of <code>waitForFences</code>, we will calculate the <code>retireValue</code> for the current frame slot. This is simply the timeline value assigned to this slot the last time it was submitted (e.g., <code>frameTimelineValue[currentFrame]</code>).</p>
+</li>
+<li>
+<p><strong>Wait on Timeline</strong>: We’ll call <code>device.waitSemaphores</code> to wait for that <code>retireValue</code>. This ensures the GPU is finished with the resources (command buffers, descriptor sets) associated with this frame slot.</p>
+</li>
+<li>
+<p><strong>Submit with Signal</strong>: When we call <code>queue.submit2</code>, we’ll include a <code>vk::SemaphoreSubmitInfo</code> that signals our <code>frameTimeline</code> with a new, incremented value.</p>
+</li>
+<li>
+<p><strong>Update Frame Slot</strong>: We’ll store this new signal value in <code>frameTimelineValue[currentFrame]</code> so we can wait for it the next time this slot comes around in the ring.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This refactor will allow us to remove the <code>inFlightFences</code> array entirely, simplifying our resource management and making it easier to integrate other asynchronous systems into the same "Master Clock."</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_resource_lifetimes.html" class="xref page">Resource Lifetimes</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

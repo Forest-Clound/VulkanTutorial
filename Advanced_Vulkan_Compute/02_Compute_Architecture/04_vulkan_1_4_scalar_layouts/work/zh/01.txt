@@ -1,0 +1,100 @@
+# Advanced_Vulkan_Compute/02_Compute_Architecture/04_vulkan_1_4_scalar_layouts 译文 1/1（b001–b039）
+
+@@ b001
+Vulkan 1.4 标量布局：紧密排布
+
+@@ b002
+简介
+
+@@ b003
+在前几节中，我们一直在关注如何通过高占用率让 GPU 的计算单元保持忙碌。但即使有数千个线程在活跃运行，你仍可能被**带宽**（bandwidth）拖住后腿。
+
+@@ b004
+你从显存取回的每一个字节都很宝贵。如果数据排布得不好，你可能取回了许多永远用不到的字节。在计算架构这一章的最后一节，我们来看看 Vulkan 1.4 的**标量布局**（scalar layout）如何解决 GPU 编程中最古老、最令人头疼的问题之一：对齐税（alignment tax）。
+
+@@ b005
+对齐税：std140 与 std430
+
+@@ b006
+在过去，OpenGL 和 Vulkan 要求你按照名为 **std140** 和 **std430**（标准 140/430 布局）的严格对齐规则来排布缓冲区。这些规则是为老式硬件设计的——那时的硬件读取没有精确对齐到 4 字节或 16 字节边界的数据会很吃力。
+
+@@ b007
+例如，在 `std140` 下，一个简单的 `vec3`（也就是三个 float）通常会被填充到 `vec4` 的大小。这意味着如果你有一个 `vec3` 数组，那么 25% 的内存带宽都浪费在无用的填充（padding）上了！
+
+@@ b009
+`std430` 改善了这一点，允许对标量和向量的数组做更紧密的排布，但对嵌套结构的对齐方式仍有严格的规则。
+
+@@ b010
+GL_EXT_scalar_block_layout 登场
+
+@@ b011
+为了解决这个问题，一个名为 **GL_EXT_scalar_block_layout** 的新扩展被引入了。这个扩展允许你使用**标量布局**（scalar layout），它基本上消除了结构体成员之间、数组元素之间的所有填充。
+
+@@ b012
+在 Vulkan 1.4 中，这项功能已成为核心要求。使用 `scalar` 布局后，对于仅由标量、向量和数组构成的“扁平”结构，GPU 上的数据结构会与你的 C++ 结构逐字节一致。
+
+@@ b013
+不过有一个重要的例外情况：一旦结构体发生*嵌套*，标量布局就不再与 C/C++ 布局完全一致。GLSL 和 Slang 的标量布局会把外层结构体的最后一个成员塞进内层结构体成员内部留下的尾部填充里——这是 C/C++ 绝不会做的事。例如：
+
+@@ b015
+为此 Slang 提供了一个单独的布局模式：在命令行上用 `-fvk-use-c-layout`（通过 API 则是 `CompilerOptionName::ForceCLayout`，语言内则用 `CDataLayout` 标记），可以让缓冲区的排布与原生 C/C++ 布局完全一致，对嵌套结构也是如此——唯一已知的例外是空结构体，它在 Slang 中是 0 字节，在 C/C++ 中是 1 字节。GLSL 没有对应的选项，所以如果你在 GLSL 中把嵌套结构和标量布局混用，请在 CPU/GPU 两侧都核实一下它们的大小，而不要想当然地认为它们一致。
+
+@@ b016
+这为什么重要？
+
+@@ b017
+这不只是为了省下几个字节的显存，更是为了**缓存效率**（cache efficiency）。
+
+@@ b018
+GPU 从显存取数据时，是按很大的“缓存行”（cache line，通常为 64 或 128 字节）来取的。如果你的数据里全是填充，每条缓存行能装下的“真实”数据就更少。这意味着要取回同样多的信息，你必须执行更多次内存读取，而这会直接拉低性能。
+
+@@ b019
+Slang：选择启用标量布局
+
+@@ b020
+这里值得把话说清楚，因为这是一个常见的误解：Slang 并不默认使用标量布局，这一点也不会因你针对的 Vulkan 版本而改变——Slang 针对的是 SPIR-V 版本，而不是 Vulkan 版本，没有任何一个 SPIR-V 版本会把默认的缓冲区布局切换成 scalar。默认情况下，Slang 中的 `StructuredBuffer<T>` 或 `RWStructuredBuffer<T>` 采用与 HLSL 相同的 std430 风格对齐规则，所以一个不加修饰的 `float3` 成员仍会像在 GLSL 的 `std430` 下那样被填充。
+
+@@ b021
+想在 Slang 中使用标量布局，你必须显式地要求它，可以针对单个缓冲区，也可以针对整个编译。针对单个缓冲区时，给资源类型加上 `ScalarDataLayout` 标记：
+
+@@ b023
+全局层面，等价的做法是给 `slangc` 传 `-fvk-use-scalar-layout` 标志，或者通过 Slang API 编译时指定 `CompilerOptionName::GLSLForceScalarLayout`。无论哪种方式，`RWStructuredBuffer` 都会映射为一个 Vulkan `Storage Buffer`（存储缓冲区），而一旦请求了标量布局，它的排布就与下面用 `scalar` 限定的 GLSL 缓冲区完全一致。
+
+@@ b024
+GLSL：请求标量布局
+
+@@ b025
+在 GLSL 中，标量布局同样必须显式请求——只是写法不同。我们来看看同一个结构在 GLSL 中，按旧的 `std430` 规则与按 Vulkan 1.4 启用的 `scalar` 布局分别是怎么处理的。
+
+@@ b027
+在 `std430` 下，如果你有一个 `MyData` 数组，每个 `vec3` 都会被填充到 16 字节。如果你试图在 CPU 上用一个简单的 `struct { glm::vec3 p; float r; }` 与之对应，很可能会遭遇内存损坏，因为 GPU 期望 `position` 和 `radius` 之间有那 4 字节的空隙。
+
+@@ b028
+现在再来看使用 **scalar** 布局的 Vulkan 1.4 方式：
+
+@@ b030
+通过显式使用 `layout(scalar)`，你告诉驱动程序你想要更紧密的排布规则。这样你的 GLSL 代码就能与标准 C++ 结构体完美匹配，不再需要任何手工添加的 `float padding` 成员。
+
+@@ b031
+C++ 侧的对照
+
+@@ b032
+为了在 CPU 上与之匹配，你不再需要手动添加 `float padding[1]` 或使用 `alignas(16)`，只需自然地定义你的结构体即可：
+
+@@ b034
+这里也要记住前面提到的嵌套结构注意事项：像上面 `MyData` 这样的扁平结构可以逐字节匹配，但一旦你在 GLSL 或 Slang 的标量布局中把结构体互相嵌套，这种匹配就不会自动保持了。如果在有嵌套的情况下仍需要与 C/C++ 完全一致的布局，请改用 Slang 专门的 C 布局模式，而不要用标量布局。
+
+@@ b035
+总结
+
+@@ b036
+我们在这一章里讲了很多内容：工作组如何映射到硅片，占用率如何帮我们隐藏内存读取的巨大延迟，以及标量布局如何确保我们不会浪费费尽功夫才利用起来的带宽。
+
+@@ b037
+确切地知道标量布局何时与你的 C++ 结构一致、何时不一致——以及要达到一致需要哪个布局限定符（layout qualifier）或编译器标志——才能把“在我机器上能跑”变成可以放心推理、放心调试的缓冲区布局。
+
+@@ b038
+在下一章中，我们将进一步深入这些概念，探讨 **Vulkan 内存模型**（Vulkan Memory Model），以及如何在数千个线程之间安全地同步数据。
+
+@@ b039
+[上一页：占用率与延迟隐藏](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/03_occupancy_and_latency_hiding.html) \| [下一页：内存模型与一致性](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/01_introduction.html)

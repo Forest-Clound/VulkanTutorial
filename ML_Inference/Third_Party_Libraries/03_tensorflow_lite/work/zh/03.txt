@@ -1,0 +1,151 @@
+# ML_Inference/Third_Party_Libraries/03_tensorflow_lite 译文 3/3（b102–b153）
+
+@@ b102
+在移动平台上，还有一些额外的注意事项：
+
+@@ b103
+**Android**：TensorFlow Lite 对 Android 的支持非常出色。用 GPU 委托来加速，或者用 NNAPI 委托来利用设备特定的 AI 加速器。注意 Android 的内存限制——大模型可能在低端设备上引发内存不足（out-of-memory）错误。
+
+@@ b104
+**iOS**：在 iOS 上用 Core 机器学习委托可以获得最佳性能。在配备 Apple 神经网络引擎（Neural Engine）的设备上（iPhone 8 及之后的机型、2018 款及之后的 iPad Pro），Core 机器学习会利用它。集成是无缝的——只需启用委托，剩下的交给 Core ML。
+
+@@ b105
+**电池续航**：开发期间监控功耗。持续的机器学习推理会很快耗光电池。可以考虑这些策略：降低推理频率、使用更小的模型，或者只在必要时运行推理（比如用户正在主动使用该功能时）。
+
+@@ b106
+实战示例：图像分类
+
+@@ b107
+我们来完整过一遍示例：把 TensorFlow Lite 图像分类集成进一个基于 Vulkan 的移动游戏。
+
+@@ b108
+场景设定
+
+@@ b109
+你在开发一款带相机功能的移动游戏。玩家把相机对准现实世界里的物体，游戏识别出它们。你需要在中端 Android 设备上做到实时推理（至少 10 FPS）。
+
+@@ b110
+模型选择
+
+@@ b111
+你选择了 MobileNetV2，一个专为移动设备设计的模型。它小（14MB）、快（中端手机上 30ms 完成推理）、准（ImageNet 上 71% 的 top-1 准确率）。
+
+@@ b112
+你从 TensorFlow Hub 下载预训练模型，转换成 TensorFlow Lite 格式并做量化：
+
+@@ b114
+量化后的模型只有 3.5MB——小到可以直接随应用打包，下载体积不会明显增加。
+
+@@ b115
+Android 集成
+
+@@ b116
+在 Android 应用里，你这样集成 TensorFlow Lite：
+
+@@ b118
+Vulkan 集成
+
+@@ b119
+你的 Vulkan 渲染管线负责捕获相机帧。要集成推理：
+
+@@ b120
+**捕获帧**：你的 Vulkan 管线把相机画面渲染到一个纹理上
+
+@@ b121
+**读回**：用 `vkCmdCopyImageToBuffer` 把纹理复制到一个暂存缓冲区（staging buffer）里
+
+@@ b122
+**映射内存**：把暂存缓冲区映射到 CPU 内存
+
+@@ b123
+**预处理**：缩放到 224×224，归一化到 \[0,1\]，转换成 TensorFlow Lite 期望的格式
+
+@@ b124
+**推理**：在后台线程上运行 TensorFlow Lite 推理
+
+@@ b125
+**显示结果**：推理完成后，用预测出的标签更新 UI
+
+@@ b126
+关键在于异步运行推理。GPU 渲染下一帧的同时，CPU 处理上一帧的推理。这样让计算重叠起来，帧率保持流畅。
+
+@@ b127
+性能优化
+
+@@ b128
+初步测试显示推理耗时 40ms——25 FPS，可以接受但不算出色。你着手优化：
+
+@@ b129
+**使用 GPU 委托**：把推理降到 20ms（50 FPS）。GPU 委托利用移动 GPU 来做卷积运算。
+
+@@ b130
+**减小输入尺寸**：MobileNetV2 可以接受更小的输入。用 192×192 代替 224×224，把推理降到 15ms（66 FPS），准确率损失极小。
+
+@@ b131
+**量化**：模型已经量化过了，但你确保 GPU 委托使用整数运算。这又带来 20% 的提速，把推理降到 12ms（83 FPS）。
+
+@@ b132
+**批量推理**：不再每帧都运行推理，而是每 3 帧运行一次。这降低了平均开销，在保持 60 FPS 渲染的同时仍能提供响应及时的物体识别。
+
+@@ b133
+最终实现用起来毫无迟滞，在中端设备上运行流畅，对电池的影响也很小。
+
+@@ b134
+什么时候适合用 TensorFlow Lite
+
+@@ b135
+TensorFlow Lite 并不总是正确的选择。下面说说它什么时候大放异彩，什么时候该考虑其他选择。
+
+@@ b136
+理想的使用场景
+
+@@ b137
+**移动应用**：如果你要在 Android 或 iOS 上部署，TensorFlow Lite 是默认选择。它的生态、工具和优化无可匹敌。
+
+@@ b138
+**体积受限的环境**：当二进制体积很重要时（移动应用、嵌入式系统），TensorFlow Lite 小巧的运行时是一大优势。
+
+@@ b139
+**电池供电的设备**：效率上的优化让 TensorFlow Lite 成为靠电池运行的设备的理想选择。
+
+@@ b140
+**对量化友好的模型**：如果你的模型量化效果好（大多数视觉模型都是如此），TensorFlow Lite 的量化支持会带来巨大收益。
+
+@@ b141
+**标准架构**：如果你的模型用的是常见运算（卷积、池化、标准激活函数），TensorFlow Lite 优化过的算子集正合适。
+
+@@ b142
+什么时候该考虑替代方案
+
+@@ b143
+**桌面/服务器部署**：在桌面或服务器上，TensorFlow Lite 的移动端优化就意义不大了。ONNX Runtime 或完整版 TensorFlow 可能是更好的选择。
+
+@@ b144
+**自定义算子**：如果你的模型用到了 TensorFlow Lite 算子集里没有的冷僻算子，你就得实现自定义算子，或者换一个运行时。
+
+@@ b145
+**动态模型**：带动态形状（dynamic shape）或控制流（control flow）的模型用 TensorFlow Lite 部署起来更麻烦。ONNX Runtime 处理这些情况更好。
+
+@@ b146
+**跨框架兼容**：如果你用 PyTorch 训练，转换到 TensorFlow Lite 需要多走一步（PyTorch → ONNX → TensorFlow → TensorFlow Lite）。ONNX Runtime 可能更简单。
+
+@@ b147
+**与 Vulkan 紧密集成**：如果你需要在机器学习推理和 Vulkan 渲染之间共享内存和同步原语，自定义的 Vulkan 计算着色器可能比 TensorFlow Lite 更合适。
+
+@@ b148
+总结
+
+@@ b149
+TensorFlow Lite 是 Google 面向移动端机器学习部署的方案，从零开始就为资源受限的设备而设计。它的移动优先哲学塑造了方方面面：FlatBuffers 格式带来瞬时加载，聚焦的算子集支撑激进优化，轻量的解释器带来可预测的性能，委托系统提供硬件加速。
+
+@@ b150
+量化是 TensorFlow Lite 的杀手级特性，能把体积缩减到原来的 1/4、速度提升 2 到 4 倍，而准确率损失极小。工具让量化触手可及，运行时也能高效地处理量化推理。
+
+@@ b151
+与 Vulkan 应用的集成通常采用彼此独立的上下文，数据通过 CPU 内存传输。虽然不像自定义 Vulkan 计算着色器那样集成紧密，但这种方法简单、可靠，对大多数应用来说性能也不差。
+
+@@ b152
+TensorFlow Lite 在移动端部署、体积受限的环境和电池供电的设备上表现出色。对于桌面部署或与 Vulkan 紧密集成的需求，可以考虑 ONNX Runtime 或自定义实现这类替代方案。
+
+@@ b153
+[上一页：ONNX Runtime](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/02_onnx_runtime.html) \| [下一页：PyTorch Mobile](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/04_pytorch_mobile.html)

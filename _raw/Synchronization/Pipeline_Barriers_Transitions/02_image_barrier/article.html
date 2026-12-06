@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Image Barrier: Implementing vk::ImageMemoryBarrier2 :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Image Barrier: Implementing vk::ImageMemoryBarrier2</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_core_mechanism">The Core Mechanism</a></li><li data-level="1"><a href="#_deconstructing_the_image_barrier">Deconstructing the Image Barrier</a></li><li data-level="1"><a href="#_the_power_of_layout_discard">The Power of Layout Discard</a></li><li data-level="1"><a href="#_subresource_ranges_and_aspect_masks">Subresource Ranges and Aspect Masks</a></li><li data-level="1"><a href="#_synchronization_in_dynamic_rendering">Synchronization in Dynamic Rendering</a></li><li data-level="1"><a href="#_putting_it_together_in_the_engine">Putting it Together in the Engine</a></li><li data-level="1"><a href="#_simple_engine_the_unified_barrier">Simple Engine: The Unified Barrier</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_core_mechanism"><a class="anchor" href="#_the_core_mechanism"></a>The Core Mechanism</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the world of modern Vulkan, the image memory barrier is the definitive tool for managing how resources flow through the pipeline. While the theory of synchronization is about "execution" and "visibility," the image barrier adds a third, equally critical component: <strong>Layout Transitions</strong>. Unlike a buffer, which is just a linear strip of memory, an image has a layout that determines how its texels are organized.</p>
+</div>
+<div class="paragraph">
+<p>If we want to write to an image as a color attachment, the GPU hardware expects it to be in <code>VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL</code>. If we later want to sample that same image in a shader, it must be transitioned to <code>VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL</code>. This is not just a driver-side "flag"—on some hardware, this transition might trigger a physical reorganization of the data or a cache flush.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/image_barrier_anatomy.svg" alt="Anatomy of an Image Barrier">
+</div>
+</div>
+<div class="paragraph">
+<p>When we talk about "physical reorganization," we’re referring to how different hardware units see the same bits. For instance, a Rasterizer might use a specialized tiled compression format (like Delta Color Compression) to save bandwidth. However, a Compute shader sampling that same image might not understand that compression. The layout transition ensures the data is "decompressed" or moved into a format that the next stage can consume.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_deconstructing_the_image_barrier"><a class="anchor" href="#_deconstructing_the_image_barrier"></a>Deconstructing the Image Barrier</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we record a pipeline barrier, we are essentially defining a "gate" that the GPU must pass through. Let’s look at how we construct this using the RAII-style Vulkan-Hpp wrappers we use in our engine:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> imageBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .image = renderTarget.image(),
+    .subresourceRange = {
+        .aspectMask = vk::ImageAspectFlagBits::eColor,
+        .baseMipLevel = <span class="hljs-number">0</span>,
+        .levelCount = <span class="hljs-number">1</span>,
+        .baseArrayLayer = <span class="hljs-number">0</span>,
+        .layerCount = <span class="hljs-number">1</span>
+    }
+};
+
+<span class="hljs-keyword">auto</span> dependencyInfo = vk::DependencyInfo{
+    .imageMemoryBarrierCount = <span class="hljs-number">1</span>,
+    .pImageMemoryBarriers = &amp;imageBarrier
+};
+
+commandBuffer.pipelineBarrier2(dependencyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In this example, we’re transitioning a color attachment so it can be sampled by a subsequent fragment shader. The <code>srcStageMask</code> tells the GPU "wait for the color attachment output stage of previous commands to finish," while the <code>srcAccessMask</code> specifies that we are specifically waiting for the memory <strong>writes</strong> from that stage to be complete. On the other side of the gate, the <code>dstStageMask</code> and <code>dstAccessMask</code> ensure that the fragment shader stage will wait to start its read operations until the layout transition and cache flushes are finished.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_power_of_layout_discard"><a class="anchor" href="#_the_power_of_layout_discard"></a>The Power of Layout Discard</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the most common performance optimizations in Vulkan is the use of <code>vk::ImageLayout::eUndefined</code> as the <code>oldLayout</code>. When we set the old layout to undefined, we are telling the driver: "I don’t care about what was in this image before."</p>
+</div>
+<div class="paragraph">
+<p>This is incredibly powerful. If the driver knows the previous content is garbage, it can skip the expensive work of preserving data during a layout transition. For example, if you’re about to clear an image and use it as a fresh color attachment, transitioning from <code>eUndefined</code> to <code>eColorAttachmentOptimal</code> is significantly faster than transitioning from <code>eShaderReadOnlyOptimal</code> (which might require a "resolve" or "decompression" of the previous frame’s data).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subresource_ranges_and_aspect_masks"><a class="anchor" href="#_subresource_ranges_and_aspect_masks"></a>Subresource Ranges and Aspect Masks</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan doesn’t just let us synchronize an entire image; it gives us surgical control over specific parts of it via the <code>subresourceRange</code>. This is vital for complex effects:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Mipmap Generation</strong>: We can transition mip level 0 to <code>eTransferSrcOptimal</code> and level 1 to <code>eTransferDstOptimal</code> to perform a blit, then transition them back.</p>
+</li>
+<li>
+<p><strong>Aspect Masks</strong>: For depth-stencil formats, we might only want to transition the <code>eDepth</code> aspect while leaving <code>eStencil</code> alone (or vice versa).</p>
+</li>
+<li>
+<p><strong>Layered Rendering</strong>: In VR or cubemap rendering, we can transition individual array layers independently to allow different parts of the GPU to work on different views simultaneously.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronization_in_dynamic_rendering"><a class="anchor" href="#_synchronization_in_dynamic_rendering"></a>Synchronization in Dynamic Rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the major shifts in modern Vulkan is the move toward <strong>Dynamic Rendering</strong> (core since Vulkan 1.3, or via extensions). In the old "Render Pass" system, transitions were often hidden within subpass dependencies or the render pass definition itself. This was often confusing and led to over-synchronization.</p>
+</div>
+<div class="paragraph">
+<p>With dynamic rendering, the responsibility for transitions falls squarely on us. We typically perform our transitions <strong>between</strong> calls to <code>beginRendering</code> and <code>endRendering</code>. This might feel like more work, but it provides far more clarity. We know exactly where the transition is happening because we recorded it explicitly. It also makes it much easier to integrate with modern engine architectures where rendering passes are more fluid and less rigid than the legacy system.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_putting_it_together_in_the_engine"><a class="anchor" href="#_putting_it_together_in_the_engine"></a>Putting it Together in the Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a real-world engine, you rarely emit just one barrier. You batch them. Here is how our <code>Renderer</code> might handle a common "Post-Process" sequence where we transition both the scene color and the depth buffer (for depth-of-field) before the final UI pass:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::ImageMemoryBarrier2, 2&gt; barriers;
+
+<span class="hljs-comment">// Transition Scene Color from Attachment to Shader Read</span>
+barriers[<span class="hljs-number">0</span>] = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .image = sceneColor.image()
+};
+
+<span class="hljs-comment">// Transition Depth from Attachment to Shader Read (Depth Aspect only!)</span>
+barriers[<span class="hljs-number">1</span>] = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eLateFragmentTests,
+    .srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+    .newLayout = vk::ImageLayout::eDepthReadOnlyOptimal,
+    .image = depthBuffer.image(),
+    .subresourceRange = {
+        .aspectMask = vk::ImageAspectFlagBits::eDepth,
+        .baseMipLevel = <span class="hljs-number">0</span>,
+        .levelCount = <span class="hljs-number">1</span>,
+        .baseArrayLayer = <span class="hljs-number">0</span>,
+        .layerCount = <span class="hljs-number">1</span>
+    }
+};
+
+commandBuffer.pipelineBarrier2(vk::DependencyInfo{
+    .imageMemoryBarrierCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(barriers.size()),
+    .pImageMemoryBarriers = barriers.data()
+});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By batching these into a single <code>DependencyInfo</code>, the driver can optimize the state changes and cache flushes, ensuring the GPU spends more time drawing and less time waiting for barriers.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_the_unified_barrier"><a class="anchor" href="#_simple_engine_the_unified_barrier"></a>Simple Engine: The Unified Barrier</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we consolidate our image transitions to minimize driver overhead. If you look at <code>Renderer::Render</code> in <code>renderer_rendering.cpp</code>, you’ll see how we handle the transition from the <strong>Opaque Pass</strong> to the <strong>Post-Processing Pass</strong>. We don’t just transition the color buffer; we often transition the depth buffer and any auxiliary buffers (like our G-Buffer for Forward+ lighting) in a single <code>vk::DependencyInfo</code>.</p>
+</div>
+<div class="paragraph">
+<p>One specific trick we use in <code>Simple Engine</code> is the <strong>Layout Tracking</strong> system. Because our <code>Renderer</code> can switch between different rendering paths (like Rasterization vs. Ray Query), we keep track of the current layout of our main images (like <code>opaqueSceneColorImageLayouts</code>). When we begin a pass, we check the current layout and only emit a barrier if a transition is actually necessary. If the image is already in the correct layout, we skip the barrier entirely, saving precious GPU cycles.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_queue_family_ownership.html" class="xref page">Queue Family Ownership</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

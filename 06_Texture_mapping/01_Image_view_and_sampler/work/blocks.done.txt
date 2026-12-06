@@ -1,0 +1,67 @@
+b001 h1       L10    | Image view and sampler
+b002 p        L12    | In this chapter, we’re going to create two more resources that are needed for the graphics pipeline to sample an image. The first resource is one that we’ve already seen before while working with the swap chain images, but the second one is new - it relates to how the shader will read texels from the image.
+b003 h2       L14    | Texture image view
+b004 p        L16    | We’ve seen before, with the swap chain images and the framebuffer, that images are accessed through image views rather than directly. We will also need to create such an image view for the texture image.
+b005 p        L18    | Add a class member to hold a `vk::raii::ImageView` for the texture image and create a new function `createTextureImageView` where we’ll create it:
+b006 code cpp      L21    (18 lines, kept as is)
+b007 p        L41    | The code for this function can be based directly on `createImageViews`. The only two changes you have to make are the `format` and the `image`:
+b008 code cpp      L44    (5 lines, kept as is)
+b009 p        L51    | I’ve left out the explicit `viewInfo.components` initialization, because it is default initialized to `vk::ComponentSwizzle::eIdentity` anyway. Finish creating the image view by calling the `vk::raii::ImageView` constructor:
+b010 code cpp      L54    (1 lines, kept as is)
+b011 p        L57    | Because so much of the logic is duplicated from `createImageViews`, you may wish to abstract it into a new `createImageView` function:
+b012 code cpp      L60    (9 lines, kept as is)
+b013 p        L71    | The `createTextureImageView` function can now be simplified to:
+b014 code cpp      L74    (4 lines, kept as is)
+b015 p        L80    | And `createImageViews` can be simplified to:
+b016 code cpp      L83    (10 lines, kept as is)
+b017 h2       L95    | Samplers
+b018 p        L97    | It is possible for shaders to read texels directly from images, but that is not very common when they are used as textures. Textures are usually accessed through samplers, which will apply filtering and transformations to compute the final color that is retrieved.
+b019 p        L99    | These filters are helpful to deal with problems like oversampling. Consider a texture mapped to geometry with more fragments than texels. If you simply took the closest texel for the texture coordinate in each fragment, then you would get a result like the first image:
+b020 figure   L101   | texture filtering
+b021 p        L103   | If you combined the 4 closest texels through linear interpolation, then you would get a smoother result like the one on the right. Of course your application may have art style requirements that fit the left style more (think Minecraft), but the right is preferred in conventional graphics applications. A sampler object automatically applies this filtering for you when reading a color from the texture.
+b022 p        L105   | Undersampling is the opposite problem, where you have more texels than fragments. This will lead to artifacts when sampling high frequency patterns like a checkerboard texture at a sharp angle:
+b023 figure   L107   | anisotropic filtering
+b024 p        L109   | As shown in the left image, the texture turns into a blurry mess in the distance. The solution to this is [anisotropic filtering](https://en.wikipedia.org/wiki/Anisotropic_filtering), which can also be applied automatically by a sampler.
+b025 p        L111   | Aside from these filters, a sampler can also take care of transformations. It determines what happens when you try to read texels outside the image through its *addressing mode*. The image below displays some possibilities:
+b026 figure   L113   | texture addressing
+b027 p        L115   | We will now create a function `createTextureSampler` to set up such a sampler object. We’ll be using that sampler to read colors from the texture in the shader later on.
+b028 code cpp      L118   (14 lines, kept as is)
+b029 p        L134   | Samplers are configured through a `vk::SamplerCreateInfo` structure, which specifies all filters and transformations that it should apply.
+b030 code cpp      L137   (1 lines, kept as is)
+b031 p        L140   | The `magFilter` and `minFilter` fields specify how to interpolate texels that are magnified or minified. Magnification concerns the oversampling problem describes above, and minification concerns undersampling. The choices are `vk::Filter::eNearest` and `vk::Filter::eLinear`, corresponding to the modes demonstrated in the images above.
+b032 code cpp      L143   (6 lines, kept as is)
+b033 p        L151   | The addressing mode can be specified per axis using the `addressMode` fields. The available values are listed below. Most of these are demonstrated in the image above. Note that the axes are called U, V and W instead of X, Y and Z. This is a convention for texture space coordinates.
+b034 li       L153   | `vk::SamplerAddressMode::eRepeat`: Repeat the texture when going beyond the image dimensions.
+b035 li       L154   | `vk::SamplerAddressMode::eMirroredRepeat`: Like repeat, but inverts the coordinates to mirror the image when going beyond the dimensions.
+b036 li       L155   | `vk::SamplerAddressMode::eClampToEdge`: Take the color of the edge closest to the coordinate beyond the image dimensions.
+b037 li       L156   | `vk::SamplerAddressMode::eMirrorClampToEdge`: Like clamp to edge, but instead uses the edge opposite to the closest edge.
+b038 li       L157   | `vk::SamplerAddressMode::eClampToBorder`: Return a solid color when sampling beyond the dimensions of the image.
+b039 p        L159   | It doesn’t really matter which addressing mode we use here, because we’re not going to sample outside of the image in this tutorial. However, the repeat mode is probably the most common mode, because it can be used to tile textures like floors and walls.
+b040 code cpp      L162   (9 lines, kept as is)
+b041 p        L173   | The `anisotropyEnable` field specifies if anisotropic filtering should be used. There is no reason not to use this unless performance is a concern. The `maxAnisotropy` field limits the number of texel samples that can be used to calculate the final color. A lower value results in better performance, but lower quality results. To figure out which value we can use, we need to retrieve the properties of the physical device like so:
+b042 code cpp      L176   (1 lines, kept as is)
+b043 p        L179   | If you look at the documentation for the `vk::PhysicalDeviceProperties` structure, you’ll see that it contains a `vk::PhysicalDeviceLimits` member named `limits`. This struct in turn has a member called `maxSamplerAnisotropy` and this is the maximum value we can specify for `maxAnisotropy`. If we want to go for maximum quality, we can simply use that value directly. You can either query the properties at the beginning of your program and pass them around to the functions that need them, or query them in the `createTextureSampler` function itself.
+b044 code cpp      L182   (11 lines, kept as is)
+b045 code cpp      L196   (1 lines, kept as is)
+b046 p        L199   | The `borderColor` field specifies which color is returned when sampling beyond the image with clamp to border addressing mode. It is possible to return black, white or transparent in either float or int formats. You cannot specify an arbitrary color.
+b047 code cpp      L202   (1 lines, kept as is)
+b048 p        L205   | The `unnormalizedCoordinates` field specifies which coordinate system you want to use to address texels in an image. If this field is `vk::True`, then you can simply use coordinates within the `[0, texWidth)` and `[0, texHeight)` range. If it is `vk::False`, then the texels are addressed using the `[0, 1)` range on all axes. Real-world applications almost always use normalized coordinates, because then it’s possible to use textures of varying resolutions with the exact same coordinates.
+b049 code cpp      L208   (2 lines, kept as is)
+b050 p        L212   | If a comparison function is enabled, then texels will first be compared to a value, and the result of that comparison is used in filtering operations. This is mainly used for [percentage-closer filtering](https://developer.nvidia.com/gpugems/GPUGems/gpugems_ch11.html) on shadow maps. We’ll look at this in a future chapter.
+b051 code cpp      L215   (4 lines, kept as is)
+b052 p        L221   | All of these fields apply to mipmapping. We will look at mipmapping in a [later chapter](https://docs.vulkan.org/Generating_Mipmaps), but basically it’s another type of filter that can be applied.
+b053 p        L223   | The functioning of the sampler is now fully defined. Add a class member to hold the handle of the sampler object and create the sampler with `vkCreateSampler`:
+b054 code cpp      L226   (11 lines, kept as is)
+b055 p        L239   | Note the sampler does not reference a `vk::Image` anywhere. The sampler is a distinct object that provides an interface to extract colors from a texture. It can be applied to any image you want, whether it is 1D, 2D or 3D. This is different from many older APIs, which combined texture images and filtering into a single state.
+b056 h2       L241   | Anisotropy device feature
+b057 p        L243   | If you run your program right now, you’ll see a validation layer message like this:
+b058 figure   L245   | validation layer anisotropy
+b059 p        L247   | That’s because anisotropic filtering is actually an optional device feature. We need to update the `createLogicalDevice` function to request it:
+b060 code cpp      L250   (5 lines, kept as is)
+b061 p        L257   | And even though it is very unlikely that a modern graphics card will not support it, we should update `isDeviceSuitable` to check if it is available:
+b062 code cpp      L260   (15 lines, kept as is)
+b063 p        L277   | The `vk::raii::PhysicalDevice::getFeatures2` repurposes the `vk::PhysicalDeviceFeatures` struct to indicate which features are supported rather than requested by setting the boolean values.
+b064 p        L279   | Instead of enforcing the availability of anisotropic filtering, it’s also possible to simply not use it by conditional setting:
+b065 code cpp      L282   (2 lines, kept as is)
+b066 p        L286   | In the [next chapter](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/02_Combined_image_sampler.html) we will expose the image and sampler objects to the shaders to draw the texture onto the square.
+b067 p        L288   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/25_sampler.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

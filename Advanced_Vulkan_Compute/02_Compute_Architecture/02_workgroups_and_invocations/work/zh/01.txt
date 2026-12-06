@@ -1,0 +1,97 @@
+# Advanced_Vulkan_Compute/02_Compute_Architecture/02_workgroups_and_invocations 译文 1/1（b001–b034）
+
+@@ b001
+工作组与调用：3D 点阵
+
+@@ b002
+简介
+
+@@ b003
+在基础的计算教程中，我们用的是一个简单的一维分发。虽然对简单的任务来说这够用了，但它并不代表 GPU 实际调度工作的方式。要写出高性能的内核，你需要理解 Vulkan 的 3D 网格系统是如何映射到 GPU 物理硅片上的。
+
+@@ b004
+网格系统不只是给纹理做索引的便利工具，它还决定了你的工作负载如何被细分并调度到各个硬件上。
+
+@@ b005
+三层层级结构
+
+@@ b006
+当你定义一次计算分发时，你面对的是一套分层的单位。把这些维度设置正确，是迈向高性能的第一步。
+
+@@ b007
+**全局分发网格**（global dispatch grid）：这是整个工作负载，在 `vkCmdDispatch(x, y, z)` 中定义。
+
+@@ b008
+**工作组**（workgroup）：全局网格被细分为一个个工作组。GPU 的硬件调度器把这些工作组分配到物理计算单元上。
+
+@@ b009
+**调用**（invocation）：每个工作组包含多个独立的线程，由着色器里的 `local_size` 定义。
+
+@@ b010
+工作组的局部性
+
+@@ b011
+在上一节中我们提到，一个工作组不会被拆分到多个物理**计算单元**（CU，AMD/Intel 上的叫法）或**流式多处理器**（SM，NVIDIA 上的叫法）上。这意味着一个工作组内的所有调用都在同一个硬件块上物理执行。
+
+@@ b012
+这种局部性是一条关键的设计约束。它让同一工作组内的调用可以共享一块快速的本地内存——即 **LDS**（Local Data Store，局部数据存储）或 **groupshared** 内存——但也意味着工作组的大小受限于单个 CU/SM 的物理资源。如果你的工作组太大，GPU 干脆就无法调度它。
+
+@@ b013
+索引的数学
+
+@@ b014
+Vulkan 提供了几个内建变量，帮你确定自己在网格中的位置。在 Slang 中，它们通常借助 `SV_DispatchThreadID`、`SV_GroupThreadID` 和 `SV_GroupID` 这类语义（semantic），作为参数传入入口点。
+
+@@ b015
+我们来看看在一个典型的着色器中它们是如何关联的：
+
+@@ b017
+使用 2D 或 3D 网格能让空间性任务（比如图像处理或物理仿真）清爽得多。你不必再手动计算一维索引，而是可以使用与数据结构相匹配的 `.xy` 或 `.xyz` 坐标。
+
+@@ b018
+选择最优的大小
+
+@@ b019
+一个常见的错误是仅仅依据什么“适合”你的数据来选择工作组大小。比如，如果你在处理一张 10x10 的图像，你可能会选择 (10, 10, 1) 的工作组大小。
+
+@@ b020
+然而，GPU 执行调用时是以 32 或 64 个为一束——这样的执行束被称为**子组**（Subgroup）、**线程束**（Warp，NVIDIA）或 **Wavefront**（AMD）。如果你的工作组大小不是硬件原生执行束大小的倍数，就会有一部分硅片闲置。这叫做**内部碎片**（internal fragmentation）。
+
+@@ b021
+32/64 法则
+
+@@ b022
+**NVIDIA** GPU 通常偏好 **32** 的倍数（线程束）。
+
+@@ b023
+**AMD** GPU 通常偏好 **64** 的倍数（Wavefront），不过现代 RDNA 架构也能处理 32。
+
+@@ b024
+**Intel** GPU 的大小可变（8、16、32）。
+
+@@ b025
+**移动** GPU 的差异最大：Arm Mali 和高通 Adreno 报告的子组大小可能在 4 到 128 之间，每个工作组的最大调用数也可能低至 128（桌面平台是 1024）。永远不要把这些值硬编码——要在运行时查询，[Android 上的计算](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute.html)一文有相关说明。
+
+@@ b026
+对许多**桌面**工作负载来说，工作组大小选 **64** 或 **256**（例如 `16x16` 或 `8x8x4`）是一个安全且可移植的选择。这能保证大多数硬件的 **SIMD**（Single Instruction, Multiple Data）lane 保持填满。在移动端，则应偏好更小的组，遵守设备报告的 `maxComputeWorkGroupInvocations`，并取其实际 `subgroupSize` 的倍数。
+
+@@ b027
+分发工作
+
+@@ b028
+当你调用 `vkCmdDispatch(groupCountX, groupCountY, groupCountZ)` 时，你定义的是 `local_size` 这个块重复多少次。
+
+@@ b029
+如果你有一张大小为 `width` x `height` 的图像，工作组大小是 `16x16`，那么你的分发应该写成这样：
+
+@@ b031
+注意这里用了“向上取整”（`(width + 15) / 16`）。这样，即使图像大小不是 16 的整数倍，也不会漏掉最后几个像素。然后在着色器内部，你需要用一个边界检查：`if (x < width && y < height)`。
+
+@@ b032
+下一步
+
+@@ b033
+理解工作组如何映射到硬件，是 GPU 计算的基础。但把工作映射到硬件只是故事的一半，我们还需要让硬件保持忙碌。在下一节中，我们将讨论**占用率**（occupancy），以及如何隐藏显存（VRAM）的巨大延迟。
+
+@@ b034
+[上一页：简介](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/01_introduction.html) \| [下一页：占用率与延迟隐藏](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/03_occupancy_and_latency_hiding.html)

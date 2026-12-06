@@ -1,0 +1,27 @@
+b001 h1       L10    | Subgroup Partitioning: Ballot and Match
+b002 h2       L12    | Beyond Lockstep Execution
+b003 p        L14    | In the previous section, we saw how threads in a subgroup can share data. But what happens when threads in the same subgroup want to do different things? This is where **Subgroup Partitioning** comes in.
+b004 p        L16    | On a GPU, all threads in a subgroup (the SIMD bundle) execute the same instruction at the same time. When you have an `if` statement, some threads might take the "true" branch while others take the "false" branch. The hardware handles this by "masking out" the threads that shouldn’t execute the current instruction. This is called **Branch Divergence**, and as we discussed in Chapter 2, it can be a major performance killer.
+b005 p        L18    | Subgroup partitioning tools like **Ballot** and **Match** allow you to "see" these masks and use them to optimize your code.
+b006 h2       L20    | Subgroup Ballot
+b007 p        L22    | A **Ballot** operation asks a boolean question to every thread in the subgroup and returns a **bitmask** (a sequence of bits where each bit represents a thread) where each bit represents the answer from one thread.
+b008 code slang    L25    (5 lines, kept as is)
+b009 p        L32    | In Slang (and Vulkan SPIR-V), a ballot returns a `uint4` (128 bits) to support subgroups up to 128 threads wide, though 32 or 64 is more common.
+b010 p        L34    | Once you have this mask, you can use bitwise operations to make decisions:
+b011 li       L36    | `WaveActiveCountBits(hasResult)`: How many threads are active? (Slang provides a convenient shorthand for this)
+b012 li       L37    | `countbits(activeMask)`: Low-level bit count on the mask.
+b013 li       L38    | `WavePrefixCountBits(hasResult)`: What is my **rank** (the number of active threads with a lower index) among active threads?
+b014 p        L40    | This is incredibly useful for **Stream Compaction**. If only 5 threads out of 32 have data to write to a buffer, they can use these operations to calculate exactly which index in the output buffer they should write to, without any atomic operations!
+b015 h2       L42    | Subgroup Match
+b016 p        L44    | While `Ballot` works on booleans, **Match** works on values. It finds all threads in the subgroup that have the **same value** for a given variable.
+b017 code slang    L47    (5 lines, kept as is)
+b018 p        L54    | This is a specialized operation (often requiring Vulkan 1.1 or specific extensions) that is a game-changer for **Global Atomic Reduction** (combining atomic operations from multiple threads into one).
+b019 p        L56    | Imagine 32 threads all trying to add to the same global counter. Normally, this would result in 32 serialized atomic operations. With `WaveMatch`, the threads can identify which of them are hitting the same address, pick one **"leader"** thread (one thread that acts on behalf of the group) to perform a single atomic add for the whole group, and then distribute the result back.
+b020 h2       L58    | Subgroup Elect
+b021 p        L60    | The simplest form of partitioning is `WaveIsFirstLane()`. it returns `true` for exactly one thread (or **lane**) in the subgroup (usually the one with the lowest active ID) and `false` for all others.
+b022 code slang    L63    (4 lines, kept as is)
+b023 p        L69    | This is perfect for tasks that only need to happen once per wave, such as writing a debug message or updating a global timestamp.
+b024 h2       L71    | Using Masks for Flow Control
+b025 p        L73    | By combining these operations, you can write "wave-aware" code that adapts to how the threads are branching. Instead of just letting the hardware mask out threads, you can explicitly check the `activeMask` and skip entire blocks of code if no threads are interested, or use the mask to re-order work to minimize divergence.
+b026 p        L75    | In the next section, we’ll look at how these same subgroup concepts apply to accessing memory and resources through **Non-Uniform Indexing**.
+b027 p        L77    | [Previous: Shuffles and Broadcasts](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/04_Subgroup_Operations/02_cross_invocation_communication.html) \| [Next: Non-Uniform Indexing](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/04_Subgroup_Operations/04_non_uniform_indexing.html)

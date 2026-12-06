@@ -1,0 +1,151 @@
+# ML_Inference/Advanced_Topics/03_vendor_optimizations 译文 2/3（b056–b107）
+
+@@ b056
+`dispatchX = totalN / supportedN;`
+
+@@ b057
+`dispatchY = totalM / supportedM;`
+
+@@ b058
+掌握寄存器：隐藏的瓶颈
+
+@@ b059
+在路径 2（自定义着色器）里，你最大的敌人不是代码逻辑，而是**寄存器压力**（register pressure）。
+
+@@ b060
+寄存器堆
+
+@@ b061
+每个 GPU 计算单元都有一池容量固定的快速内存，叫做**寄存器堆**（register file）。
+
+@@ b062
+如果你的着色器用 **32 个寄存器**，GPU 可以同时启动 **2,048 个线程**（高占用率）。
+
+@@ b063
+如果你的着色器用 **128 个寄存器**（比如你有一个很大的 `coopmat` 或一个大数组），GPU 就只能启动 **512 个线程**（低占用率）。
+
+@@ b064
+为什么占用率很重要
+
+@@ b065
+GPU 用线程来隐藏**内存延迟**。当一个线程还在等 VRAM 里的数据时，GPU 会把它“换”给另一个已准备好计算的线程。
+
+@@ b066
+**高占用率**：GPU 总有“新鲜”的线程可跑，硬件一直保持忙碌。
+
+@@ b067
+**低占用率**：512 个线程全都在等 VRAM，GPU 的计算单元闲置。你就是“寄存器受限”了。
+
+@@ b068
+专业性能分析：“显微镜”
+
+@@ b069
+要解决这个问题，你必须使用厂商专用的性能分析器：
+
+@@ b070
+**NVIDIA（Nsight Compute）**：看“寄存器压力”指标。如果它显示“溢出到本地内存”（Spilling to Local Memory），说明你的寄存器溢出到了慢速的 VRAM 里。你必须缩小 `coopmat` 的分块，或者简化循环。
+
+@@ b071
+**AMD（Radeon GPU Profiler）**：看“Wavefront 占用率”曲线。如果每个 SIMD 低于 4 个 wavefront，你就没有有效地隐藏延迟。
+
+@@ b072
+**Intel（Graphics Performance Analyzers）**：检查“停顿原因”（Stall Reason）。如果它是“寄存器依赖”（Register Dependency），说明你的数学运算比寄存器堆供数还要快。
+
+@@ b073
+子组 shuffle：不经过 VRAM 的通信
+
+@@ b074
+即使你做的不是矩阵数学，也仍然可以用**子组操作**（subgroup operations）针对特定厂商做优化。它们让子组内的线程共享数据，而**不用碰共享内存或 L1 缓存**。
+
+@@ b075
+“洗牌”模式
+
+@@ b076
+想象你在计算一个 **Softmax**。为了保证数值稳定，你需要一行里的最大值。
+
+@@ b077
+**朴素做法**：每个线程写进共享内存，调用 `barrier()`，然后由一个线程把它们全读出来。（延迟：40-100 个周期。）
+
+@@ b078
+**硬件做法**：使用 `subgroupMax()`。
+
+@@ b080
+这把延迟从 100 个周期降到了 **1 个周期**。
+
+@@ b081
+厂商细节：Wavefront 大小
+
+@@ b082
+厂商特定代码里最大的障碍之一就是**子组大小**。
+
+@@ b083
+**NVIDIA**：永远是 32（Warp）。
+
+@@ b084
+**Intel**：通常是 8、16 或 32，取决于着色器复杂度。
+
+@@ b085
+**AMD**：可以是 32 或 64（Wave32 还是 Wave64），取决于硬件世代。
+
+@@ b086
+要写出健壮的厂商代码，绝不能把 `32` 写死。要么始终查询 `gl_SubgroupSize`，要么使用 Vulkan 提供的 `subgroupSize` 特化常量。如果你在一张 Wave64 的 AMD 卡上假设是 32，你就只会处理一半数据，另一半留作未初始化的垃圾。
+
+@@ b087
+多厂商分发器模式
+
+@@ b088
+一个专业的推理引擎不应该有三个不同的应用。它应该只有一个应用，在运行时检测硬件，然后“换上”对应的实现。
+
+@@ b090
+厂商特定的性能档案
+
+@@ b091
+选择精度时，你必须了解目标硬件的吞吐量比例。现代 GPU 明显偏向整数运算。下面的数字是标准矩阵乘法（GEMM）运算的峰值理论吞吐量。
+
+@@ b092
+精度 | NVIDIA（RTX 4090） | AMD（RX 7900 XTX） | Intel（Arc A770）
+
+@@ b093
+**FP32** | 82.6 TFLOPS | 61.3 TFLOPS | 17.2 TFLOPS
+
+@@ b094
+**FP16** | 330.3 TFLOPS (TC) | 122.6 TFLOPS (WMMA) | 68.8 TFLOPS (XMX)
+
+@@ b095
+**INT8** | 660.6 TOPS (TC) | 245.2 TOPS (WMMA) | 137.6 TOPS (XMX)
+
+@@ b096
+**资料来源**：
+
+@@ b097
+**NVIDIA**：[RTX 4090 产品规格](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/)（Tensor Core 吞吐量由峰值算力和稀疏性比例推得）。
+
+@@ b098
+**AMD**：[AMD Radeon RX 7900 XTX 规格](https://www.amd.com/en/products/graphics/amd-radeon-rx-7900-xtx)（AI Accelerator 性能）。
+
+@@ b099
+**Intel**：[Intel Arc A770 规格](https://www.intel.com/content/www/us/en/products/sku/229151/intel-arc-a770-graphics-16gb/specifications.html)（XMX 吞吐量）。
+
+@@ b100
+**洞见**：从 FP32 换到 INT8，你不只是在省内存；你是在接入一条在所有主流厂商那里都快 **8 到 10 倍**的硬件路径。
+
+@@ b101
+内存对齐：无声的性能杀手
+
+@@ b102
+矩阵硬件对内存布局极为挑剔。如果你无视这一点，驱动会悄悄回退到一条“慢速路径”，你的 `⟦10\times⟧` 提速就会消失。
+
+@@ b103
+**缓冲区对齐**：NVIDIA Tensor Core 要求缓冲区起始地址和每一行的“步长”（Stride）都对齐到 **128 位（16 字节）**。
+
+@@ b104
+**分块策略**：尽量让矩阵维度是 16 的倍数。如果你的层是 100x100，就用零把它“填充”到 112x112。硬件运算快得很，多算 12 个零都比跑一个未对齐的 100x100 内核快。
+
+@@ b105
+总结：硬件掌控清单
+
+@@ b106
+**库路径**：配置 `SessionOptions` 来启用 `trt_fp16_enable` 或 `webgpu` 提供程序。
+
+@@ b107
+**查询**：用 `vkGetPhysicalDeviceProperties2` 检查 `VkPhysicalDeviceCooperativeMatrixPropertiesKHR`。

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Environmental Ingestion: Scanning the Digital Twin :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Environmental Ingestion: Scanning the Digital Twin</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_the_digital_twin">The Concept: The Digital Twin</a></li><li data-level="1"><a href="#_accessing_meshes_in_vulkan">Accessing Meshes in Vulkan</a></li><li data-level="1"><a href="#_semantic_labels_meaningful_interaction">Semantic Labels: Meaningful Interaction</a></li><li data-level="1"><a href="#_advanced_real_time_texture_mapping_and_decimation">Advanced: Real-Time Texture Mapping and Decimation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>To make our virtual objects interact with the physical world, our engine must first capture that world’s geometry. This process is known as <strong>Environmental Ingestion</strong> or <strong>Scene Understanding</strong>. Using OpenXR extensions like <code>XR_MSFT_scene_understanding</code> or the cross-vendor <strong>Scene Mesh</strong> functionality, we can bridge the gap between photons and triangles.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Ingesting environmental geometry through OpenXR extensions is a standard way to enable Mixed Reality interactions. You must use these extensions to stream sensor-generated meshes into your Vulkan-mapped buffers to ensure physical and virtual alignment.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_the_digital_twin"><a class="anchor" href="#_the_concept_the_digital_twin"></a>The Concept: The Digital Twin</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Scene understanding turns the messy physical world into a structured <strong>Digital Twin</strong>. The XR runtime uses the headset’s cameras and depth sensors (like <strong>LiDAR</strong>) to build this twin in real-time. This isn’t a static model; it is a dynamic, evolving representation of the user’s environment.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Spatial Meshing</strong>: The runtime generates a 3D triangle mesh of all visible surfaces in the room. This mesh is updated as the user moves and looks around.</p>
+</li>
+<li>
+<p><strong>Semantic Labels</strong>: The runtime categorizes parts of that mesh. Instead of just "triangles," the engine knows: "This is a Floor," "This is a Table," or "This is a Human."</p>
+</li>
+<li>
+<p><strong>Plane Detection</strong>: For simpler logic, the runtime identifies large flat surfaces, which are much cheaper to process than full 3D meshes for tasks like placing a virtual lamp.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_accessing_meshes_in_vulkan"><a class="anchor" href="#_accessing_meshes_in_vulkan"></a>Accessing Meshes in Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we request a scene mesh from OpenXR, we aren’t just getting a one-time blob of data. We are subscribing to a stream of updates. In our engine, we handle this by creating dynamic <code>vk::raii::Buffer</code> objects that we update whenever the runtime signals that the environment has changed.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Querying the scene mesh into Vulkan-mapped buffers using designated initializers</span>
+XrSceneMeshBuffersMSFT meshBuffers{
+    .type = XR_TYPE_SCENE_MESH_BUFFERS_MSFT,
+    .vertexCapacityInput = maxVertices,
+    .vertices = <span class="hljs-keyword">reinterpret_cast</span>&lt;XrVector3f*&gt;(*vertexBufferMemory),
+    .indexCapacityInput = maxIndices,
+    .indices = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>*&gt;(*indexBufferMemory)
+};
+
+<span class="hljs-comment">// The call that populates our Vulkan-mapped memory from the sensors</span>
+xrGetSceneMeshBuffersMSFT(sceneHandle, meshId, &amp;meshBuffers);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Crucially, because this data is dynamic, we must use <strong>Timeline Semaphores</strong> to ensure the GPU doesn’t try to render a spatial mesh while the XR runtime is still updating its vertices.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_semantic_labels_meaningful_interaction"><a class="anchor" href="#_semantic_labels_meaningful_interaction"></a>Semantic Labels: Meaningful Interaction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Semantic labels are the "Intelligence Layer" of scene understanding. Instead of just seeing geometry, our engine can ask: "Give me all surfaces labeled as <strong>FLOOR</strong>." This allows us to implement high-level spatial logic:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Physics Interaction</strong>: Virtual objects should bounce off tables but pass through "Air."</p>
+</li>
+<li>
+<p><strong>AI Navigation</strong>: Characters should only walk on surfaces labeled as "Floor."</p>
+</li>
+<li>
+<p><strong>Contextual Occlusion</strong>: If a mesh is labeled as "Wall," we can prioritize it for occlusion tests, ensuring virtual windows don’t render "inside" physical walls.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_real_time_texture_mapping_and_decimation"><a class="anchor" href="#_advanced_real_time_texture_mapping_and_decimation"></a>Advanced: Real-Time Texture Mapping and Decimation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to refine the environmental ingestion beyond standard meshes:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Real-Time Texture Mapping</strong>: Using Vulkan’s <strong>Video Capture</strong> and <strong>Sampling</strong> extensions, you can use raw camera feeds to project physical room colors onto the scanned geometry in a compute shader, creating a photorealistic "Digital Twin."</p>
+</li>
+<li>
+<p><strong>Physics Primitive Decimation</strong>: Runtimes typically provide high-poly meshes. You can use Vulkan <strong>Compute Shaders</strong> to perform real-time mesh decimation, simplifying the OpenXR scan into clean physics primitives (planes/boxes) for more efficient collision detection.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#scene_understanding">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_zero_copy_hand_off.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

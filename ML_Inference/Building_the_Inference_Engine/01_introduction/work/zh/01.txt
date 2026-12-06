@@ -1,0 +1,110 @@
+@@ b001
+构建推理引擎：简介
+
+@@ b002
+你已经了解了机器学习推理（ML inference）流程，探索过 ONNX Runtime 这样的第三方库，也实现过一些基本的 Vulkan 计算运算。现在问题来了：既然 ONNX Runtime 这样的库已经存在而且工作得很好，你为什么还要构建自己的推理引擎（inference engine）？
+
+@@ b003
+诚实的答案是：对大多数生产应用来说，你多半不该自己造。ONNX Runtime 背后是多年的优化工作，支持数百个算子（operator），并且在无数部署中经受过实战检验。能用它就用它。
+
+@@ b004
+但理解如何构建一个推理引擎，能教给你更深层次的东西。它会揭开引擎内部运作的神秘面纱。当你遇到性能瓶颈、数值精度问题或部署约束时，你会明白它们为什么会发生、又该如何应对。对于什么时候该用哪个库、哪些优化真正重要、你正在做哪些权衡，你也会做出更好的决策。
+
+@@ b005
+本章教你从零开始构建一个简单但功能可用的推理引擎。它算不上生产级，但足够真实，能在你的 GPU 上运行真正的神经网络（neural network）。
+
+@@ b006
+我们的旅程
+
+@@ b007
+我们会分阶段来构建，每个阶段都让你对它的理解深入一层：
+
+@@ b008
+**阶段 1：硬编码的前向传播**。我们从最简单的可行方案起步——一个神经网络，逐层硬编码。你从一个简单的二进制文件加载权重（weight），按顺序执行每一层的计算着色器（compute shader）。没有灵活性，没有抽象，只有直接的执行。这是我们的基线（baseline）。它能跑起来，更重要的是，它完全容易理解。
+
+@@ b009
+**阶段 2：识别模式**。看到硬编码版本跑起来之后，你会注意到其中的重复。每一层做的事情都类似：分配缓冲区（buffer）、上传数据、绑定描述符（descriptor）、分发（dispatch）计算着色器。差别只在细节上——用哪个着色器、什么维度、哪些参数。我们找出什么是公共的、什么是变化的。
+
+@@ b010
+**阶段 3：抽象**。识别出模式之后，我们开始构建抽象。用一个张量（tensor）类表示数据，用一个运算接口表示层，用一个图（graph）结构记录连接关系。这样我们就能表示任何网络，而不只是我们硬编码的那一个。
+
+@@ b011
+**阶段 4：模型格式**。现在我们需要一种办法，把网络定义和权重送进我们的引擎。我们本可以自己发明一种格式，但业界早就解决了这个问题。ONNX 和 TensorFlow Lite 是这个领域通用的标准格式。我们学习解析（parse）它们，提取出图结构和训练好的权重。
+
+@@ b012
+**阶段 5：整合**。最后，我们把所有部分连接起来。加载模型文件、构建内部表示（representation）、分配 GPU 资源、执行推理。结果就是一个能运行真实网络的、可用的推理引擎。
+
+@@ b013
+我们要构建什么
+
+@@ b014
+到本章结束时，你会得到这样的代码：
+
+@@ b015
+加载一个训练好的 MNIST 模型（手写数字识别）
+
+@@ b016
+从 ONNX 或 TensorFlow Lite 格式解析出模型结构和权重
+
+@@ b017
+在 Vulkan 计算上执行完整的前向传播（forward pass）
+
+@@ b018
+产出正确的预测结果（可以用 PyTorch/TensorFlow 验证）
+
+@@ b019
+这个实现不会是生产级的。它只支持有限的几种层类型（全连接、卷积、ReLU、最大池化）。它也不会带上所有优化。但它是真实的、完整的，而且有教学价值。
+
+@@ b020
+教学代码与生产代码
+
+@@ b021
+在整章中，我们做的选择都是清晰优先于性能。在生产代码里，你会用到这样的技术：
+
+@@ b022
+算子融合（operator fusion，即把多个运算合并到一个着色器里，在[进阶主题：模型优化](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/05_model_optimization.html)中讲到）
+
+@@ b023
+高级内存池化（即让生命周期不重叠的缓冲区得到复用，在[进阶主题：内存管理](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/04_memory_management.html)中讲到）
+
+@@ b024
+FP16 或 INT8 量化（quantization，即用精度换速度，在[进阶主题：量化策略](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/02_quantization_strategies.html)中讲到）
+
+@@ b025
+多线程图执行（让相互独立的运算并行运行）
+
+@@ b026
+我们会在后面的章节里涉及这些技术，但我们的推理引擎会保持简单。目标是理解，而不是最大吞吐量。
+
+@@ b027
+前置要求
+
+@@ b028
+在继续之前，你应该已经熟悉以下内容：
+
+@@ b029
+Vulkan 计算着色器（在主教程的[计算着色器](https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html)一章中讲过）
+
+@@ b030
+基本的神经网络概念（在“机器学习推理流程”部分讲过）
+
+@@ b031
+C++ 编程，尤其是 RAII 和智能指针（smart pointer）
+
+@@ b032
+我们会全程使用 Vulkan-Hpp 的 RAII 绑定，并沿用主教程中的模式。
+
+@@ b033
+可运行的代码
+
+@@ b034
+所有完整、可运行的代码都放在教程的 [ml_inference](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/) 目录里。本章各节解释概念、展示关键片段，但我们不会把几千行代码塞进教程正文。我们说“去看附件”是认真的——代码就在那里，能编译，也能运行。
+
+@@ b035
+我们教你的是思考问题本身，而不是背诵语法。
+
+@@ b036
+让我们从最简单的版本开始：一次硬编码的前向传播。
+
+@@ b037
+[上一页：向量加法示例](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/07_vector_addition_example.html) \| [下一页：硬编码的前向传播](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/02_hardcoded_forward_prop.html)

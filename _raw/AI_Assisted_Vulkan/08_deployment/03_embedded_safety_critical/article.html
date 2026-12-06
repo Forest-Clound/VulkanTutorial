@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Embedded & Safety Critical Systems :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Embedded &amp; Safety Critical Systems</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction_managing_the_minimums">Introduction: Managing the Minimums</a></li><li data-level="1"><a href="#_tutorial_managing_the_embedded_memory_map">Tutorial: Managing the Embedded Memory Map</a><ul><li data-level="2"><a href="#_step_1_loading_the_hardware_profile">Step 1: Loading the Hardware Profile</a></li><li data-level="2"><a href="#_step_2_optimizing_the_allocation">Step 2: Optimizing the Allocation</a></li></ul></li><li data-level="1"><a href="#_tutorial_shader_quantization_for_maliadreno">Tutorial: Shader Quantization for Mali/Adreno</a><ul><li data-level="2"><a href="#_step_1_the_precision_audit">Step 1: The Precision Audit</a></li><li data-level="2"><a href="#_step_2_applying_the_quantization">Step 2: Applying the Quantization</a></li></ul></li><li data-level="1"><a href="#_tutorial_vulkan_sc_compliance_check">Tutorial: Vulkan SC Compliance Check</a><ul><li data-level="2"><a href="#_step_1_the_compliance_audit">Step 1: The Compliance Audit</a></li><li data-level="2"><a href="#_step_2_the_sc_refactor">Step 2: The SC Refactor</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction_managing_the_minimums"><a class="anchor" href="#_introduction_managing_the_minimums"></a>Introduction: Managing the Minimums</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Embedded systems — the Raspberry Pi, NVIDIA Jetson boards, or custom SoC hardware — are the most constrained environments in the Vulkan ecosystem. You’re often working with a single gigabyte of shared memory and a CPU that’s a fraction of the speed of a desktop processor. There’s little room for approximate answers here.</p>
+</div>
+<div class="paragraph">
+<p>An AI assistant can help by continuously checking your resource allocation against hard hardware limits and by suggesting the aggressive quantization needed to fit modern graphics techniques into a small silicon footprint. Treat its output as a starting point to verify against your actual device profile, not as a guarantee of correctness.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tutorial_managing_the_embedded_memory_map"><a class="anchor" href="#_tutorial_managing_the_embedded_memory_map"></a>Tutorial: Managing the Embedded Memory Map</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Embedded development is about hard limits rather than reasonable defaults. Use your assistant to audit your resource allocation against the specific constraints of your SoC.</p>
+</div>
+<div class="sect2">
+<h3 id="_step_1_loading_the_hardware_profile"><a class="anchor" href="#_step_1_loading_the_hardware_profile"></a>Step 1: Loading the Hardware Profile</h3>
+<div class="paragraph">
+<p>Feed the assistant your device’s memory map and the requirements for your target resolution.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">I am developing for an NVIDIA Jetson Nano with 4GB of
+unified memory. 512MB is reserved for the display
+controller and OS. Our target is 1080p triple-buffered.
+
+Analyze our 'PoolAllocator.cpp'. We are pre-allocating
+five 64MB heaps. Will this leave enough headroom
+for the swapchain and our G-Buffer?</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_optimizing_the_allocation"><a class="anchor" href="#_step_2_optimizing_the_allocation"></a>Step 2: Optimizing the Allocation</h3>
+<div class="paragraph">
+<p>Once you have the audit results, ask for a refactored allocation strategy that reduces wasted padding.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Example memory allocation for embedded targets</span>
+VkMemoryAllocateInfo allocInfo = {};
+allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+allocInfo.allocationSize = reclaimedSize; <span class="hljs-comment">// Optimized size</span>
+<span class="hljs-comment">// The assistant can suggest specific memory types for the Jetson's unified memory</span>
+allocInfo.memoryTypeIndex = unifiedMemoryIndex;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tutorial_shader_quantization_for_maliadreno"><a class="anchor" href="#_tutorial_shader_quantization_for_maliadreno"></a>Tutorial: Shader Quantization for Mali/Adreno</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On embedded systems, shader precision has a direct effect on power consumption. Downgrading variables to <code>mediump</code> (FP16) can noticeably improve performance, though it comes with a real risk of visible artifacts if applied carelessly.</p>
+</div>
+<div class="sect2">
+<h3 id="_step_1_the_precision_audit"><a class="anchor" href="#_step_1_the_precision_audit"></a>Step 1: The Precision Audit</h3>
+<div class="paragraph">
+<p>Give the assistant your fragment shader and ask it to identify candidates for quantization, then check its suggestions against your own visual testing rather than taking them on faith.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Audit 'PBR.frag' for a Mali-G710 GPU.
+Which variables can we safely downgrade to 'mediump'
+(FP16) without causing visible artifacts in our
+specular reflections or normal mapping?</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_applying_the_quantization"><a class="anchor" href="#_step_2_applying_the_quantization"></a>Step 2: Applying the Quantization</h3>
+<div class="paragraph">
+<p>Review the refactored shader it proposes. Switching to <code>mediump</code> for normalization and intermediate lighting steps reduces register pressure, which allows more threads to run in parallel — but verify the visual result before committing to it.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Fragment shader using FP16 intermediates for embedded targets</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">out</span> <span class="hljs-type">vec4</span> outColor;
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-keyword">mediump</span> <span class="hljs-type">vec3</span> normal = <span class="hljs-built_in">normalize</span>(inNormal);
+    <span class="hljs-keyword">mediump</span> <span class="hljs-type">vec3</span> lightDir = <span class="hljs-built_in">normalize</span>(uBo.lightPos - inPos);
+    <span class="hljs-comment">// ... lighting calculations at FP16 ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tutorial_vulkan_sc_compliance_check"><a class="anchor" href="#_tutorial_vulkan_sc_compliance_check"></a>Tutorial: Vulkan SC Compliance Check</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In automotive and industrial environments, Vulkan SC requires every resource to be pre-allocated ahead of time. This is a case where you should treat AI output as a first pass, not a certification — actual SC compliance needs to be verified against the spec and your certification process, not just an assistant’s opinion.</p>
+</div>
+<div class="sect2">
+<h3 id="_step_1_the_compliance_audit"><a class="anchor" href="#_step_1_the_compliance_audit"></a>Step 1: The Compliance Audit</h3>
+<div class="paragraph">
+<p>Feed your initialization sequence to the assistant and ask it to check for SC 1.0 violations.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">Audit 'VulkanContext::initializeSC'.
+Check if our 'PipelineCache' warming logic is compliant
+with the Vulkan SC 1.0 specification for offline compilation.
+Are we using any illegal dynamic state like 'VK_DYNAMIC_STATE_LINE_WIDTH'?</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_the_sc_refactor"><a class="anchor" href="#_step_2_the_sc_refactor"></a>Step 2: The SC Refactor</h3>
+<div class="paragraph">
+<p>If it finds a violation, such as dynamic line width, ask it to generate the pre-baked pipeline array needed to stay compliant, then confirm the result yourself against the spec.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Embedded deployment comes down to working within hard memory and CPU budgets. AI can help audit allocations and suggest quantization strategies, but this is one of the areas in this series where the assistant’s output deserves the most scrutiny — the cost of an error is a device that doesn’t work, not just a slower frame.</p>
+</div>
+<div class="paragraph">
+<p>That covers desktop, mobile, and embedded deployment. The next section is a FAQ and a capstone project that ties the tools from this series together.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="../09_faq.html" class="xref page">Common Questions &amp; Troubleshooting (FAQ)</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

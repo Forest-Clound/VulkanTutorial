@@ -1,0 +1,85 @@
+# 03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation 译文 2/2（b059–b095）
+
+@@ b059
+有了用来指定要使用的交换链图像的 imageIndex，我们现在可以录制命令缓冲区了。调用 `recordCommandBuffer` 函数来录制我们想要的命令。
+
+@@ b061
+在提交录制好的命令缓冲区之前，还有一件事要处理。我们在 `drawFrame` 开头等待的那个栅栏，会在提交的工作完成时被发出信号，但它对上一帧的呈现只字未提——呈现是在 `renderFinishedSemaphore` 上等待的。由于我们只有一个 `renderFinishedSemaphore`，如果在呈现引擎可能还在等待它时就再次提交，就会向一个仍在使用中的信号量发出信号。为了让本章保持简单，我们让队列等待它之前所有的工作（包括呈现）都完成：
+
+@@ b063
+这是一种非常初级的同步方式，它会阻止 CPU 和 GPU 并行工作，不应该在生产环境中使用。在[下一章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html)中，我们将改用多个在途帧（frames in flight），并为每幅交换链图像各配一个 `renderFinishedSemaphore`。
+
+@@ b064
+命令缓冲区已经录制完毕，现在可以提交它了。
+
+@@ b065
+提交命令缓冲区
+
+@@ b066
+队列提交和同步通过 `vk::SubmitInfo` 结构体中的参数来配置。
+
+@@ b068
+前三个参数指定在开始执行之前要等待哪些信号量，以及在管线的哪个（哪些）阶段等待。我们希望等到图像可用之后再向它写入颜色，所以我们指定的是图形管线中写入颜色附件的那个阶段。这意味着理论上，在图像尚不可用时，实现就可以开始执行顶点着色器之类的工作。`waitStages` 数组{{tn|代码清单中的对应参数是 `pWaitDstStageMask`。}}中的每一项都对应 `pWaitSemaphores` 中相同索引处的信号量。
+
+@@ b069
+接下来的参数指定实际提交执行的是哪些命令缓冲区。我们只是提交手头的这一个命令缓冲区。
+
+@@ b070
+`pSignalSemaphores` 参数指定在命令缓冲区执行完成之后要向哪些信号量发出信号。在我们的例子中，用 `renderFinishedSemaphore` 来实现这个目的。
+
+@@ b072
+现在可以使用 `vk::raii::Queue::submit` 把命令缓冲区提交到图形队列。当工作负载大得多时，为了效率，这个函数接受一个 `vk::SubmitInfo` 结构体数组作为参数。最后一个参数引用一个可选的栅栏，它会在命令缓冲区执行完成时被发出信号。这让我们可以知道命令缓冲区何时可以安全地重用，所以我们要给它 `*drawFence`，下一帧会在它上面等待。
+
+@@ b073
+呈现
+
+@@ b074
+绘制一帧的最后一步，是把结果提交回交换链，让它最终显示到屏幕上。呈现通过 `drawFrame` 函数末尾的一个 `vk::PresentInfoKHR` 结构体来配置。
+
+@@ b076
+前两个参数指定在呈现可以进行之前要等待哪些信号量，和 `vk::SubmitInfo` 一样。由于我们要等待命令缓冲区执行完毕——也就是三角形绘制完成——我们取将要被发出信号的那些信号量，并在它们上面等待，因此使用 `renderFinishedSemaphore`。
+
+@@ b077
+接下来两个参数指定要向哪些交换链呈现图像，以及每个交换链对应的图像索引。这里几乎总是只有一个。
+
+@@ b079
+还有最后一个可选参数 `pResults`。它允许你指定一个 `vk::Result` 值的数组，用来检查每个交换链的呈现是否成功。如果只用一个交换链，就不需要它，因为可以使用呈现函数的返回值。
+
+@@ b081
+`vk::raii::Queue::presentKHR` 函数提交向交换链呈现一幅图像的请求。我们将在下一章为 `vk::raii::SwapchainKHR::acquireNextImage` 和 `vk::raii::Queue::presentKHR` 添加错误处理，因为与到目前为止见过的函数不同，它们的失败并不一定意味着程序应该终止。
+
+@@ b082
+如果到这一步为止你都做得正确，那么运行程序时，你应该会看到类似下面这样的画面：
+
+@@ b084
+这个彩色的三角形可能看起来和你平时在图形学教程里见到的不太一样。这是因为本教程让着色器在线性色彩空间中做插值，之后再转换到 sRGB 色彩空间。
+
+@@ b085
+太棒了！不过遗憾的是，你会发现在启用验证层（validation layer）的情况下，程序一关闭就会崩溃。`debugCallback` 打印到终端的消息告诉了我们原因：
+
+@@ b086
+信号量仍在使用中
+
+@@ b087
+记住，`drawFrame` 中的所有操作都是异步的。这意味着当我们退出 `mainLoop` 中的循环时，绘制和呈现操作可能还在进行中。在这种时候清理资源可不是个好主意。
+
+@@ b088
+为了解决这个问题，我们应该在退出 `mainLoop` 并销毁窗口之前，等待逻辑设备（logical device）完成操作：
+
+@@ b090
+你也可以用 `vk::raii::Queue::waitIdle` 等待特定命令队列中的操作完成。这些函数可以作为一种非常初级的同步手段。你会看到，程序现在在关闭窗口时可以毫无问题地退出。
+
+@@ b091
+总结
+
+@@ b092
+在写下了 500 多行代码之后，我们终于到了能看到东西出现在屏幕上的阶段！从零搭建一个 Vulkan 程序确实要做大量工作，但要领会的要点是：Vulkan 通过它的显式性给了你巨大的控制力。我建议你现在花些时间重读代码，在脑海中建立一个模型，理解程序里所有 Vulkan 对象各自的用途以及它们之间的相互关系。从现在开始，我们将基于这些知识来扩展程序的功能。
+
+@@ b093
+另外，在后面的章节中，我们会讨论时间线信号量和内存屏障（memory barrier），进一步加深对 Vulkan 中同步的理解。同步是最能发挥 Vulkan 真正实力的领域之一，所以它相当复杂。虽然头几次理解起来会很费劲，但这确实是后续内容的基础。等你手头的工具箱里有了更多工具、能做更细致的事情时，一切真的会越来越容易。
+
+@@ b094
+[下一章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html)将扩展渲染循环，以处理多个在途帧。
+
+@@ b095
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/15_hello_triangle.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.frag)

@@ -1,0 +1,130 @@
+# Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization 译文 1/1（b001–b047）
+
+@@ b001
+针对移动 GPU 的优化
+
+@@ b002
+另一种目标函数
+
+@@ b003
+在桌面上，我们优化时几乎只盯着**时间**：一次分发要花多少毫秒？而在移动和嵌入式设备上，目标函数又多了两项，而且它们往往比原始延迟**更重要**：
+
+@@ b004
+**能耗**——每消耗一焦耳，电池就少一分，热量就多一分。
+
+@@ b005
+**持续性能**——一个内核跑得飞快却触发了**热节流**，平均下来反而比在功耗包络内平稳运行的内核更慢。
+
+@@ b006
+这让我们不得不重新审视前面各章的一切。最快的内核，往往恰恰是访问 DRAM 最少的那个。
+
+@@ b007
+把 DRAM 流量降到最低
+
+@@ b008
+由于外部内存带宽在移动设备的功耗预算里占主导地位，你首要的优化杠杆是**数据搬运**，而不是算术运算。
+
+@@ b009
+**合并通道。** 两个各自读写一整幅全分辨率缓冲区的内核，要付两次 DRAM 往返的代价。把它们融合成单个内核、让中间结果留在寄存器或共享内存里，可以让带宽减半。
+
+@@ b010
+**放手使用共享内存和子组。** 我们在桌面上为了**速度**而使用的 LDS 分块（第 3 章）和子组 shuffle（第 4 章），在移动端首先是一种**功耗**优化——把数据留在片上，就能避开开销高昂的 DRAM 一跳。
+
+@@ b011
+**压缩和打包。** 用能保证结果正确的最小精度来存储中间结果（见下文），并把多个值打包进一个字，以减少访存事务的次数。
+
+@@ b012
+一个完整的例子：融合模糊与色调映射
+
+@@ b013
+假设某个摄影管线先对图像做模糊，然后应用一条色调映射曲线。最直接的做法是两次分发：
+
+@@ b015
+对一幅 1200 万像素的 FP16 图像（每通道 2 字节、共 4 个通道）来说，单程大约就是 96 MB，这样的往返一共要走四次：约 384 MB 的 DRAM 流量。在手机上，每搬运一 MB 都意味着可感知的电池消耗和发热，这才是主要的开销——相比之下，算术运算几乎是免费的。
+
+@@ b016
+把这两个阶段融合进单个内核后，模糊好的像素留在寄存器里，立即应用色调映射，中间缓冲区的写入**和**读取就都省掉了：
+
+@@ b018
+这样往返次数减半（约 192 MB 而不是 384 MB），还省掉了一次全尺寸的内存分配。在移动端，这经常是能拿到的最大单项收益，而且在算术上分文不花。
+
+@@ b019
+用好 16 位精度
+
+@@ b020
+大多数现代移动 GPU 执行 **FP16** 的速率是 FP32 的两倍，而且更关键的是，要搬运的字节数也只有一半。对能够容忍精度下降的工作负载——图像处理、许多机器学习推理内核、音频——把存储和运算都换成 16 位，通常就是一次近乎免费的 2 倍提速。
+
+@@ b021
+由于本教程以 Slang 为主，这里给出 Slang 版的半精度内核：`half` 直接映射为 16 位浮点数，编译器会替你生成所需的 16 位 SPIR-V capability：
+
+@@ b023
+等价的 GLSL 则把所需的扩展写得明明白白，读厂商示例时了解一下很有用：
+
+@@ b025
+无论采用哪种写法，都必须在创建设备时启用 `VkPhysicalDeviceShaderFloat16Int8Features::shaderFloat16` 和配套的 16 位存储特性（参见上一节那段防御性的特性启用代码），并且**始终**要验证数值对你的用例来说仍然可以接受。一个有用的技巧是：累加保持在 FP32 中，而输入输出用 FP16 存储——这正是协作矩阵章节里那套混合精度思路，只不过这次是为了带宽，而不是为了张量单元。
+
+@@ b026
+合理设置工作组大小
+
+@@ b027
+桌面上那种“随便用 256 或 1024 个调用”的习惯，在移动端是有实际危害的：
+
+@@ b028
+尊重上一节查询到的 `maxComputeWorkGroupInvocations`（可能只有 128）和 `maxComputeSharedMemorySize`（可能只有 16 KB）。
+
+@@ b029
+优先选择设备报告的 `subgroupSize` 的整数倍作为工作组大小，这样就不会浪费任何 lane。
+
+@@ b030
+更小的工作组能在狭窄的移动核心上改善**占用率**，并减轻共享内存的压力。去实测，别想当然。
+
+@@ b031
+管理发热与频率
+
+@@ b032
+手机无法一直维持 GPU 的峰值频率。重负载持续几秒之后，调频器（governor）就会降低频率以留在散热包络之内，你测得的吞吐量随之下滑。一些实用的策略：
+
+@@ b033
+**测持续性能，不要只看峰值。** 基准测试要跑上几十秒而不是单次分发，才能看到降频之后的稳定状态。
+
+@@ b034
+**摊开做，不要猛冲。** 对后台或周期性的工作，以较低的频率把计算摊到多帧里进行，每焦耳能完成的总工作量，往往比先全速猛跑、随后被降频的做法更多。
+
+@@ b035
+**谨慎使用 `VK_EXT_global_priority`。** 抬高队列优先级可能让系统其余部分挨饿，让发热与用户体验之间的权衡变得更糟。
+
+@@ b036
+在真实设备上做性能分析
+
+@@ b037
+在移动性能这件事上，模拟器和桌面 GPU 都会骗你。请用厂商工具在真实硬件上分析：
+
+@@ b038
+[**Arm Performance Studio**（前身为 Streamline）](https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio)（[https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio](https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio)）——Mali 和 Immortalis GPU 的主力性能分析套件。其中 **Arm Streamline** 提供时间线级别的 CPU/GPU 计数器，**Mali Offline Compiler** 逐着色器估算寄存器用量和吞吐量，还附带 **Mali Texture Compression Tool**。免费下载，主机端支持 Windows/Linux/macOS。
+
+@@ b039
+[**Qualcomm Snapdragon Profiler**](https://developer.qualcomm.com/software/snapdragon-profiler)（[https://developer.qualcomm.com/software/snapdragon-profiler](https://developer.qualcomm.com/software/snapdragon-profiler)）——在 Adreno 设备上捕获 GPU 计数器、内存带宽以及 Vulkan 命令缓冲区跟踪。还捆绑了 **Adreno GPU Profiler**，可用于更底层的着色器分析。需要 Qualcomm 开发者账号（免费）。
+
+@@ b040
+[**Imagination PVRTune**](https://developer.imaginationtech.com/pvrtune/)（[https://developer.imaginationtech.com/pvrtune/](https://developer.imaginationtech.com/pvrtune/)）——面向 PowerVR/BXT/IMG 各款芯片的 GPU 计数器捕获和时间线查看器。可与 **PVRShaderEditor**（离线着色器分析）和 **PowerVR SDK** 工具搭配使用。免费下载。
+
+@@ b041
+[**Android GPU Inspector（AGI）**](https://gpuinspector.dev/)（[https://gpuinspector.dev/](https://gpuinspector.dev/)）——Google 的开源、厂商中立性能分析器。它能捕获完整的**帧跟踪**，包括所有 Vulkan API 调用、资源的生命周期，在支持的设备上还能捕获硬件性能计数器。当你拿不准该先求助于哪家厂商的工具时，这是最好的起点；它适用于 Mali、Adreno 以及其他暴露了 `VK_LAYER_performance_counters` 层的驱动。
+
+@@ b042
+读懂性能分析器给出的信息
+
+@@ b043
+这些工具会展示这里最重要的指标——外部内存的**读/写字节数**——以及 ALU 利用率和占用率。一个好习惯是：先算出你内核的**理论**最小流量（输入字节 + 输出字节），再拿它和性能分析器报告的实测外部读/写字节数作比较。如果你搬运的数据达到了理论最小值的 3–4 倍，就说明存在多余的 DRAM 流量，可以通过融合或缓存来消除。这相当于性能审计章节中 屋顶线（Roofline）分析的移动版，只不过坐标轴上放的是**字节和焦耳**，而不是 FLOPS。
+
+@@ b044
+对基于 `clvk` 的工作负载来说，AGI 里 Vulkan 层面的捕获尤其有用：由于 `clvk` 会把你的 OpenCL 调用翻译成 Vulkan 命令，AGI 能让你确切看到生成了哪些 `vkCmdDispatch` 调用，以及屏障和内存流量都落在了哪里。
+
+@@ b045
+小结
+
+@@ b046
+优化移动端计算，首先要关注**带宽和瓦数**，其次才是算术。合并通道，用共享内存和子组把数据留在片上，在正确性允许的地方降到 FP16，按照设备的真实限制设置工作组大小，并用厂商的性能分析器在硬件上验证持续性能。养成这些习惯之后，你为桌面写的那些内核，也能在电池供电的设备上成为守规矩的好公民。
+
+@@ b047
+[上一页：Android 上的计算](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute.html) \| [下一页：超越移动端：嵌入式与无头计算](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/04_embedded_beyond_mobile.html)

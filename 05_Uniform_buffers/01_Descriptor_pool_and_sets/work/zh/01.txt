@@ -1,0 +1,112 @@
+# Descriptor pool and sets :: 描述符池与描述符集 — b001–b077（代码块不译）
+
+@@ b001
+描述符池与描述符集
+@@ b002
+简介
+@@ b003
+上一章的描述符集布局（descriptor set layout）描述了可以绑定的描述符类型。在本章中，我们将为每个 `vk::raii::Buffer` 资源创建一个描述符集，把它绑定到统一缓冲区描述符上。
+@@ b004
+描述符池
+@@ b005
+描述符集不能直接创建，它们必须像命令缓冲区那样从池中分配。描述符集对应的这个东西，不出所料地叫做*描述符池*（descriptor pool）。我们将编写一个新函数 `createDescriptorPool` 来建立它。
+@@ b007
+我们首先需要用 `vk::DescriptorPoolSize` 结构体来描述描述符集将要包含哪些类型的描述符，以及各多少个。
+@@ b009
+我们要为每一帧分配一个这种类型的描述符。这个池大小结构体被主 `vk::DescriptorPoolCreateInfo` 所引用：
+@@ b011
+除了可用的单个描述符的最大数量之外，我们还需要指定可以分配的描述符集的最大数量。
+@@ b012
+这个结构体有一个类似于命令池的可选标志，决定单个描述符集能否被单独释放。由于 `vk::raii::DescriptorSets` 在销毁时会销毁底层的 `vk::DescriptorSet`，我们需要把它设为 `vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet` 来允许这种释放。
+@@ b014
+添加一个新的类成员来存储描述符池的句柄，并调用 `vk::raii::DescriptorPool` 的构造函数来创建它。
+@@ b015
+描述符集
+@@ b016
+现在我们可以分配描述符集本身了。为此添加一个 `createDescriptorSets` 函数：
+@@ b018
+描述符集的分配用一个 `vk::DescriptorSetAllocateInfo` 结构体来描述。你需要指定从中分配的描述符池、要分配的描述符集数量，以及作为它们基础的描述符集布局：
+@@ b020
+在我们的例子里，我们会为每个在途帧创建一个描述符集，它们全都使用同一个布局。不巧的是，我们确实需要布局的所有这些副本，因为下一个函数期望一个与描述符集数量相匹配的数组。
+@@ b021
+添加一个类成员来持有描述符集句柄，并用 `vk::raii::Device::allocateDescriptorSets` 来分配它们：
+@@ b023
+现在描述符集已经分配好了，但其中的描述符还需要配置。我们现在添加一个循环来填充每个描述符：
+@@ b025
+引用缓冲区的描述符（比如我们的统一缓冲区描述符）用一个 `vk::DescriptorBufferInfo` 结构体来配置。这个结构体指定缓冲区，以及缓冲区内包含描述符数据的区域。
+@@ b027
+如果你像本例中这样覆盖整个缓冲区，那么 range 也可以使用 `vk::WholeSize` 值。描述符的配置用 `vk::raii::Device::updateDescriptorSets` 函数来更新，它接受一个 `vk::WriteDescriptorSet` 结构体数组作为参数。
+@@ b029
+前两个字段指定要更新的描述符集和绑定。我们给统一缓冲区绑定的索引是 `0`。记住，描述符可以是数组，所以我们还需要指定数组中想要更新的第一个索引。我们没有使用数组，所以索引就是 `0`。
+@@ b030
+我们需要再次指定描述符的类型。可以从 `dstArrayElement` 索引开始，一次性更新数组中的多个描述符。`descriptorCount` 字段指定你想更新多少个数组元素。
+@@ b031
+最后一个字段引用一个带有 `descriptorCount` 个结构体的数组，由它们真正配置描述符。三个之中究竟该用哪一个，取决于描述符的类型。`pBufferInfo` 字段用于引用缓冲区数据的描述符。这个结构体里还有其他成员，在本示例中没有用到：`pImageInfo` 用于引用图像数据的描述符，`pTexelBufferView` 用于引用缓冲区视图的描述符。我们的描述符基于缓冲区，所以我们只用 `pBufferInfo`。
+@@ b033
+这些更新通过 `vk::raii::Device::updateDescriptorSets` 来应用。它接受两个数组作为参数：一个 `vk::WriteDescriptorSet` 数组和一个 `vk::CopyDescriptorSet` 数组。顾名思义，后者可以用来在描述符之间互相复制。
+@@ b034
+使用描述符集
+@@ b035
+现在我们需要更新 `recordCommandBuffer` 函数，用 `vk::raii::CommandBuffer::bindDescriptorSets` 把每一帧对应的正确描述符集真正绑定到着色器中的描述符上。这一步需要在 `vk::raii::CommandBuffer::drawIndexed` 调用之前完成：
+@@ b037
+与顶点缓冲区和索引缓冲区不同，描述符集并不是图形管线独有的。因此，我们需要指明想把描述符集绑定到图形管线还是计算管线。下一个参数是描述符所基于的布局。再接下来两个参数指定第一个描述符集的索引，以及要绑定的描述符集数组。我们马上就会回到这一点。最后一个参数指定一个偏移量数组，用于动态描述符（dynamic descriptor）。我们会在以后的章节中看到它们。
+@@ b038
+如果你现在运行程序，会很遗憾地发现什么都看不见。问题在于，由于我们做的 Y 翻转{{tn|上一章实际是在视口里做的翻转，此处原文仍说改在投影矩阵里；两种做法对绕向的影响相同。}}，顶点现在按逆时针顺序绘制，而不是顺时针顺序。这会触发背面剔除（backface culling），导致任何几何体都画不出来。进入 `createGraphicsPipeline` 函数，修改 `vk::PipelineRasterizationStateCreateInfo` 中的 `frontFace` 来纠正这一点：
+@@ b040
+再次运行你的程序，现在应该能看到下面的画面：
+@@ b041
+旋转的四边形
+@@ b042
+矩形变成了正方形，因为投影矩阵现在会校正宽高比。屏幕尺寸变化由 `updateUniformBuffer` 负责处理，所以我们不需要在 `recreateSwapChain` 中重新创建描述符集。
+@@ b043
+对齐要求
+@@ b044
+到目前为止，我们一直含糊带过的一件事是：C++ 结构体中的数据到底应该如何与着色器中的 uniform 定义相匹配。看起来最简单的做法就是在两边使用相同的类型：
+@@ b046
+然而，事情并没有这么简单。例如，试着把结构体和着色器改成下面这样：
+@@ b048
+重新编译着色器和程序并运行，你会发现你到目前为止一直在做的那个彩色正方形消失了！这是因为我们没有把*对齐要求*（alignment requirement）考虑在内。
+@@ b049
+Vulkan 要求你结构体中的数据在内存中以特定的方式对齐，例如：
+@@ b050
+标量必须按 N 对齐（对于 32 位浮点数来说 N = 4 字节）。
+@@ b051
+`float2` 必须按 2N 对齐（即 8 字节）。
+@@ b052
+`float3` 或 `float4` 必须按 4N 对齐（即 16 字节）。
+@@ b053
+嵌套结构必须按其成员的基础对齐值向上取整到 16 的倍数来对齐。
+@@ b054
+`float4x4` 矩阵必须与 `float4` 具有相同的对齐。
+@@ b055
+对齐要求的完整列表可以在[规范](https://docs.vulkan.org/spec/latest/chapters/interfaces.html#interfaces-resources-layout)中找到。
+@@ b056
+我们原来那个只有三个 `mat4` 字段的着色器已经满足了对齐要求。每个 `mat4` 的大小是 4 x 4 x 4 = 64 字节，所以 `model` 的偏移是 `0`，`view` 的偏移是 64，`proj` 的偏移是 128。这些都是 16 的倍数，所以一切正常。
+@@ b057
+新的结构体以一个只有 8 字节大小的 `vec2` 开头，因此打乱了所有偏移。现在 `model` 的偏移是 `8`，`view` 的偏移是 `72`，`proj` 的偏移是 `136`，没有一个是 16 的倍数。为了解决这个问题，我们可以使用 C++11 引入的 [`alignas`](https://en.cppreference.com/w/cpp/language/alignas) 说明符：
+@@ b059
+如果你现在重新编译并运行程序，应该会看到着色器再次正确地接收到矩阵值。
+@@ b060
+幸运的是，有一个办法可以让你在*大多数*时候都不必去想这些对齐要求。我们可以在包含 GLM 之前定义 `GLM_FORCE_DEFAULT_ALIGNED_GENTYPES`：
+@@ b062
+这会强制 GLM 使用已经替我们指定好对齐要求的 `vec2` 和 `mat4` 版本。如果加上这个定义，你就可以去掉 `alignas` 说明符，程序应该仍然正常工作。
+@@ b063
+不巧的是，一旦开始使用嵌套结构，这个方法就可能失效。看看 C++ 代码中的如下定义：
+@@ b065
+再看看着色器中的如下定义：
+@@ b067
+在这种情况下，`f2` 的偏移会是 `8`，而它作为嵌套结构，本应偏移 `16`。这时你必须自己指定对齐：
+@@ b069
+这些坑很好地说明了为什么应该始终显式地声明对齐。这样，你就不会被对齐错误的古怪症状打个措手不及。
+@@ b071
+记得在移除 `foo` 字段之后重新编译你的着色器。
+@@ b072
+多个描述符集
+@@ b073
+正如前面一些结构体和函数调用所暗示的，实际上可以同时绑定多个描述符集。在创建管线布局时，你需要为每个描述符集指定一个描述符集布局。然后着色器就可以像这样引用特定的描述符集：
+@@ b075
+你可以利用这个特性，把逐对象变化的描述符和共享的描述符放进不同的描述符集。这样一来，在各次绘制调用之间就不必重新绑定大部分描述符，这可能更高效。
+@@ b076
+在[后面的章节](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/00_Images.html)中，我们将基于刚刚学到的东西，为场景添加纹理。
+@@ b077
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/23_descriptor_sets.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

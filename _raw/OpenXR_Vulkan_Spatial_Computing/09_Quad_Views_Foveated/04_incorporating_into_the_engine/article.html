@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_multi_layer_swapchain_composition">Multi-Layer Swapchain Composition</a></li><li data-level="1"><a href="#_handling_high_fidelity_insets">Handling High-Fidelity Insets</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Supporting Quad-Views (N=4) in our <code>simple_game_engine</code> requires us to move from a single-layer swapchain to a multi-layer composition in <code>renderer_rendering.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_multi_layer_swapchain_composition"><a class="anchor" href="#_multi_layer_swapchain_composition"></a>Multi-Layer Swapchain Composition</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we update <code>Render</code> to submit multiple projection layers to OpenXR. Each eye will have a peripheral (wide FOV) and a foveal (narrow, high-res) layer.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// Define two layers for the XR compositor:</span>
+        <span class="hljs-comment">// Layer 0: Peripheral (Wide FOV)</span>
+        <span class="hljs-comment">// Layer 1: Foveal (Narrow FOV, High-Res)</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrCompositionLayerProjection&gt; layers;
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> eye = <span class="hljs-number">0</span>; eye &lt; <span class="hljs-number">2</span>; ++eye) {
+            <span class="hljs-comment">// Retrieve views from OpenXR (N=4)</span>
+            <span class="hljs-comment">// xrContext provides these based on xrLocateViews</span>
+            <span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span>&amp; views = xrContext.getQuadViews();
+
+            <span class="hljs-comment">// Populate peripheral layer</span>
+            layers[<span class="hljs-number">0</span>].views[eye].pose = views[<span class="hljs-number">0</span> + eye].pose;
+            layers[<span class="hljs-number">0</span>].views[eye].fov = views[<span class="hljs-number">0</span> + eye].fov;
+            layers[<span class="hljs-number">0</span>].views[eye].subImage.swapchain = *xrPeripheralSwapchain;
+
+            <span class="hljs-comment">// Populate foveal layer (the "inset")</span>
+            layers[<span class="hljs-number">1</span>].views[eye].pose = views[<span class="hljs-number">2</span> + eye].pose;
+            layers[<span class="hljs-number">1</span>].views[eye].fov = views[<span class="hljs-number">2</span> + eye].fov;
+            layers[<span class="hljs-number">1</span>].views[eye].subImage.swapchain = *xrFovealSwapchain;
+        }
+
+        <span class="hljs-comment">// Submit multi-layer composition to OpenXR</span>
+        xrContext.submitLayers(layers);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_high_fidelity_insets"><a class="anchor" href="#_handling_high_fidelity_insets"></a>Handling High-Fidelity Insets</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our <code>createGraphicsPipeline</code>, we ensure our <code>viewMask</code> is expanded if we are rendering all 4 views in a single pass.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_resources.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createGraphicsPipeline</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    vk::PipelineRenderingCreateInfo renderingInfo{
+        .viewMask = xrMode ? <span class="hljs-number">0xF</span> : <span class="hljs-number">0x0</span>, <span class="hljs-comment">// 0xF enables views 0, 1, 2, 3</span>
+        .colorAttachmentCount = <span class="hljs-number">1</span>,
+        .pColorAttachmentFormats = &amp;swapChainImageFormat
+    };
+
+    pipelineInfo.pNext = &amp;renderingInfo;
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By moving to a multi-layer composition, we enable "Foveal Rendering" where the engine renders the center of the user’s view at a much higher resolution than the periphery. Because our engine’s <code>Render</code> loop is already dynamic, it can seamlessly switch between these views and layers, ensuring that the user always experiences the highest fidelity where they are actually looking.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_multi_layer_composition.html" class="xref page">Previous</a> | <a href="../10_Variable_Rate_Shading/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

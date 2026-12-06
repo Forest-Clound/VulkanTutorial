@@ -1,0 +1,89 @@
+@@ b001
+间接分发：在 GPU 上构建参数
+
+@@ b002
+GPU 自主性的核心
+
+@@ b003
+在传统的计算管线中，CPU 调用 `vkCmdDispatch(x, y, z)`。`x, y, z` 的值在命令缓冲区被录制的那一刻就固定下来了。
+
+@@ b004
+可如果你需要的工作组数量取决于前一个计算着色器的结果呢？比如你在对一份对象列表做剔除，只有 GPU 知道最终剩下了多少。
+
+@@ b005
+**间接分发**（`vkCmdDispatchIndirect`）解决了这个问题：它从一个 **Vulkan 缓冲区**（`VkBuffer`）而不是命令缓冲区中读取工作组数量。
+
+@@ b006
+它的工作原理
+
+@@ b007
+**准备**：创建一个带有 `VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT` 的缓冲区。
+
+@@ b008
+**GPU 更新**：运行一个“剔除”或“分析”计算着色器。这个着色器算出下一步所需的工作组数量，并把该值写进间接缓冲区。
+
+@@ b009
+**分发**：CPU 录制一次对 `vkCmdDispatchIndirect(myIndirectBuffer, offset)` 的调用。
+
+@@ b011
+从着色器写入间接命令
+
+@@ b012
+要用它，你的计算着色器（“生产者”）必须往一个符合 `VkDispatchIndirectCommand` 布局的缓冲区里写数据。
+
+@@ b014
+GLSL：手动定义缓冲区布局
+
+@@ b015
+在 GLSL 中，你要定义一个与预期结构相匹配的 `buffer` 块。关键是使用正确的对齐方式（`std430`），确保 GPU 在正确的偏移处读取这些值。
+
+@@ b017
+这里的好处在于：只要在 `vkCmdDispatchIndirect` 调用中使用同一个缓冲区，GPU 就能自主决定自己的工作负载大小，完全不需要 CPU 干预。
+
+@@ b018
+同步是关键
+
+@@ b019
+由于 GPU 写入的正是它稍后要读取的缓冲区，你必须确保写入已经完成，并且对间接分发硬件是**可见**的。
+
+@@ b020
+这需要一个如下设置的 **Vulkan 屏障**：
+
+@@ b021
+`srcStage`：`VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT`
+
+@@ b022
+`dstStage`：`VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT`
+
+@@ b023
+`srcAccess`：`VK_ACCESS_SHADER_WRITE_BIT`
+
+@@ b024
+`dstAccess`：`VK_ACCESS_INDIRECT_COMMAND_READ_BIT`
+
+@@ b025
+如果不加这个屏障，GPU 就会读到“垃圾”或陈旧数据，导致错误的分发，甚至让设备崩溃。
+
+@@ b026
+实际示例：大小可变的工作负载
+
+@@ b027
+想象你有一个粒子系统，粒子每一帧都可能死去或新生。
+
+@@ b028
+**分发 1（剔除）**：一个计算着色器遍历所有粒子，算出哪些还活着，并把它们的 ID 存进一个“存活”缓冲区。它还会递增一个原子计数器。
+
+@@ b029
+**屏障**：等待剔除完成，并让计数器对间接分发硬件可见。
+
+@@ b030
+**分发 2（更新）**：调用 `vkCmdDispatchIndirect`。GPU 读取计数器，分发恰好足够的工作组，只更新还活着的粒子。
+
+@@ b031
+这种做法比总是按粒子的“最大”数量来分发高效得多——后者会留下成千上万个闲置线程。
+
+@@ b032
+在下一节中，我们将看看 GPU 如何不止于改变自己的分发大小，而是开始生成自己的**命令链**。
+
+@@ b033
+[上一页：间接分发与 GPU 驱动的管线](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/07_GPU_Driven_Pipelines/01_introduction.html) \| [下一页：GPU 一侧的命令生成](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/07_GPU_Driven_Pipelines/03_gpu_side_command_generation.html)

@@ -1,0 +1,151 @@
+# ML_Inference/Third_Party_Libraries/07_gpu_resource_sharing 译文 2/3（b054–b110）
+
+@@ b054
+在 Linux 上，共享 GPU 内存的主要机制是 POSIX 文件描述符。Vulkan 把内存导出为文件描述符，其他 API 可以导入它。
+
+@@ b055
+**POSIX 文件描述符**——标准机制。文件描述符是引用内核对象的整数。当你把 Vulkan 内存导出为文件描述符时，得到的是对底层内核内存对象的引用。在 Linux 上，它可以与 OpenCL 以及大多数其他 GPU API 配合使用。
+
+@@ b056
+**DMA-BUF**——Linux 内核中专为在设备之间共享缓冲区而设计的框架。DMA-BUF 对嵌入式系统以及使用硬件视频编码器/解码器的场景尤其重要。Vulkan 通过 VK_EXT_external_memory_dma_buf 支持 DMA-BUF。
+
+@@ b057
+在 Linux 上，需要重点考虑的是文件描述符的所有权。文件描述符由内核进行引用计数——只有当引用这块内存的所有文件描述符都关闭后，内存才会被释放。当你从 Vulkan 导出一个文件描述符时，用完后就要由你负责关闭它（或者把这份责任转交给导入方 API）。
+
+@@ b058
+Windows：NT 句柄
+
+@@ b059
+在 Windows 上，机制是 NT 句柄（也叫 Win32 句柄）。它们在概念上与文件描述符类似，但语义是 Windows 特有的。
+
+@@ b060
+**不透明句柄**——最常见的类型。这类句柄不会直接暴露底层内存，而是由图形驱动程序管理的引用。使用 VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT_KHR。
+
+@@ b061
+**具名句柄**——带有名字的句柄，可以按名字跨进程共享。对进程间通信很有用，但在机器学习推理场景中比较少见。
+
+@@ b062
+Windows 句柄的生命周期语义与 Linux 文件描述符不同。导出句柄时，你可以指定是复制一份（创建一个新引用）还是转移（移动所有权）。对大多数机器学习推理场景来说，你想要的是复制——Vulkan 和机器学习库各自持有引用，两者都释放引用后内存才会被释放。
+
+@@ b063
+macOS 和 iOS：IOSurface
+
+@@ b064
+在 Apple 平台上，机制是 IOSurface——一个用于在进程和 API 之间共享表面的 macOS/iOS 框架。
+
+@@ b065
+IOSurface 专为图像数据设计，提供了 Metal（Apple 的图形 API）、Core Image、Core Video 以及其他框架之间的高效共享。虽然 macOS/iOS 上的 Vulkan（通过 MoltenVK）可以使用 IOSurface，但集成起来更复杂，因为底层实际上是在 Vulkan 和 Metal 之间架桥。
+
+@@ b066
+在 Apple 平台上做机器学习推理，通常的做法是使用 Core ML——它与 IOSurface 天然集成。如果你使用带 Core 机器学习执行提供程序（execution provider）的 ONNX Runtime，运行时会替你处理好 IOSurface 集成。
+
+@@ b067
+Android：硬件缓冲区
+
+@@ b068
+Android 使用 AHardwareBuffer——一个用于在不同 Android 子系统之间共享缓冲区的框架。AHardwareBuffer 构建在 Linux 的 DMA-BUF 之上，但提供了一个更高级的、Android 特有的 API。
+
+@@ b069
+Android 上的 Vulkan 通过 VK_ANDROID_external_memory_android_hardware_buffer 支持导入和导出 AHardwareBuffer。这是与 Android 的机器学习框架（带 GPU 委托的 TensorFlow Lite、NNAPI 等）共享 GPU 内存的标准机制。
+
+@@ b070
+AHardwareBuffer 的关键优势在于它是 Android 原生的机制——所有 Android GPU API 都认识它，平台特有的细节由 Android 框架代为处理。
+
+@@ b071
+把内存导入机器学习库
+
+@@ b072
+从 Vulkan 导出内存之后，你需要把它导入机器学习推理库。每个库都有自己的一套 API，但概念是相似的。
+
+@@ b073
+使用 OpenCL 执行提供程序的 ONNX Runtime
+
+@@ b074
+ONNX Runtime 的 OpenCL 执行提供程序可以使用 OpenCL 的外部内存扩展来导入外部内存：
+
+@@ b076
+拿到 OpenCL 缓冲区之后，就可以创建一个包装它的 ONNX Runtime 张量：
+
+@@ b078
+关键在于：ONNX Runtime 不会拷贝数据，而是直接在共享的 GPU 内存上运行推理。
+
+@@ b079
+使用 GPU 委托的 TensorFlow Lite
+
+@@ b080
+TensorFlow Lite 的 GPU 委托可以在 Android 上通过 AHardwareBuffer 使用外部内存：
+
+@@ b082
+在桌面平台上，TensorFlow Lite 与 GPU 委托的集成更加受限。你可能需要使用 OpenCL 互操作，或者退回到 CPU 与 GPU 之间的传输。
+
+@@ b083
+DirectML（Windows）
+
+@@ b084
+DirectML 是一个 DirectX 12 API，在 Windows 上通过共享的 NT 句柄与 Vulkan 自然集成：
+
+@@ b086
+DirectML 在 Windows 上的集成尤其干净，因为 Vulkan 和 DirectML 都构建在同一个底层 Windows 图形基础设施之上。
+
+@@ b087
+同步：保证正确性
+
+@@ b088
+共享内存只是成功的一半。你还需要保证操作按正确的顺序发生——Vulkan 在机器学习推理开始读取之前完成渲染，推理在 Vulkan 使用结果之前完成。这就需要同步。
+
+@@ b089
+同步问题
+
+@@ b090
+GPU 是异步的。你向 Vulkan 提交一个命令缓冲区，它会立即返回，GPU 稍后才执行其中的命令。同样，启动一个 OpenCL 内核或 DirectML 操作也会立即返回。没有同步的话，就会出现竞态条件：
+
+@@ b091
+机器学习推理可能在 Vulkan 尚未渲染完毕时就开始读取（读到不完整的数据）
+
+@@ b092
+Vulkan 可能在机器学习推理尚未完成时就开始渲染下一帧（覆盖还在被读取的数据）
+
+@@ b093
+结果可能不会在你期望的时刻可见（缓存一致性问题）
+
+@@ b094
+同步原语通过为执行顺序和内存可见性提供显式控制来解决这些问题。
+
+@@ b095
+Vulkan 信号量与栅栏
+
+@@ b096
+Vulkan 提供两种主要的同步原语：
+
+@@ b097
+**信号量**——GPU 与 GPU 之间的同步。信号量协调队列之间的工作：一个队列在工作完成时触发信号量，另一个队列在开始工作之前等待这个信号量。
+
+@@ b098
+**栅栏**——GPU 与 CPU 之间的同步。栅栏让 CPU 能够等待 GPU 工作完成：先由 GPU 触发栅栏，再由 CPU 等待它。
+
+@@ b099
+要做外部同步，你需要**外部信号量（external semaphore）**和**外部栅栏（external fence）**——可以与其他 API 共享的版本。
+
+@@ b100
+外部信号量
+
+@@ b101
+外部信号量的工作方式与外部内存类似：
+
+@@ b103
+然后把这个信号量导入你的机器学习库（例如 OpenCL）：
+
+@@ b105
+现在你就可以在 Vulkan 和 OpenCL 之间进行协调了：
+
+@@ b107
+这样就形成了一条依赖链：Vulkan 渲染 → 触发信号量 → OpenCL 等待 → OpenCL 运行推理 → 触发信号量 → Vulkan 等待 → Vulkan 使用结果。全部在 GPU 一侧完成，没有 CPU 参与，性能达到最大。
+
+@@ b108
+时间线信号量
+
+@@ b109
+Vulkan 1.2 引入了时间线信号量（timeline semaphore），功能更加强大。二值信号量（binary semaphore）只有已触发/未触发两种状态，而时间线信号量有一个 64 位的计数值。你可以等待特定的值，也可以把它的值触发到特定数值，从而支持更复杂的同步模式。
+
+@@ b110
+时间线信号量对管线化特别有用——当多个在途帧各自运行机器学习推理时，你需要追踪每个操作对应的是哪一帧。

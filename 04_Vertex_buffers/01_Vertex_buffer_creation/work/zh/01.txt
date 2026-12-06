@@ -1,0 +1,98 @@
+# Vertex buffer creation（创建顶点缓冲区）译文 b001–b064
+
+@@ b001
+创建顶点缓冲区
+@@ b002
+简介
+@@ b003
+Vulkan 中的缓冲区（buffer）是一段内存区域，用来存放显卡可以读取的任意数据。它可以用来存储顶点数据——我们这一章就会这么做——但它还有许多其他用途，我们会在以后的章节中探究。与我们到目前为止处理的 Vulkan 对象不同，缓冲区不会自动为自己分配内存。前几章的工作已经表明，Vulkan API 让程序员掌控几乎所有的事情，内存管理正是其中之一。
+@@ b004
+创建缓冲区
+@@ b005
+创建一个新函数 `createVertexBuffer`，并在 `initVulkan` 中、紧挨着 `createCommandBuffers` 之前调用它。
+@@ b007
+创建缓冲区需要我们填写一个 `vk::BufferCreateInfo` 结构体。
+@@ b009
+`size` 字段指定缓冲区的大小（以字节为单位）。有了 `sizeof`，计算顶点数据的字节大小非常简单。
+@@ b010
+`usage` 字段指明缓冲区中的数据将用于哪些用途。可以用按位或（bitwise or）指定多个用途。我们的用例是顶点缓冲区，其他类型的用途会在以后的章节中讨论。
+@@ b011
+就像交换链中的图像一样，缓冲区也可以由某个特定的队列族所拥有，或者同时由多个队列族共享。这个缓冲区只会从图形队列使用，所以我们可以继续采用独占访问。
+@@ b012
+还有一个 `flags` 字段，用于配置稀疏缓冲区内存（sparse buffer memory）。它现在用不上，我们保留默认值 `0`。
+@@ b013
+现在可以用 `vk::raii::Buffer` 构造函数来创建缓冲区了。定义一个类成员来保存缓冲区句柄，命名为 `vertexBuffer`。
+@@ b015
+在程序结束之前，这个缓冲区都应该保持可用，供渲染命令使用；而且它不依赖于交换链。
+@@ b016
+内存需求
+@@ b017
+缓冲区已经创建好了，但还没有分配任何内存。为缓冲区分配内存的第一步，是用名字起得很贴切的 `vk::raii::Buffer::getMemoryRequirements` 函数查询它的内存需求。
+@@ b019
+`vk::MemoryRequirements` 结构体有三个字段：
+@@ b020
+`size`：所需内存的大小（以字节为单位），可能与 `bufferInfo.size` 不同。
+@@ b021
+`alignment`：缓冲区在所分配内存区域中起始位置的字节偏移量，取决于 `bufferInfo.usage` 和 `bufferInfo.flags`。
+@@ b022
+`memoryTypeBits`：适合该缓冲区的内存类型的位域。
+@@ b023
+显卡可以提供不同类型的内存来分配。每种内存在允许的操作和性能特征上各不相同。我们需要把缓冲区的需求和应用程序自身的需求结合起来，才能找到应该使用的正确内存类型。为此，我们来创建一个新函数 `findMemoryType`。
+@@ b025
+首先，我们需要用 `vk::raii::PhysicalDevice::getMemoryProperties` 查询可用内存类型的信息。
+@@ b027
+`vk::PhysicalDeviceMemoryProperties` 结构体有两个数组：`memoryTypes` 和 `memoryHeaps`。内存堆（memory heap）是各自独立的内存资源，比如专用显存，以及显存耗尽时内存（RAM）里的交换空间。不同类型的内存存在于这些堆之中。现在我们只关心内存的类型，而不关心它来自哪个堆，但你可以想象，这可能会影响性能。
+@@ b028
+我们先找一个适合该缓冲区本身的内存类型：
+@@ b030
+`typeFilter` 参数用来指定合适内存类型的位域。这意味着，只要遍历这些内存类型并检查对应的位是否被置为 `1`，就能找到合适内存类型的索引。
+@@ b031
+不过，我们不只需要一个适合顶点缓冲区的内存类型，还需要能够把顶点数据写入那块内存。`memoryTypes` 数组由 `vk::MemoryType` 结构体组成，它指定了每种内存类型所在的堆及其属性。属性定义了内存的特殊功能，比如可以对它进行映射（map），让我们能从 CPU 写入数据。这个属性由 `vk::MemoryPropertyFlagBits::eHostVisible` 表示，但我们还需要用到 `vk::MemoryPropertyFlagBits::eHostCoherent` 属性。等到映射内存时，我们就会明白为什么要这么做。
+@@ b032
+现在我们来修改这个循环，让它同时检查是否支持这个属性：
+@@ b034
+我们可能有不止一个想要的属性，所以应该检查按位与的结果不只是非零，而是等于所需属性的位域。如果存在一个既适合该缓冲区、又具备我们需要的全部属性的内存类型，就返回它的索引，否则抛出异常。
+@@ b035
+内存分配
+@@ b036
+现在我们有了确定正确内存类型的方法，接下来就可以填写 `vk::MemoryAllocateInfo` 结构体来实际分配内存了。
+@@ b038
+内存分配现在简单到只需指定大小和类型，二者都由顶点缓冲区的内存需求和想要的属性得出。创建一个类成员来保存这块内存的句柄，并用 `vk::raii::DeviceMemory` 构造函数分配它。
+@@ b040
+如果内存分配成功，现在就可以用 `vk::raii::Buffer::bindBufferMemory` 把这块内存与缓冲区关联起来：
+@@ b042
+第一个参数不言自明，第二个参数是这块内存区域内的偏移量。由于这块内存是专门为这个顶点缓冲区分配的，偏移量就是 `0`。如果偏移量非零，则必须能被 `memRequirements.alignment` 整除。
+@@ b043
+填充顶点缓冲区
+@@ b044
+现在到了把顶点数据复制到缓冲区的时候了。做法是用 `vk::raii::DeviceMemory::mapMemory` 把缓冲区内存[映射](https://en.wikipedia.org/wiki/Memory-mapped_I/O)到 CPU 可访问的内存中。
+@@ b046
+这个函数让我们能够访问指定内存资源中由偏移量和大小界定的一个区域。这里的偏移量和大小分别是 `0` 和 `bufferInfo.size`。
+@@ b048
+现在你可以直接用 `memcpy` 把顶点数据复制到映射的内存，然后再用 `vk::raii::DeviceMemory::unmapMemory` 解除映射。遗憾的是，驱动程序可能不会立即把数据复制到缓冲区内存中，例如因为缓存的原因；写入缓冲区的数据也有可能尚未在映射的内存中可见。有两种办法可以解决这个问题：
+@@ b049
+使用具备主机一致（host coherent）属性的内存堆，由 `vk::MemoryPropertyFlagBits::eHostCoherent` 表示
+@@ b050
+写入映射内存之后调用 `vk::raii::Device::flushMappedMemoryRanges`，并在读取映射内存之前调用 `vk::raii::Device::invalidateMappedMemoryRanges`
+@@ b051
+我们选择了第一种方法，它能保证映射的内存始终与所分配内存的内容一致。切记，这可能会带来比显式刷新（flush）略差一些的性能，但下一章我们会看到为什么这无关紧要。
+@@ b052
+刷新内存范围或使用一致的内存堆，意味着驱动程序会知道我们对缓冲区的写入，但这并不意味着数据已经真正在 GPU 上可见。数据向 GPU 的传输是在后台进行的操作，规范只是[告诉我们](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-submission-host-writes)：到下一次调用 `vk::raii::Queue::submit` 时，传输保证已完成。
+@@ b053
+绑定顶点缓冲区
+@@ b054
+现在剩下的就是在渲染操作期间绑定顶点缓冲区了。我们准备扩展 `recordCommandBuffer` 函数来实现这一点。
+@@ b056
+`vk::raii::CommandBuffer::bindVertexBuffers` 函数用于把顶点缓冲区绑定到绑定上，比如我们在上一章设置的那个绑定。第一个参数是绑定数组中的偏移量。第二个参数是要绑定的缓冲区数组。最后一个参数是一个长度相同的数组，内容是开始读取顶点数据的字节偏移量。你还应该修改对 `vk::CommandBuffer::draw` 的调用，改为传入缓冲区中的顶点数量，而不是硬编码的 `3`。
+@@ b057
+现在运行程序，你应该会再次看到那个熟悉的三角形：
+@@ b059
+试着修改 `vertices` 数组，把顶部顶点的颜色改成白色：
+@@ b061
+再次运行程序，你应该会看到：
+@@ b062
+顶点为白色的三角形
+@@ b063
+在[下一章](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/02_Staging_buffer.html)中，我们将看到另一种把顶点数据复制到顶点缓冲区的方法，它能带来更好的性能，但也需要多做些工作。
+@@ b064
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/19_vertex_buffer.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.frag)

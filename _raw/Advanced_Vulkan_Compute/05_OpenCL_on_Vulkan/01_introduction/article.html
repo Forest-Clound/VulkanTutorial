@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Heterogeneous Ecosystem: OpenCL on Vulkan :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Heterogeneous Ecosystem: OpenCL on Vulkan</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_wider_ecosystem_pocl_and_angle">The Wider Ecosystem: pocl and ANGLE</a><ul><li data-level="2"><a href="#_pocl_portable_computing_language">pocl — Portable Computing Language</a></li><li data-level="2"><a href="#_angle_almost_native_graphics_layer_engine">ANGLE — Almost Native Graphics Layer Engine</a></li><li data-level="2"><a href="#_at_a_glance">At a Glance</a></li></ul></li><li data-level="1"><a href="#_why_run_opencl_on_vulkan">Why Run OpenCL on Vulkan?</a></li><li data-level="1"><a href="#_opencl_on_vulkan_standard_not_special">OpenCL on Vulkan: Standard, Not Special</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan is often seen as the "modern successor" to OpenGL, primarily focused on real-time graphics. However, in the world of <strong>HPC</strong> (High-Performance Computing) and <strong>GPGPU</strong> (General-Purpose GPU programming), <strong>OpenCL</strong> has been the industry standard for over a decade. Millions of lines of legacy code for physics, financial modeling, and scientific simulation are written in OpenCL C.</p>
+</div>
+<div class="paragraph">
+<p>Until recently, running OpenCL code on a Vulkan-only driver was a significant challenge. But thanks to the <strong>Vulkan 1.4</strong> ecosystem and tools like <code>clspv</code> and <code>clvk</code>, that gap has finally been bridged.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_wider_ecosystem_pocl_and_angle"><a class="anchor" href="#_the_wider_ecosystem_pocl_and_angle"></a>The Wider Ecosystem: pocl and ANGLE</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter focuses on <code>clvk</code>, but it is worth knowing about two other actively-developed implementations that put OpenCL on top of Vulkan via the same <code>clspv</code> compiler. Both share the <code>clspv</code> kernel-compatibility constraints described throughout this chapter (loop bounds must be compile-time constants, etc.), so the material here transfers directly.</p>
+</div>
+<div class="sect2">
+<h3 id="_pocl_portable_computing_language"><a class="anchor" href="#_pocl_portable_computing_language"></a>pocl — Portable Computing Language</h3>
+<div class="paragraph">
+<p><a href="https://portablecl.org/">pocl</a> (MIT licence) is a full OpenCL 3.0 runtime whose primary compiler infrastructure is <strong>LLVM/Clang</strong>, not <code>clspv</code>.  Its Vulkan driver is a secondary backend that <em>does</em> call <code>clspv</code> for kernel compilation, but pocl’s headline strength is its <strong>CPU and Intel Level Zero GPU paths</strong>, both of which achieved Khronos-conformant OpenCL 3.0 certification as of the pocl 7.0 release (January 2025).</p>
+</div>
+<table class="tableblock frame-all grid-all fit-content">
+<caption class="title">Table 1. pocl strengths</caption>
+<colgroup>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Strength</th>
+<th class="tableblock halign-left valign-top">Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">CPU as a first-class device</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">pocl’s CPU path (x86-64, ARM64, RISC-V) is production-conformant with ~100 % CTS pass rates, something no Vulkan-only runtime like <code>clvk</code> can offer.  This lets a single pocl installation serve every device in the system — from a server CPU to a discrete GPU — under one ICD.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Multi-target from one runtime</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The same pocl binary can dispatch to CPU, Intel GPU (Level Zero), NVIDIA (libCUDA), and Vulkan simultaneously.  This is valuable for HPC workloads that need portable fallback paths.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">SYCL backend</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">pocl can serve as the OpenCL backend for DPC/SYCL applications, widening its reach to modern heterogeneous C code.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Accepts SPIR-V and LLVM bitcode</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">In addition to OpenCL C source, pocl accepts pre-compiled SPIR-V 1.4/1.5 and LLVM bitcode as program input, enabling more flexible toolchain integration.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Experimental Built-in Kernels (DBK)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">pocl 7.x adds vendor-neutral built-in kernels for GEMM, JPEG, and ONNX inference — workloads that benefit from a dispatch abstraction above raw compute shaders.</p></td>
+</tr>
+</tbody>
+</table>
+<table class="tableblock frame-all grid-all fit-content">
+<caption class="title">Table 2. pocl weaknesses (Vulkan path specifically)</caption>
+<colgroup>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Weakness</th>
+<th class="tableblock halign-left valign-top">Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Vulkan driver is unmaintained</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">pocl’s own documentation labels the Vulkan backend "INCOMPLETE, without an active maintainer. Pull Requests welcomed."  <code>clvk</code> is actively maintained and Khronos-conformant; pocl’s Vulkan driver has "low maturity with limited testing" and no stated CTS pass rate.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCL 1.2 subset only on Vulkan</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">While pocl’s CPU and Level Zero paths support OpenCL 3.0, the Vulkan driver exposes only most of the OpenCL 1.2 API.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No image/sampler support on Vulkan</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Buffer-only workloads are supported; image objects and samplers are not implemented on the Vulkan path.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Build complexity</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">pocl’s Vulkan driver requires <code>clspv</code> to be built separately (its own LLVM checkout, specified via <code>CLSPV_DIR</code>), whereas <code>clvk</code> bundles <code>clspv</code> as a CMake sub-project.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No <code>CL_MEM_USE_HOST_PTR</code> on discrete GPUs</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Host-pointer aliasing, often used to avoid copies, is unsupported on discrete-GPU Vulkan devices.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>In short: choose pocl if you need a <strong>portable CPU+GPU runtime</strong> with certified conformance on CPU or Intel.  Its Vulkan path is not production-ready and should not be used in place of <code>clvk</code> for GPU compute.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_angle_almost_native_graphics_layer_engine"><a class="anchor" href="#_angle_almost_native_graphics_layer_engine"></a>ANGLE — Almost Native Graphics Layer Engine</h3>
+<div class="paragraph">
+<p><a href="https://chromium.googlesource.com/angle/angle">ANGLE</a> is Google’s multi-platform OpenGL ES / EGL translation layer, used inside Chrome and Chromium.  OpenCL is a <strong>secondary, explicitly experimental</strong> feature added to enable graphics–compute interop within the same Vulkan context.  Its OpenCL implementation lives in <code>src/libOpenCL/</code> and <code>src/libANGLE/renderer/vulkan/CL*Vk.cpp</code>.</p>
+</div>
+<div class="paragraph">
+<p>At runtime, ANGLE’s Vulkan backend calls <code>ClspvCompileSource()</code> to compile OpenCL C to SPIR-V using the same <code>clspv</code> pipeline as <code>clvk</code>.  It supports a three-stage model (source → LLVM bitcode → executable SPIR-V) that enables binary caching, and it validates the SPIR-V before creating the <code>VkShaderModule</code>.</p>
+</div>
+<table class="tableblock frame-all grid-all fit-content">
+<caption class="title">Table 3. ANGLE strengths</caption>
+<colgroup>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Strength</th>
+<th class="tableblock halign-left valign-top">Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cl_khr_external_memory</code> — zero-copy graphics–compute interop</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ANGLE’s Vulkan backend implements <code>cl_khr_external_memory</code>, which allows an OpenCL buffer to alias a <code>VkBuffer</code> or <code>VkImage</code> directly.  Mainline <code>clvk</code> explicitly does <strong>not</strong> implement this extension.  For mixed rendering+compute pipelines (e.g. post-processing a rendered frame entirely on the GPU without a readback) ANGLE is currently the only <code>clspv</code>-based runtime that can eliminate that copy.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Full image support</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ANGLE implements the complete <code>enqueueRead/Write/Copy/FillImage</code>, <code>enqueueMapImage</code>, and <code>enqueueCopyImageToBuffer</code> surface, which pocl’s Vulkan driver entirely lacks.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Passthrough backend</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">On systems with a native vendor OpenCL driver, ANGLE can forward calls directly without <code>clspv</code> overhead while still exposing a unified ICD interface — useful for mixed-hardware CI environments.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Active development</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Backed by the Chromium team with continuous integration infrastructure.</p></td>
+</tr>
+</tbody>
+</table>
+<table class="tableblock frame-all grid-all fit-content">
+<caption class="title">Table 4. ANGLE weaknesses</caption>
+<colgroup>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Weakness</th>
+<th class="tableblock halign-left valign-top">Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCL is explicitly experimental</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The README describes it as work-in-progress.  ANGLE’s primary mission is OpenGL ES translation; the OpenCL layer exists to serve Chromium’s internal needs, not as a general-purpose runtime.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No Khronos conformance submission</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Neither ANGLE’s Vulkan path nor any other path has been submitted for OpenCL conformance testing, unlike <code>clvk</code> (conformant) and pocl’s CPU path (conformant).</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Chromium build system</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">ANGLE uses <code>gn</code>/<code>ninja</code> with Chromium’s depot_tools.  Building it standalone outside of a Chromium checkout is documented but non-trivial for developers not already in that ecosystem.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Not distributed as a standalone ICD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>clvk</code> and pocl ship as drop-in <code>libOpenCL.so</code> replacements.  ANGLE’s OpenCL layer is primarily consumed inside Chrome; independent adoption as a compute runtime is uncommon.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Same <code>clspv</code> kernel restrictions apply</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No <code>double</code> by default, loop bounds must be compile-time constants — identical to the constraints documented throughout this chapter.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>In short: consider ANGLE if you are building a <strong>mixed rendering+compute pipeline</strong> that genuinely needs zero-copy sharing between OpenCL and Vulkan memory objects.  It is not a general-purpose alternative to <code>clvk</code> today.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_at_a_glance"><a class="anchor" href="#_at_a_glance"></a>At a Glance</h3>
+<table class="tableblock frame-all grid-all fit-content">
+<colgroup>
+<col>
+<col>
+<col>
+<col>
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top"></th>
+<th class="tableblock halign-left valign-top"><code>clvk</code></th>
+<th class="tableblock halign-left valign-top">pocl (Vulkan path)</th>
+<th class="tableblock halign-left valign-top">ANGLE (Vulkan path)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Primary purpose</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCL on Vulkan GPU</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Portable OpenCL (CPU-first)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">GL ES translation (CL secondary)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Compiler backend</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">clspv (bundled)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">clspv (must build separately)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">clspv (runtime call)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">OpenCL version (Vulkan path)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">3.0</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">~1.2 subset</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">1.x–3.0 (in progress)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Khronos conformant</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No (Vulkan driver incomplete)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No (experimental)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Image support</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cl_khr_external_memory</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Standalone ICD</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Yes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Primarily in-Chromium</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Maintainer status</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Active</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Vulkan driver unmaintained</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Active (Chromium)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_run_opencl_on_vulkan"><a class="anchor" href="#_why_run_opencl_on_vulkan"></a>Why Run OpenCL on Vulkan?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You might wonder why we would want to run "legacy" OpenCL code on a modern API like Vulkan. There are three main reasons:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Code Reuse</strong>: Porting a massive, battle-tested OpenCL kernel to GLSL or Slang is error-prone and time-consuming. By using the OpenCL-on-Vulkan pipeline, you can run your existing kernels with minimal changes.</p>
+</li>
+<li>
+<p><strong>Cross-Vendor Compatibility</strong>: Not all hardware vendors provide a high-quality, native OpenCL driver (especially on mobile or integrated GPUs). By layering OpenCL on top of Vulkan, you can provide an OpenCL implementation wherever Vulkan is available.</p>
+</li>
+<li>
+<p><strong>Unified Tooling</strong>: If your application already uses Vulkan for rendering, being able to handle compute workloads through the same API simplifies your synchronization, memory management, and deployment.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_opencl_on_vulkan_standard_not_special"><a class="anchor" href="#_opencl_on_vulkan_standard_not_special"></a>OpenCL on Vulkan: Standard, Not Special</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A key insight from conformant layered implementations like <code>clvk</code> is that OpenCL-on-Vulkan looks and behaves like <strong>any other OpenCL implementation</strong> from the application’s perspective. You use the same <code>clCreateContext</code>, <code>clEnqueueNDRangeKernel</code>, and other standard OpenCL 3.0 calls. The Vulkan layer underneath is an implementation detail.</p>
+</div>
+<div class="paragraph">
+<p>What makes this interesting from a Vulkan developer’s perspective is the <strong>advanced Vulkan features</strong> that make a conformant OpenCL implementation possible:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>SPIR-V as the Bridge</strong>: OpenCL C kernels are compiled into <strong>SPIR-V</strong> (Standard Portable Intermediate Representation - V), the same binary format used by Vulkan for its shaders. This is the key integration point — Vulkan’s shader format is flexible enough to express OpenCL semantics.</p>
+</li>
+<li>
+<p><strong>Variable Pointers and Buffer Device Address</strong>: OpenCL’s pointer-based memory model requires Vulkan’s <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_variable_pointers.html"><code>VK_KHR_variable_pointers</code></a> (core in Vulkan 1.1) and <a href="https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_buffer_device_address.html">Buffer Device Address</a> to emulate flat address spaces efficiently.</p>
+</li>
+<li>
+<p><strong>Subgroup Extensions</strong>: The <code>cl_khr_sub_groups</code> extension maps OpenCL subgroup operations directly onto Vulkan’s subgroup operations, enabling hardware-accelerated reductions and scans where supported. Note that work-group collective operations (an OpenCL C 2.0 feature) are optional in OpenCL 3.0 and may not be available in every layered implementation.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In this chapter, we’ll explore the two primary tools: <strong>AOT</strong> (Ahead-of-Time) compilation using <code>clspv</code>, and <strong>Runtime Layering</strong> using <code>clvk</code>.</p>
+</div>
+<div class="paragraph">
+<p><a href="../04_Subgroup_Operations/04_non_uniform_indexing.html" class="xref page">Previous: Non-Uniform Indexing</a> | <a href="02_setup_and_installation.html" class="xref page">Next: Setup and Installation</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

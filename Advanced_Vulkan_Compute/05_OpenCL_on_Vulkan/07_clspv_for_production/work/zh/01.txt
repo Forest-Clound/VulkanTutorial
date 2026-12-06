@@ -1,0 +1,151 @@
+# Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/07_clspv_for_production 译文 1/2（b001–b054）
+
+@@ b001
+生产环境中的 clspv：作为 Vulkan SPIR-V 的 OpenCL C
+
+@@ b002
+当你用 `clspv` 为 Vulkan 引擎编译一个 OpenCL 内核时，你并不是把 OpenCL 包裹进 Vulkan 里，也不是在运行时运行一个兼容层。你是在把 SPIR-V 当作一种**共享的中间语言**来用——也就是 Vulkan 为每一个着色器消费的同一种二进制格式——而 `clspv` 就是从 OpenCL C 到这种格式的翻译器。
+
+@@ b003
+这个区别之所以重要，是因为 SPIR-V 有两种不同的方言。OpenCL 生态定义了自己的一套 SPIR-V 能力（capability）：执行模型（execution model）、存储类（storage class）、内置变量、扩展指令；Vulkan 也定义了自己的一套。两者在中间部分相互重叠，但哪一方都不是另一方的严格子集。
+
+@@ b004
+同一格式的两种方言
+
+@@ b005
+SPIR-V 方言的维恩图——OpenCL 与 Vulkan 在一个公共区域上重叠
+
+@@ b006
+`clspv` 以 **Vulkan 方言**为目标——它生成的是 `GLCompute` 执行模型，配合 `StorageBuffer` 和 `Workgroup` 存储类，而不是 OpenCL 的 `Kernel` 执行模型。生成的 SPIR-V 是合法的 Vulkan 着色器代码，可以像你用 GLSL 或 HLSL 写的任何计算着色器一样，由 `vkCreateShaderModule` 加载。
+
+@@ b007
+这正是 AOT 路径能够成立的根本原因：Vulkan 驱动层面没有任何特殊对待。驱动看到的只是一个普通的计算着色器，根本不知道它来自 OpenCL C。
+
+@@ b008
+哪些内容能顺利编译
+
+@@ b009
+OpenCL C 的核心部分可以直接映射到 Vulkan 计算着色器：
+
+@@ b010
+**缓冲区参数**（`__global` 指针）→ `StorageBuffer` 描述符。第 **n** 个参数 → `set=0, binding=n`。可预测、确定性，并且可以用 `--descriptormap` 查看。
+
+@@ b011
+**共享内存**（固定大小的 `__local`）→ `Workgroup` 存储类数组——也就是你的 GLSL `shared` 变量所在的那块内存。
+
+@@ b012
+**NDRange 内置函数**（`get_global_id`、`get_local_id`、`get_group_id`、`get_global_size`）→ `gl_GlobalInvocationID`、`gl_LocalInvocationID`、`gl_WorkGroupID` 等。
+
+@@ b013
+**数学内置函数**（`sin`、`cos`、`sqrt`、`fma`、`clamp`、`mix`、`dot`、`cross`、`native_sqrt` 等）→ `GLSL.std.450` 扩展指令。映射几乎是一一对应的。
+
+@@ b014
+全局缓冲区上的**整数原子操作**（`atomic_add`、`atomic_cmpxchg` 等）→ `OpAtomicIAdd`、`OpAtomicCompareExchange`。
+
+@@ b015
+**屏障**（`barrier(CLK_LOCAL_MEM_FENCE | CLK_GLOBAL_MEM_FENCE)`）→ 带有相应作用域的 `OpControlBarrier`。
+
+@@ b016
+**子组操作**（通过 `cl_khr_sub_groups`）→ GLSL 子组扩展生成的那类 `OpGroupNon- Uniform*` 指令。{{tn|原文指令名里多了一个空格。}}
+
+@@ b017
+哪些内容翻译不过去
+
+@@ b018
+OpenCL C 的一些特性在 Vulkan SPIR-V 方言中并不存在，或者需要并非所有硬件都支持的 Vulkan 特性。
+
+@@ b019
+不支持 printf
+
+@@ b020
+Vulkan 计算着色器里的 `printf` 没有标准化的机制，`clspv` 不支持它。地道的替代方案是一个调试输出存储缓冲区：把诊断值写进一个 `__global uint*`（或结构化缓冲区），等内核执行完之后再在主机端读回来。
+
+@@ b021
+受限的 double / float64
+
+@@ b022
+`double` 以及 `double` 类型的内置函数需要 Vulkan 的 `shaderFloat64` 设备特性，而许多移动 GPU 和集成显卡上并没有这个特性。`clspv` 默认禁用 double 支持。使用 `double` 的内核**必须**
+
+@@ b023
+给 `clspv` 传入 `-DCMAKE_DOUBLE_SUPPORT=ON`（或等价选项），并且
+
+@@ b024
+在设备选择时验证 `VkPhysicalDeviceFeatures::shaderFloat64 == VK_TRUE`。
+
+@@ b025
+为了可移植性，请用 `float` 编写内核，把 `double` 留给仅面向桌面平台、且你已验证过设备特性的部署场景。
+
+@@ b026
+管道与设备端入队
+
+@@ b027
+`read_pipe`、`write_pipe` 和 `enqueue_kernel` 是 OpenCL 2.0 的特性，在 Vulkan 中没有对应物。`clspv` 以 OpenCL 1.2 语义为目标（`-cl-std=CL1.2`），不会编译这些构造。
+
+@@ b028
+来自缓冲区的动态循环边界
+
+@@ b029
+这是使用 `clspv` AOT 路径时最重要的生产陷阱之一。`clspv` 的结构化控制流遍必须能够证明每个循环都会终止，才能生成合法的结构化 SPIR-V。当循环边界是在运行时从存储缓冲区里读出来的，这一遍就无法做出这个证明，生成的着色器通常会导致 GPU 挂起。{{tn|原文此处有一个落单的反引号，按文意其位置有误。}}
+
+@@ b030
+这是 `clspv` 特有的限制，而不是 OpenCL 规范的限制。符合规范的原生 OpenCL 驱动（NVIDIA、AMD ROCm）编译动态边界时毫无怨言，因为它不要求结构化控制流。内核在那些平台上能正常工作，只有经过 `clspv` AOT 编译才会静默地产生 GPU 挂起。
+
+@@ b031
+`clspv` AOT 路径的规则是：**循环边界必须是编译期常量。**使用 `#define`、`constexpr` 或 SPIR-V 特化常量——永远不要用从描述符里读出来的值。
+
+@@ b032
+这种失败模式表现为**静默的 GPU 挂起**，既不是编译错误，也不是验证层消息。如果一个在原生 OpenCL 驱动下工作正常的内核，到了 `clspv` AOT 路径下就挂起，那么首先要检查的就是动态循环边界。
+
+@@ b033
+不支持变长数组
+
+@@ b034
+变长数组在 OpenCL C 中是[不支持的](https://registry.khronos.org/OpenCL/specs/unified/html/OpenCL_C.html#_footnotedef_31)——这是规范层面的限制，不是 `clspv` 的限制。`__local` 数组的大小必须在编译期固定。在实践中，这意味着凡是本想作为内核参数传入的局部数组维度，都要改用 `#define` 或特化常量。
+
+@@ b035
+从 OpenCL C 无法触及的 Vulkan 独有能力
+
+@@ b036
+维恩图的右侧——光线追踪、网格着色器、可变速率着色、协作矩阵、片元操作——从 OpenCL C 完全无法触及。需要这些能力的内核必须用 GLSL/HLSL/SLANG 编写，并用面向 Vulkan 的编译器编译。clspv AOT 路径是纯计算负载的正确选择；它不是通往完整 Vulkan 着色器生态的路径。
+
+@@ b037
+生产环境中的参数映射
+
+@@ b038
+确定性的描述符布局是 `clspv` 在生产环境中最有用的特性：每个 `__global` 缓冲区参数 **n** 都映射到 `set=0, binding=n` 处的存储缓冲区，而标量（POD）参数则被归并到统一缓冲区里一个可预测的绑定上。永远不要凭记忆依赖这一点——一定要生成并提交这份映射表：{{tn|原文此处反引号错位。}}
+
+@@ b040
+`.map` 文件是你内核接口的权威规范。把它和 `.cl` 源码一起提交进版本控制，并把映射表与你的 `VkDescriptorSetLayout` 之间的任何不一致当作构建错误来对待。
+
+@@ b041
+POD 参数与推送常量
+
+@@ b042
+默认情况下，`clspv` 会把标量参数（例如 `float scale, int steps`）放进统一缓冲区。如果你更想用推送常量——延迟更低，也无需更新描述符——就传入 `--pod-pushconstant`：
+
+@@ b044
+这时 `.map` 文件显示的将是 `pushconstant` 偏移量而不是绑定，你的 `VkPipelineLayout` 也必须声明一个匹配的 `VkPushConstantRange`。两种做法都正确；选定其中一种，并把映射表提交下来，让主机代码照着它写。
+
+@@ b045
+特化常量
+
+@@ b046
+当你需要一个按每次分发固定、但又应该无需重新编译就能改变的值（工作组分块大小、算法变体、特性开关）时，`clspv` 通过 `clspv_builtin` 属性支持 SPIR-V 特化常量。对于引擎会在运行时改变的值，这比 `#define` 更合适，而且还能避开动态边界问题，因为从着色器的角度看它仍然是编译期常量：
+
+@@ b048
+`spec_constant` 后面的两个整数，是这个特化常量在生成的 SPIR-V 里的描述符集和绑定。在创建管线时通过 `VkSpecializationInfo` 设置它的值，无需重新编译着色器。
+
+@@ b049
+所需的 Vulkan 设备特性
+
+@@ b050
+`clspv` 生成的 SPIR-V 在内部使用了指针运算，这需要两个默认未启用的 Vulkan 1.1 特性：
+
+@@ b052
+把这段加进你的设备特性链。验证层会立刻抓住缺失的特性；本章的 `compute_common.h` 已为所有示例启用了这两者。
+
+@@ b053
+生产环境检查清单
+
+@@ b054
+在通过 `clspv` AOT 路径发布一个内核之前：

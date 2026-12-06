@@ -1,0 +1,53 @@
+b001 h1       L9     | Ray query: reflections & transparency
+b002 h2       L11    | Ray Query Reflections and Transparency
+b003 p        L13    | Ray queries make it straightforward to add reflection and refraction to a renderer without adopting a full ray tracing pipeline. In this engine, the Ray Query mode compute shader already computes primary visibility; we extend that shader with **secondary rays** to handle reflective and transmissive materials.
+b004 p        L15    | This page explains the design in a way you can reuse in your own projects.
+b005 h3       L17    | Two toggles, one clear mental model
+b006 p        L19    | Ray Query mode exposes two feature toggles:
+b007 li       L21    | **Reflections**: enables a reflection ray from the first hit.
+b008 li       L22    | **Transparency/Refraction**: enables a refraction ray for transmissive materials.
+b009 p        L24    | There’s also a small quality knob:
+b010 li       L26    | **Max secondary bounces**: `0` disables secondary rays entirely; `1` enables a single bounce.
+b011 p        L28    | The point of the bounce cap is to keep performance predictable while still demonstrating how ray queries can be layered into a physically-based shading model.
+b012 h3       L30    | Reflection rays (one bounce)
+b013 p        L32    | At the first surface hit we have:
+b014 li       L34    | the outgoing view direction `V`
+b015 li       L35    | the surface normal `N`
+b016 li       L36    | material parameters (roughness, metallic, and Fresnel base reflectance)
+b017 p        L38    | The reflection direction is the standard geometric reflection:
+b018 p        L40    | `R = reflect(-V, N)`
+b019 p        L42    | In the compute shader we trace a new ray from a small offset along the normal to avoid self-intersections:
+b020 li       L44    | origin: `P + N * eps`
+b021 li       L45    | direction: `R`
+b022 p        L47    | If the reflection ray hits something, we shade that hit using the same PBR path as the primary ray. If it misses, we use a stable sky/background function.
+b023 p        L49    | The final reflection contribution is weighted by Fresnel and reduced by roughness:
+b024 li       L51    | grazing angles reflect more
+b025 li       L52    | rough surfaces reflect less strongly
+b026 p        L54    | This keeps the result intuitive and stable.
+b027 h3       L56    | Thin-glass refraction (one bounce)
+b028 p        L58    | For transmissive materials we implement a “thin glass” model:
+b029 li       L60    | a refraction ray gives you the view **through** the surface
+b030 li       L61    | a reflection ray gives you the view **on** the surface
+b031 li       L62    | Fresnel blends between them
+b032 p        L64    | We compute refraction using Snell’s law with a simple total internal reflection fallback.
+b033 p        L66    | The refraction ray uses:
+b034 li       L68    | origin: `P + refrDir * eps` (offset along the refraction direction)
+b035 li       L69    | direction: `refrDir`
+b036 p        L71    | The transmitted result is blended with reflection using Fresnel, and then mixed into the base surface color using the material’s transmission factor.
+b037 h3       L73    | Alpha-masked surfaces (foliage)
+b038 p        L75    | Many real scenes use **alpha masking** for foliage and thin geometry. Alpha masking is different from regular blending:
+b039 li       L77    | the surface is either present or absent per pixel
+b040 li       L78    | the decision is driven by a baseColor alpha texture and an `alphaCutoff`
+b041 p        L80    | In a traditional ray tracing pipeline, alpha masking is often implemented in an any-hit shader. With ray queries, we can implement the same idea by controlling which candidate intersections get committed.
+b042 p        L82    | The approach is:
+b043 li       L84    | Allow non-opaque candidates for alpha-masked instances.
+b044 li       L85    | For each candidate triangle hit:
+b045 li       L86    | compute the candidate UV
+b046 li       L87    | sample baseColor alpha
+b047 li       L88    | accept the candidate only when `alpha >= alphaCutoff`
+b048 p        L90    | This produces correct visibility for masked geometry in primary rays, and it also keeps reflections/refractions consistent because they use the same traversal routine.
+b049 h3       L92    | Where to look in the code
+b050 li       L94    | Ray Query shader implementation:
+b051 li       L95    | `shaders/ray_query.slang`
+b052 li       L96    | Ray Query UI toggles and bounce cap:
+b053 li       L97    | `renderer_rendering.cpp`

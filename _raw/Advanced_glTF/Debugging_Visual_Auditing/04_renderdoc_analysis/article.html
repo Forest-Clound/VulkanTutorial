@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RenderDoc Analysis: Inspecting the Compute Skinning Output :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">RenderDoc Analysis: Inspecting the Compute Skinning Output</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_renderdoc_gives_you">What RenderDoc Gives You</a></li><li data-level="1"><a href="#_capturing_a_frame">Capturing a Frame</a></li><li data-level="1"><a href="#_inspecting_the_output_buffer">Inspecting the Output Buffer</a></li><li data-level="1"><a href="#_using_the_shader_debugger">Using the Shader Debugger</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_renderdoc_gives_you"><a class="anchor" href="#_what_renderdoc_gives_you"></a>What RenderDoc Gives You</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>RenderDoc is a frame capture and GPU debugger that lets you freeze a single rendered frame, inspect every GPU resource and command at the moment of capture, and re-execute individual draw calls and compute dispatches in isolation. For our character pipeline, its most valuable feature is the ability to examine the contents of any GPU buffer at any point in the frame—including the output buffer of our compute skinning dispatch, before the rasterizer reads from it.</p>
+</div>
+<div class="paragraph">
+<p>This is the ground-truth check at the GPU level. The reference viewer (Chapter 7) established that the asset itself is correct. The debug drawers show the physics simulation state. RenderDoc answers the narrowest possible question: after the compute skinning shader runs, are the vertex positions and normals in the output buffer geometrically correct? If they are, the rasterizer, materials, and scene graph are fine. If they are not, the error is in the compute skinning pipeline—the shader, the joint matrices, or the input vertex format.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_capturing_a_frame"><a class="anchor" href="#_capturing_a_frame"></a>Capturing a Frame</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>RenderDoc captures are straightforward: launch your application through RenderDoc, press F12 (or your configured capture key) at the moment you want to capture, and the frame is frozen. You can then open it in RenderDoc’s UI.</p>
+</div>
+<div class="paragraph">
+<p>One important setup step for Vulkan applications: ensure that your application is built without the <code>-DNDEBUG</code> flag (or equivalent), and that debug object names are set using <code>vkSetDebugUtilsObjectNameEXT</code>. This makes RenderDoc’s resource browser comprehensible—instead of seeing <code>VkBuffer (0x12345678)</code>, you see <code>character_skin_output_buffer</code>. For the compute skinning output buffer specifically:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">set_debug_name</span><span class="hljs-params">(VkDevice device, VkBuffer buffer, <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* name)</span>
+</span>{
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> VULKAN_DEBUG</span>
+    VkDebugUtilsObjectNameInfoEXT info{};
+    info.sType        = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
+    info.objectType   = VK_OBJECT_TYPE_BUFFER;
+    info.objectHandle = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">uint64_t</span>&gt;(buffer);
+    info.pObjectName  = name;
+    vkSetDebugUtilsObjectNameEXT(device, &amp;info);
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+}
+
+<span class="hljs-comment">// When creating the skinning output buffer:</span>
+set_debug_name(device, skinning_output.buffer, <span class="hljs-string">"skinning_output_buffer"</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Similarly, label your command buffer sections using <code>vkCmdBeginDebugUtilsLabelEXT</code> and <code>vkCmdEndDebugUtilsLabelEXT</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">VkDebugUtilsLabelEXT label{};
+label.sType      = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+label.pLabelName = <span class="hljs-string">"Compute Skinning Pass"</span>;
+label.color[<span class="hljs-number">0</span>]   = <span class="hljs-number">0.2f</span>; label.color[<span class="hljs-number">1</span>] = <span class="hljs-number">0.8f</span>;
+label.color[<span class="hljs-number">2</span>]   = <span class="hljs-number">0.2f</span>; label.color[<span class="hljs-number">3</span>] = <span class="hljs-number">1.0f</span>;
+vkCmdBeginDebugUtilsLabelEXT(cmd, &amp;label);
+
+<span class="hljs-comment">// ... dispatch compute skinning ...</span>
+
+vkCmdEndDebugUtilsLabelEXT(cmd);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These labels appear in RenderDoc’s event list as named sections, making it trivial to navigate to the skinning dispatch even in a frame with thousands of GPU commands.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_inspecting_the_output_buffer"><a class="anchor" href="#_inspecting_the_output_buffer"></a>Inspecting the Output Buffer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once you have a capture, navigate to the compute skinning dispatch in the event list. Select it and open the <strong>Resource Inspector</strong> or <strong>Buffer Viewer</strong> panel. Find the output buffer (named <code>skinning_output_buffer</code> if you set the debug name). RenderDoc will let you view the raw contents of this buffer as a structured table.</p>
+</div>
+<div class="paragraph">
+<p>You need to tell RenderDoc the layout of your vertex struct. In the Buffer Viewer, you can configure the byte offset, stride, and format for each field. For a typical vertex struct:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">Position:    <span class="hljs-type">float3</span>, offset <span class="hljs-number">0</span>,  stride sizeof(Vertex)
+Normal:      <span class="hljs-type">float3</span>, offset <span class="hljs-number">12</span>, stride sizeof(Vertex)
+Tangent:     <span class="hljs-type">float4</span>, offset <span class="hljs-number">24</span>, stride sizeof(Vertex)
+TexCoord:    <span class="hljs-type">float2</span>, offset <span class="hljs-number">40</span>, stride sizeof(Vertex)
+JointIdx:    <span class="hljs-type">uint4</span>,  offset <span class="hljs-number">48</span>, stride sizeof(Vertex)
+JointWeight: <span class="hljs-type">float4</span>, offset <span class="hljs-number">64</span>, stride sizeof(Vertex)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With this layout configured, RenderDoc will show you a row per vertex with the position, normal, and other fields as human-readable values. Now you <strong>can</strong></p>
+</div>
+<div class="paragraph">
+<p><strong>Verify the rest pose.</strong> Pause your application at a frame where the character is in the bind pose (all animations at time 0). The output vertex positions should match the original glTF vertex positions exactly—there should be no deformation in the rest pose. If positions differ from the rest pose when the animation is at time 0, the inverse bind matrices or the joint hierarchy traversal is wrong.</p>
+</div>
+<div class="paragraph">
+<p><strong>Verify a known pose.</strong> Move the animation to a frame where you know exactly what the character should look like—say, a T-pose with one arm raised to 90 degrees. Examine a vertex on the raised arm. Its output position should be the original position rotated by 90 degrees around the appropriate axis. If it has moved in the wrong direction, the coordinate space of the joint rotation is wrong.</p>
+</div>
+<div class="paragraph">
+<p><strong>Check normals.</strong> Select a vertex on a flat surface. Its normal should be a unit vector pointing away from the surface. If it has significant X or Z components when it should point in Y, or if it has magnitude significantly different from 1.0, the normal transform in the compute shader is incorrect.</p>
+</div>
+<div class="paragraph">
+<p><strong>Verify winding order.</strong> In RenderDoc, you can re-draw the mesh as a wireframe overlay. If you see back-facing triangles where the geometry should be front-facing, the winding order in the output buffer has been reversed. This can happen if the skinning shader flips the coordinate system by applying a matrix with a negative determinant (e.g., from a scale of -1 on one axis).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_the_shader_debugger"><a class="anchor" href="#_using_the_shader_debugger"></a>Using the Shader Debugger</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>RenderDoc’s shader debugger allows you to select any pixel in the captured frame and step through the shader code that produced it. For the compute skinning dispatch, you can select any invocation (by thread group and thread index) and step through the shader execution to see exactly how the output values were computed.</p>
+</div>
+<div class="paragraph">
+<p>This is most useful when you have a specific suspicious vertex—one whose position in the buffer viewer looks wrong. Find the vertex index, compute the dispatch thread ID (vertex_index / 64 for the group, vertex_index % 64 for the thread), and launch the debugger for that invocation. You can then step through the joint matrix lookup, the linear blend computation, and the position transform, watching each intermediate value. At the point where a value diverges from what you expect, you have found the bug.</p>
+</div>
+<div class="paragraph">
+<p>The shader debugger is slower to launch and use than simply examining buffer contents, but for subtle numerical errors—wrong sign in a matrix element, wrong axis in a quaternion-to-matrix conversion—it provides the most direct diagnostic path.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_skinning_heatmaps.html" class="xref page">Previous: Skinning Heatmaps</a> | <a href="05_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

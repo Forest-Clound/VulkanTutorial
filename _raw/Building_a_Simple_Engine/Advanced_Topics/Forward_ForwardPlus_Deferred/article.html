@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Forward, Forward+, and Deferred — choosing the right path :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Forward, Forward+, and Deferred — choosing the right path</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_forward_rendering">Forward rendering</a></li><li data-level="1"><a href="#_forward_what_we_use_for_dynamic_lights">Forward+ (what we use for dynamic lights)</a></li><li data-level="1"><a href="#_deferred_shading_when_to_consider_it">Deferred shading (when to consider it)</a></li><li data-level="1"><a href="#_what_the_sample_uses_and_why">What the sample uses (and why)</a></li><li data-level="1"><a href="#_implementation_highlights_in_this_codebase">Implementation highlights in this codebase</a></li><li data-level="1"><a href="#_where_to_look_in_the_code">Where to look in the code</a></li><li data-level="1"><a href="#_choosing_for_your_project">Choosing for your project</a></li><li data-level="1"><a href="#_future_work_ideas">Future work ideas</a></li><li data-level="1"><a href="#_what_to_read_next">What to read next</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan lets you build many kinds of pipelines. In practice, most real‑time engines gravitate toward one of three shading architectures: Forward, Forward+, or Deferred.</p>
+</div>
+<div class="paragraph">
+<p>This page explains what each one is, why this sample chooses Forward+, and where the relevant pieces live in the code.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_forward_rendering"><a class="anchor" href="#_forward_rendering"></a>Forward rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Forward draws each object with its lighting in a single pass. It’s the most direct model: bind a material, bind lights (uniforms or textures/SSBOs), draw. It’s easy to reason about and integrates well with transparency and MSAA.</p>
+</div>
+<div class="paragraph">
+<p>Pros:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Simple and predictable.</p>
+</li>
+<li>
+<p>Good with transparent objects and MSAA.</p>
+</li>
+<li>
+<p>Great for small light counts or baked lighting.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Cons:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Per‑pixel light loops can get expensive as the number of lights grows.</p>
+</li>
+<li>
+<p>You evaluate lights even when most don’t affect the pixel.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_forward_what_we_use_for_dynamic_lights"><a class="anchor" href="#_forward_what_we_use_for_dynamic_lights"></a>Forward+ (what we use for dynamic lights)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Forward+ partitions the screen into tiles and assigns lights to those tiles with a compute pass. The main pass then shades with only the lights relevant to the pixel’s tile. In this sample we use a lightweight Forward+ that focuses on emissive/simplified lights to keep the code approachable.</p>
+</div>
+<div class="paragraph">
+<p>Pros:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Scales to many local lights; you only evaluate lights that might affect the pixel.</p>
+</li>
+<li>
+<p>Keeps forward’s strengths (transparency/MSAA friendliness).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Cons:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Requires a pre‑pass or depth info and a compute dispatch to build the tile lists.</p>
+</li>
+<li>
+<p>More moving parts than plain forward.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_deferred_shading_when_to_consider_it"><a class="anchor" href="#_deferred_shading_when_to_consider_it"></a>Deferred shading (when to consider it)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Deferred writes material properties (G‑Buffer) in the first pass, then lights that buffer in a second pass. That turns lighting cost into “cost per lighted pixel” and tends to excel with many lights, but it makes transparency and MSAA trickier.</p>
+</div>
+<div class="paragraph">
+<p>Pros:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Many dynamic lights at high performance.</p>
+</li>
+<li>
+<p>Clear separation of material/write and light/evaluate.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Cons:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Transparent objects must be handled separately (often with a forward pass).</p>
+</li>
+<li>
+<p>MSAA is more complex; memory bandwidth can be high.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_the_sample_uses_and_why"><a class="anchor" href="#_what_the_sample_uses_and_why"></a>What the sample uses (and why)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We use Forward+ for small, dynamic lights and a forward material path for everything else. That keeps the code compact while still letting you place many little lights around the scene. Transparency (glass) is shaded in a second forward pass so order and blending are correct.</p>
+</div>
+<div class="paragraph">
+<p>If your project needs hundreds of shadowed lights and complex post‑lighting, explore a deferred path or a hybrid: deferred for opaque, forward for transparent.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_highlights_in_this_codebase"><a class="anchor" href="#_implementation_highlights_in_this_codebase"></a>Implementation highlights in this codebase</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>A small compute pass builds per‑tile light lists.</p>
+</li>
+<li>
+<p>Per‑frame SSBOs hold tile headers/light indices; the main PBR pass reads those to loop only relevant lights.</p>
+</li>
+<li>
+<p>Descriptor updates happen at the frame’s safe point so we don’t touch in‑use sets.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Forward/Forward+ render loop integration:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Pipeline + descriptor layout setup:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_pipelines.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Main PBR shader (reads per-tile light lists when Forward+ is enabled):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>shaders/pbr.slang</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The tile/cluster build shader is wired in <code>renderer_pipelines.cpp</code>. Start there and follow which compute pipeline is created for the Forward+ light assignment pass.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_for_your_project"><a class="anchor" href="#_choosing_for_your_project"></a>Choosing for your project</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use Forward if:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Light count is low, transparency/MSAA are priorities, and you want the simplest pipeline.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Use Forward+ if:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>You want many local lights but still want forward’s strengths.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Use Deferred if:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>You need to scale to many dynamic lights with complex lighting, and you’re ready to solve transparency/MSAA separately.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>There’s no one answer; pick the simplest that meets your needs. You can always grow the pipeline later.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_future_work_ideas"><a class="anchor" href="#_future_work_ideas"></a>Future work ideas</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to expand the lighting system beyond “readable sample”:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Add clustered Forward+ (3D clusters using depth slices) instead of 2D tiles.</p>
+</li>
+<li>
+<p>Add shadows (start with a single directional shadow map, then add point/spot shadows).</p>
+</li>
+<li>
+<p>Add a small deferred path for opaque only (keep transparent as forward).</p>
+</li>
+<li>
+<p>Add ray query helpers for selective effects (reflection rays, shadow rays, or AO probes) without building a full RT pipeline.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next"><a class="anchor" href="#_what_to_read_next"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="Rendering_Pipeline_Overview.html" class="xref page">Rendering Pipeline Overview</a></p>
+</li>
+<li>
+<p><a href="ForwardPlus_Rendering.html" class="xref page">Forward+ Rendering</a></p>
+</li>
+<li>
+<p><a href="Synchronization_2_Frame_Pacing.html" class="xref page">Frame Pacing</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

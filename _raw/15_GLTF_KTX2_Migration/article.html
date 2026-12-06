@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Migrating to Modern Asset Formats: glTF and KTX2 :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Migrating to Modern Asset Formats: glTF and KTX2</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_understanding_gltf">Understanding glTF</a><ul><li data-level="2"><a href="#_what_is_gltf">What is glTF?</a></li><li data-level="2"><a href="#_comparing_obj_and_gltf">Comparing OBJ and glTF</a></li></ul></li><li data-level="1"><a href="#_understanding_ktx2">Understanding KTX2</a><ul><li data-level="2"><a href="#_what_is_ktx2">What is KTX2?</a></li><li data-level="2"><a href="#_comparing_pngjpeg_and_ktx2">Comparing PNG/JPEG and KTX2</a></li></ul></li><li data-level="1"><a href="#_migrating_from_tinyobjloader_to_tinygltf">Migrating from tinyobjloader to tinygltf</a><ul><li data-level="2"><a href="#_setting_up_tinygltf">Setting Up tinygltf</a></li><li data-level="2"><a href="#_loading_a_gltf_model">Loading a glTF Model</a></li><li data-level="2"><a href="#_advanced_gltf_features">Advanced glTF Features</a></li></ul></li><li data-level="1"><a href="#_migrating_from_stb_image_to_ktx">Migrating from stb_image to KTX</a><ul><li data-level="2"><a href="#_setting_up_ktx">Setting Up KTX</a></li><li data-level="2"><a href="#_loading_a_ktx2_texture">Loading a KTX2 Texture</a></li><li data-level="2"><a href="#_advanced_ktx_features">Advanced KTX Features</a></li></ul></li><li data-level="1"><a href="#_converting_assets_to_gltf_and_ktx2">Converting Assets to glTF and KTX2</a><ul><li data-level="2"><a href="#_converting_obj_to_gltf">Converting OBJ to glTF</a></li></ul></li><li data-level="1"><a href="#_working_with_ktx2_files">Working with KTX2 Files</a><ul><li data-level="2"><a href="#_creating_ktx2_files">Creating KTX2 Files</a></li><li data-level="2"><a href="#_converting_from_other_formats_to_ktx2">Converting from Other Formats to KTX2</a></li><li data-level="2"><a href="#_optimizing_ktx2_files">Optimizing KTX2 Files</a></li><li data-level="2"><a href="#_tools_for_working_with_ktx2_files">Tools for Working with KTX2 Files</a></li><li data-level="2"><a href="#_converting_images_to_ktx2">Converting Images to KTX2</a></li></ul></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In previous chapters, we’ve been using tinyobjloader to load 3D models in the Wavefront OBJ format and stb_image to load textures in common image formats like PNG and JPEG. While these libraries and formats are simple and widely supported, modern graphics applications often benefit from more advanced asset formats.</p>
+</div>
+<div class="paragraph">
+<p>In this chapter, we’ll explore how to migrate from:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Wavefront OBJ (loaded with tinyobjloader) to glTF (loaded with tinygltf)</p>
+</li>
+<li>
+<p>Common image formats like PNG (loaded with stb_image) to KTX2 (loaded with the KTX library)</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This migration offers several advantages:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>More comprehensive model data</strong>: glTF supports animations, skeletal rigs, PBR materials, and more</p>
+</li>
+<li>
+<p><strong>GPU-optimized textures</strong>: KTX2 supports compressed texture formats, mipmaps, and other GPU-friendly features</p>
+</li>
+<li>
+<p><strong>Industry standard</strong>: Both glTF and KTX2 are Khronos standards designed specifically for modern graphics APIs</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Let’s dive into the migration process and see how to adapt our Vulkan application to use these modern formats.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_gltf"><a class="anchor" href="#_understanding_gltf"></a>Understanding glTF</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_what_is_gltf"><a class="anchor" href="#_what_is_gltf"></a>What is glTF?</h3>
+<div class="paragraph">
+<p><a href="https://www.khronos.org/gltf/">glTF</a> (GL Transmission Format) is a royalty-free specification for the efficient transmission and loading of 3D scenes and models. Developed by the Khronos Group, glTF is designed to be a "JPEG for 3D" - a common publishing format for 3D content.</p>
+</div>
+<div class="paragraph">
+<p>Key features of glTF include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Compact file size</strong>: Binary data is stored efficiently</p>
+</li>
+<li>
+<p><strong>Fast loading</strong>: Minimizes processing needed at load time</p>
+</li>
+<li>
+<p><strong>Complete 3D scene representation</strong>: Includes meshes, materials, textures, animations, and more</p>
+</li>
+<li>
+<p><strong>Runtime-ready</strong>: Data is stored in formats that can be directly used by the GPU</p>
+</li>
+<li>
+<p><strong>Extensible</strong>: The format can be extended with new capabilities</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_comparing_obj_and_gltf"><a class="anchor" href="#_comparing_obj_and_gltf"></a>Comparing OBJ and glTF</h3>
+<div class="paragraph">
+<p>Let’s compare the OBJ format with glTF:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Feature</th>
+<th class="tableblock halign-left valign-top">OBJ</th>
+<th class="tableblock halign-left valign-top">glTF</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">File format</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Text-based</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">JSON + binary data (GLB option for single file)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Supported data</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Geometry, basic materials, texture coordinates</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Geometry, PBR materials, animations, skeletons, scenes, cameras, etc.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Material system</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Basic (MTL files)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Physically-Based Rendering (PBR)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Animation support</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">None</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Keyframe and skeletal animations</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Coordinate system</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Right-handed</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Right-handed, Y-up</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Industry adoption</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Legacy standard</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Modern standard for real-time 3D</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_ktx2"><a class="anchor" href="#_understanding_ktx2"></a>Understanding KTX2</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_what_is_ktx2"><a class="anchor" href="#_what_is_ktx2"></a>What is KTX2?</h3>
+<div class="paragraph">
+<p><a href="https://www.khronos.org/ktx/">KTX2</a> (Khronos Texture 2.0) is a container file format for storing texture data optimized for GPU usage. It’s designed to work efficiently with modern graphics APIs like Vulkan, OpenGL, and DirectX.</p>
+</div>
+<div class="paragraph">
+<p>Key features of KTX2 include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>GPU-ready formats</strong>: Supports all GPU texture formats including compressed formats</p>
+</li>
+<li>
+<p><strong>Mipmap storage</strong>: Efficiently stores complete mipmap chains</p>
+</li>
+<li>
+<p><strong>Metadata</strong>: Includes information about the texture’s properties</p>
+</li>
+<li>
+<p><strong>Supercompression</strong>: Supports additional compression like Basis Universal</p>
+</li>
+<li>
+<p><strong>Direct uploads</strong>: Data can often be uploaded directly to the GPU without processing</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_comparing_pngjpeg_and_ktx2"><a class="anchor" href="#_comparing_pngjpeg_and_ktx2"></a>Comparing PNG/JPEG and KTX2</h3>
+<div class="paragraph">
+<p>Let’s compare traditional image formats with KTX2:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Feature</th>
+<th class="tableblock halign-left valign-top">PNG/JPEG</th>
+<th class="tableblock halign-left valign-top">KTX2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">File format</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">General-purpose image format</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">GPU-optimized texture container</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Compression</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">General-purpose (PNG) or lossy (JPEG)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">GPU texture compression (BC, ETC, ASTC) + supercompression</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mipmaps</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Not supported</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Built-in mipmap chain support</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">GPU upload</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Requires conversion</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Can be directly uploaded to GPU</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Metadata</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Limited</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Comprehensive texture metadata</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Supported features</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Basic 2D images</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">All GPU texture types (2D, 3D, cubemaps, arrays)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_migrating_from_tinyobjloader_to_tinygltf"><a class="anchor" href="#_migrating_from_tinyobjloader_to_tinygltf"></a>Migrating from tinyobjloader to tinygltf</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For loading glTF models (instead of obj) we’ll be using the open source <a href="https://github.com/syoyo/tinygltf">headery only C++ tiny glTF library</a>.</p>
+</div>
+<div class="sect2">
+<h3 id="_setting_up_tinygltf"><a class="anchor" href="#_setting_up_tinygltf"></a>Setting Up tinygltf</h3>
+<div class="paragraph">
+<p>First, we need to include the tinygltf library instead of tinyobjloader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// Replace this:</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> TINYOBJLOADER_IMPLEMENTATION</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;tiny_obj_loader.h&gt;</span></span>
+
+<span class="hljs-comment">// With this:</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> TINYGLTF_IMPLEMENTATION</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> STB_IMAGE_WRITE_IMPLEMENTATION</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;tiny_gltf.h&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note that tinygltf uses stb_image internally for image loading, but we’ll be replacing the texture loading code with KTX2 later.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_loading_a_gltf_model"><a class="anchor" href="#_loading_a_gltf_model"></a>Loading a glTF Model</h3>
+<div class="paragraph">
+<p>Now, let’s modify our <code>loadModel()</code> function to use tinygltf instead of tinyobjloader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">loadModel</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-comment">// Use tinygltf to load the model instead of tinyobjloader</span>
+    tinygltf::Model    model;
+    tinygltf::TinyGLTF loader;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>        err;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>        warn;
+
+    <span class="hljs-keyword">bool</span> ret = loader.LoadBinaryFromFile(&amp;model, &amp;err, &amp;warn, MODEL_PATH);
+
+    <span class="hljs-keyword">if</span> (!warn.empty())
+    {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"glTF warning: "</span> &lt;&lt; warn &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+
+    <span class="hljs-keyword">if</span> (!err.empty())
+    {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"glTF error: "</span> &lt;&lt; err &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+
+    <span class="hljs-keyword">if</span> (!ret)
+    {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Failed to load glTF model"</span>);
+    }
+
+    vertices.clear();
+    indices.clear();
+
+    <span class="hljs-comment">// Process all meshes in the model</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> &amp;mesh : model.meshes)
+    {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> &amp;primitive : mesh.primitives)
+        {
+            <span class="hljs-comment">// Get indices</span>
+            <span class="hljs-keyword">const</span> tinygltf::Accessor   &amp;indexAccessor   = model.accessors[primitive.indices];
+            <span class="hljs-keyword">const</span> tinygltf::BufferView &amp;indexBufferView = model.bufferViews[indexAccessor.bufferView];
+            <span class="hljs-keyword">const</span> tinygltf::Buffer     &amp;indexBuffer     = model.buffers[indexBufferView.buffer];
+
+            <span class="hljs-comment">// Get vertex positions</span>
+            <span class="hljs-keyword">const</span> tinygltf::Accessor   &amp;posAccessor   = model.accessors[primitive.attributes.at(<span class="hljs-string">"POSITION"</span>)];
+            <span class="hljs-keyword">const</span> tinygltf::BufferView &amp;posBufferView = model.bufferViews[posAccessor.bufferView];
+            <span class="hljs-keyword">const</span> tinygltf::Buffer     &amp;posBuffer     = model.buffers[posBufferView.buffer];
+
+            <span class="hljs-comment">// Get texture coordinates if available</span>
+            <span class="hljs-keyword">bool</span>                        hasTexCoords       = primitive.attributes.find(<span class="hljs-string">"TEXCOORD_0"</span>) != primitive.attributes.end();
+            <span class="hljs-keyword">const</span> tinygltf::Accessor   *texCoordAccessor   = <span class="hljs-literal">nullptr</span>;
+            <span class="hljs-keyword">const</span> tinygltf::BufferView *texCoordBufferView = <span class="hljs-literal">nullptr</span>;
+            <span class="hljs-keyword">const</span> tinygltf::Buffer     *texCoordBuffer     = <span class="hljs-literal">nullptr</span>;
+
+            <span class="hljs-keyword">if</span> (hasTexCoords)
+            {
+                texCoordAccessor   = &amp;model.accessors[primitive.attributes.at(<span class="hljs-string">"TEXCOORD_0"</span>)];
+                texCoordBufferView = &amp;model.bufferViews[texCoordAccessor-&gt;bufferView];
+                texCoordBuffer     = &amp;model.buffers[texCoordBufferView-&gt;buffer];
+            }
+
+            <span class="hljs-keyword">uint32_t</span> baseVertex = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(vertices.size());
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; posAccessor.count; i++)
+            {
+                Vertex vertex{};
+
+                <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> *pos = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> *&gt;(&amp;posBuffer.data[posBufferView.byteOffset + posAccessor.byteOffset + i * <span class="hljs-number">12</span>]);
+                <span class="hljs-comment">// glTF uses a right-handed, Y-up coordinate system, while this scene is set up</span>
+                <span class="hljs-comment">// Z-up. Negating the Y coordinate here would mirror the model instead of</span>
+                <span class="hljs-comment">// reorienting it - Vulkan's clip-space Y convention is already handled</span>
+                <span class="hljs-comment">// separately via proj[1][1] *= -1 in updateUniformBuffer, so we keep the</span>
+                <span class="hljs-comment">// position as-is and let a rotation there do the Y-up to Z-up conversion.</span>
+                vertex.pos = {pos[<span class="hljs-number">0</span>], pos[<span class="hljs-number">1</span>], pos[<span class="hljs-number">2</span>]};
+
+                <span class="hljs-keyword">if</span> (hasTexCoords)
+                {
+                    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> *texCoord = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> *&gt;(&amp;texCoordBuffer-&gt;data[texCoordBufferView-&gt;byteOffset + texCoordAccessor-&gt;byteOffset + i * <span class="hljs-number">8</span>]);
+                    vertex.texCoord       = {texCoord[<span class="hljs-number">0</span>], texCoord[<span class="hljs-number">1</span>]};
+                }
+                <span class="hljs-keyword">else</span>
+                {
+                    vertex.texCoord = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+                }
+
+                vertex.color = {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>};
+
+                vertices.push_back(vertex);
+            }
+
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span> *indexData   = &amp;indexBuffer.data[indexBufferView.byteOffset + indexAccessor.byteOffset];
+            <span class="hljs-keyword">size_t</span>               indexCount  = indexAccessor.count;
+            <span class="hljs-keyword">size_t</span>               indexStride = <span class="hljs-number">0</span>;
+
+            <span class="hljs-comment">// Determine index stride based on component type</span>
+            <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT)
+            {
+                indexStride = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint16_t</span>);
+            }
+            <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT)
+            {
+                indexStride = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>);
+            }
+            <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE)
+            {
+                indexStride = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint8_t</span>);
+            }
+            <span class="hljs-keyword">else</span>
+            {
+                <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Unsupported index component type"</span>);
+            }
+
+            indices.reserve(indices.size() + indexCount);
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; indexCount; i++)
+            {
+                <span class="hljs-keyword">uint32_t</span> index = <span class="hljs-number">0</span>;
+
+                <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT)
+                {
+                    index = *<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint16_t</span> *&gt;(indexData + i * indexStride);
+                }
+                <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT)
+                {
+                    index = *<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span> *&gt;(indexData + i * indexStride);
+                }
+                <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (indexAccessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE)
+                {
+                    index = *<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint8_t</span> *&gt;(indexData + i * indexStride);
+                }
+
+                indices.push_back(baseVertex + index);
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key differences in this implementation compared to the tinyobjloader version are:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Data structure</strong>: glTF uses a more complex data structure with accessors, buffer views, and buffers</p>
+</li>
+<li>
+<p><strong>Attribute access</strong>: We need to navigate through these structures to access vertex data</p>
+</li>
+<li>
+<p><strong>Multiple meshes and primitives</strong>: glTF models can contain multiple meshes, each with multiple primitives</p>
+</li>
+<li>
+<p><strong>Component types</strong>: We need to handle different index component types (8-bit, 16-bit, 32-bit)</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_gltf_features"><a class="anchor" href="#_advanced_gltf_features"></a>Advanced glTF Features</h3>
+<div class="paragraph">
+<p>While our basic implementation only extracts geometry and texture coordinates, glTF supports many more features that you might want to use:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Materials</strong>: Access PBR material properties through <code>primitive.material</code></p>
+</li>
+<li>
+<p><strong>Animations</strong>: Process animation data in <code>model.animations</code></p>
+</li>
+<li>
+<p><strong>Skeletons</strong>: Handle skeletal data in <code>model.skins</code></p>
+</li>
+<li>
+<p><strong>Scenes and nodes</strong>: Process scene hierarchy through <code>model.scenes</code> and <code>model.nodes</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For a complete application, you would typically process these additional features to take full advantage of glTF.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_migrating_from_stb_image_to_ktx"><a class="anchor" href="#_migrating_from_stb_image_to_ktx"></a>Migrating from stb_image to KTX</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For loading KTX files (instead of formats like png or jpeg) we’ll be using the open source <a href="https://github.com/KhronosGroup/KTX-Software">KTX (Khronos Texture) Library and Tools</a>.</p>
+</div>
+<div class="sect2">
+<h3 id="_setting_up_ktx"><a class="anchor" href="#_setting_up_ktx"></a>Setting Up KTX</h3>
+<div class="paragraph">
+<p>First, we need to include the KTX library:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// Replace this:</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> STB_IMAGE_IMPLEMENTATION</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;stb_image.h&gt;</span></span>
+
+<span class="hljs-comment">// With this:</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;ktx.h&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_loading_a_ktx2_texture"><a class="anchor" href="#_loading_a_ktx2_texture"></a>Loading a KTX2 Texture</h3>
+<div class="paragraph">
+<p>Now, let’s modify our <code>createTextureImage()</code> function to use KTX instead of stb_image:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createTextureImage</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Load KTX2 texture instead of using stb_image</span>
+    ktxTexture* kTexture;
+    KTX_error_code result = ktxTexture_CreateFromNamedFile(
+        TEXTURE_PATH.c_str(),
+        KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT,
+        &amp;kTexture);
+
+    <span class="hljs-keyword">if</span> (result != KTX_SUCCESS) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"failed to load ktx texture image!"</span>);
+    }
+
+    <span class="hljs-comment">// Get texture dimensions and data</span>
+    <span class="hljs-keyword">uint32_t</span> texWidth = kTexture-&gt;baseWidth;
+    <span class="hljs-keyword">uint32_t</span> texHeight = kTexture-&gt;baseHeight;
+    <span class="hljs-keyword">ktx_size_t</span> imageSize = ktxTexture_GetImageSize(kTexture, <span class="hljs-number">0</span>);
+    <span class="hljs-keyword">ktx_uint8_t</span>* ktxTextureData = ktxTexture_GetData(kTexture);
+
+    <span class="hljs-comment">// Create staging buffer</span>
+    vk::<span class="hljs-function">raii::Buffer <span class="hljs-title">stagingBuffer</span><span class="hljs-params">({})</span></span>;
+    vk::<span class="hljs-function">raii::DeviceMemory <span class="hljs-title">stagingBufferMemory</span><span class="hljs-params">({})</span></span>;
+    createBuffer(imageSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent, stagingBuffer, stagingBufferMemory);
+
+    <span class="hljs-comment">// Copy texture data to staging buffer</span>
+    <span class="hljs-keyword">void</span>* data = stagingBufferMemory.mapMemory(<span class="hljs-number">0</span>, imageSize);
+    <span class="hljs-built_in">memcpy</span>(data, ktxTextureData, imageSize);
+    stagingBufferMemory.unmapMemory();
+
+    <span class="hljs-comment">// Determine the Vulkan format from KTX format</span>
+    vk::Format textureFormat = vk::Format::eR8G8B8A8Srgb; <span class="hljs-comment">// Default format, should be determined from KTX metadata</span>
+
+    <span class="hljs-comment">// Create the texture image</span>
+    createImage(texWidth, texHeight, textureFormat, vk::ImageTiling::eOptimal,
+               vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+               vk::MemoryPropertyFlagBits::eDeviceLocal, textureImage, textureImageMemory);
+
+    <span class="hljs-comment">// Copy data from staging buffer to texture image</span>
+    transitionImageLayout(textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+    copyBufferToImage(stagingBuffer, textureImage, texWidth, texHeight);
+    transitionImageLayout(textureImage, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    <span class="hljs-comment">// Cleanup KTX resources</span>
+    ktxTexture_Destroy(kTexture);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key differences in this implementation compared to the stb_image version are:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Loading API</strong>: We use the KTX API to load the texture</p>
+</li>
+<li>
+<p><strong>Texture metadata</strong>: KTX provides metadata about the texture’s properties</p>
+</li>
+<li>
+<p><strong>Resource cleanup</strong>: We need to explicitly destroy the KTX texture object</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_ktx_features"><a class="anchor" href="#_advanced_ktx_features"></a>Advanced KTX Features</h3>
+<div class="paragraph">
+<p>This basic implementation only handles simple 2D textures, but KTX2 supports many more features:</p>
+</div>
+<div class="sect3">
+<h4 id="_handling_mipmaps"><a class="anchor" href="#_handling_mipmaps"></a>Handling Mipmaps</h4>
+<div class="paragraph">
+<p>KTX2 files can contain pre-generated mipmaps. Here’s how to use them:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Get mipmap levels</span>
+<span class="hljs-keyword">uint32_t</span> mipLevels = kTexture-&gt;numLevels;
+
+<span class="hljs-comment">// Create image with mipmap support</span>
+vk::ImageCreateInfo imageInfo{
+    <span class="hljs-comment">// ... other parameters ...</span>
+    .mipLevels = mipLevels,
+    <span class="hljs-comment">// ... other parameters ...</span>
+};
+
+<span class="hljs-comment">// Copy each mip level</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; mipLevels; i++) {
+    <span class="hljs-keyword">ktx_size_t</span> offset;
+    KTX_error_code result = ktxTexture_GetImageOffset(kTexture, i, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, &amp;offset);
+
+    <span class="hljs-comment">// ... copy this mip level to the image ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_using_compressed_texture_formats"><a class="anchor" href="#_using_compressed_texture_formats"></a>Using Compressed Texture Formats</h4>
+<div class="paragraph">
+<p>KTX2 supports GPU texture compression formats. Here’s how to handle them:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// Determine the Vulkan format from KTX format</span>
+vk::Format textureFormat;
+<span class="hljs-keyword">switch</span> (kTexture-&gt;vkFormat) {
+    <span class="hljs-keyword">case</span> VK_FORMAT_BC7_SRGB_BLOCK:
+        textureFormat = vk::Format::eBc7SrgbBlock;
+        <span class="hljs-keyword">break</span>;
+    <span class="hljs-keyword">case</span> VK_FORMAT_BC5_UNORM_BLOCK:
+        textureFormat = vk::Format::eBc5UnormBlock;
+        <span class="hljs-keyword">break</span>;
+    <span class="hljs-comment">// ... other format mappings ...</span>
+    <span class="hljs-keyword">default</span>:
+        textureFormat = vk::Format::eR8G8B8A8Srgb;
+        <span class="hljs-keyword">break</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_handling_cubemaps_and_texture_arrays"><a class="anchor" href="#_handling_cubemaps_and_texture_arrays"></a>Handling Cubemaps and Texture Arrays</h4>
+<div class="paragraph">
+<p>KTX2 can store cubemaps and texture arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Check if the texture is a cubemap</span>
+<span class="hljs-keyword">bool</span> isCubemap = kTexture-&gt;isCubemap;
+
+<span class="hljs-comment">// Get the number of layers</span>
+<span class="hljs-keyword">uint32_t</span> layerCount = kTexture-&gt;numLayers;
+
+<span class="hljs-comment">// Create appropriate image</span>
+vk::ImageCreateInfo imageInfo{
+    <span class="hljs-comment">// ... other parameters ...</span>
+    .imageType = vk::ImageType::e2D,
+    .arrayLayers = layerCount,
+    .flags = isCubemap ? vk::ImageCreateFlagBits::eCubeCompatible : vk::ImageCreateFlags(),
+    <span class="hljs-comment">// ... other parameters ...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_converting_assets_to_gltf_and_ktx2"><a class="anchor" href="#_converting_assets_to_gltf_and_ktx2"></a>Converting Assets to glTF and KTX2</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_converting_obj_to_gltf"><a class="anchor" href="#_converting_obj_to_gltf"></a>Converting OBJ to glTF</h3>
+<div class="paragraph">
+<p>To convert existing OBJ files to glTF, you can use various tools:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Blender</strong>: Open the OBJ file and export as glTF</p>
+</li>
+<li>
+<p><strong>obj2gltf</strong>: A command-line tool for converting OBJ to glTF</p>
+</li>
+<li>
+<p><strong>assimp</strong>: A library that can convert between various 3D formats</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Example using obj2gltf:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">obj2gltf -i model.obj -o model.gltf</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_working_with_ktx2_files"><a class="anchor" href="#_working_with_ktx2_files"></a>Working with KTX2 Files</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_creating_ktx2_files"><a class="anchor" href="#_creating_ktx2_files"></a>Creating KTX2 Files</h3>
+<div class="paragraph">
+<p>There are several ways to create KTX2 files:</p>
+</div>
+<div class="sect3">
+<h4 id="_using_the_ktx_software_tools"><a class="anchor" href="#_using_the_ktx_software_tools"></a>Using the KTX-Software Tools</h4>
+<div class="paragraph">
+<p>The KTX-Software package provides command-line tools for creating KTX2 files:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>ktx create</strong>: The primary tool for creating KTX2 files from existing images</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The standalone <code>toktx</code> executable has been superseded by the unified <code>ktx</code> CLI’s <code>create</code> subcommand. Besides the command name, two things changed: the input file(s) now come <strong>before</strong> the output file (not after), and <code>--format</code> is required and takes a <code>VkFormat</code> name (minus the <code>VK_FORMAT_</code> prefix) rather than a short compression codec name.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>Basic usage:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-comment"># Create a basic KTX2 file</span>
+ktx create --format R8G8B8A8_SRGB texture.png texture.ktx2
+
+<span class="hljs-comment"># Create a KTX2 file with mipmaps</span>
+ktx create --format R8G8B8A8_SRGB --generate-mipmap texture.png texture.ktx2
+
+<span class="hljs-comment"># Create a KTX2 file with Basis Universal (ETC1S) compression</span>
+ktx create --format R8G8B8A8_SRGB --encode basis-lz texture.png texture.ktx2
+
+<span class="hljs-comment"># Create a KTX2 file with a specific GPU block-compression format (BC7)</span>
+ktx create --format BC7_SRGB_BLOCK texture.png texture.ktx2
+
+<span class="hljs-comment"># Create a cubemap KTX2 file</span>
+ktx create --format R8G8B8A8_SRGB --cubemap posx.png negx.png posy.png negy.png posz.png negz.png cubemap.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_using_the_ktx_library_api"><a class="anchor" href="#_using_the_ktx_library_api"></a>Using the KTX Library API</h4>
+<div class="paragraph">
+<p>You can also create KTX2 files programmatically using the KTX library API:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;ktx.h&gt;</span></span>
+
+<span class="hljs-comment">// Create a new KTX2 texture</span>
+ktxTexture2* texture;
+ktxTextureCreateInfo createInfo = {
+    .vkFormat = VK_FORMAT_R8G8B8A8_SRGB,
+    .baseWidth = <span class="hljs-number">512</span>,
+    .baseHeight = <span class="hljs-number">512</span>,
+    .baseDepth = <span class="hljs-number">1</span>,
+    .numDimensions = <span class="hljs-number">2</span>,
+    .numLevels = <span class="hljs-number">1</span>,
+    .numLayers = <span class="hljs-number">1</span>,
+    .numFaces = <span class="hljs-number">1</span>,
+    .isArray = KTX_FALSE,
+    .generateMipmaps = KTX_FALSE
+};
+
+KTX_error_code result = ktxTexture2_Create(&amp;createInfo, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &amp;texture);
+
+<span class="hljs-comment">// Set image data</span>
+<span class="hljs-keyword">uint32_t</span>* imageData = <span class="hljs-keyword">new</span> <span class="hljs-keyword">uint32_t</span>[<span class="hljs-number">512</span> * <span class="hljs-number">512</span>];
+<span class="hljs-comment">// ... fill image data ...</span>
+ktxTexture_SetImageFromMemory(ktxTexture(texture), <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, imageData, <span class="hljs-number">512</span> * <span class="hljs-number">512</span> * <span class="hljs-number">4</span>);
+
+<span class="hljs-comment">// Write to file</span>
+ktxTexture_WriteToNamedFile(ktxTexture(texture), <span class="hljs-string">"output.ktx2"</span>);
+
+<span class="hljs-comment">// Clean up</span>
+ktxTexture_Destroy(ktxTexture(texture));
+<span class="hljs-keyword">delete</span>[] imageData;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_using_image_editing_software"><a class="anchor" href="#_using_image_editing_software"></a>Using Image Editing Software</h4>
+<div class="paragraph">
+<p>Some image editing and 3D modeling software can export directly to KTX2:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Substance Designer</strong>: Can export textures directly to KTX2 format</p>
+</li>
+<li>
+<p><strong>Blender</strong>: With plugins, can export textures to KTX2</p>
+</li>
+<li>
+<p><strong>GIMP</strong>: With the KTX plugin, can save images as KTX2</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_converting_from_other_formats_to_ktx2"><a class="anchor" href="#_converting_from_other_formats_to_ktx2"></a>Converting from Other Formats to KTX2</h3>
+<div class="paragraph">
+<p>KTX2 files can be created from various popular image formats:</p>
+</div>
+<div class="sect3">
+<h4 id="_from_pngjpegtiff"><a class="anchor" href="#_from_pngjpegtiff"></a>From PNG/JPEG/TIFF</h4>
+<div class="paragraph">
+<p>The simplest conversion is from standard image formats using <code>ktx create</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-comment"># Convert PNG to KTX2</span>
+ktx create --format R8G8B8A8_SRGB texture.png texture.ktx2
+
+<span class="hljs-comment"># Convert JPEG to KTX2</span>
+ktx create --format R8G8B8A8_SRGB texture.jpg texture.ktx2
+
+<span class="hljs-comment"># Convert TIFF to KTX2</span>
+ktx create --format R8G8B8A8_SRGB texture.tiff texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_from_dds_directx_texture_format"><a class="anchor" href="#_from_dds_directx_texture_format"></a>From DDS (DirectX Texture Format)</h4>
+<div class="paragraph">
+<p>DDS is another GPU-optimized texture format commonly used with DirectX:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-comment"># Using texconv to convert DDS to PNG first</span>
+texconv -ft png texture.dds
+
+<span class="hljs-comment"># Then convert PNG to KTX2</span>
+ktx create --format R8G8B8A8_SRGB texture.png texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Alternatively, you can convert an existing KTX1 file directly:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">ktx convert texture.ktx texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_from_hdrexr_high_dynamic_range_formats"><a class="anchor" href="#_from_hdrexr_high_dynamic_range_formats"></a>From HDR/EXR (High Dynamic Range Formats)</h4>
+<div class="paragraph">
+<p>For HDR textures, use a floating-point format instead of an 8-bit UNORM/SRGB one:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-comment"># Convert HDR to KTX2</span>
+ktx create --format R16G16B16A16_SFLOAT texture.hdr texture.ktx2
+
+<span class="hljs-comment"># Convert EXR to KTX2 (may require intermediate conversion)</span>
+ktx create --format R16G16B16A16_SFLOAT texture.exr texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_from_psd_photoshop"><a class="anchor" href="#_from_psd_photoshop"></a>From PSD (Photoshop)</h4>
+<div class="paragraph">
+<p>For Photoshop files:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-comment"># Export PSD as PNG first</span>
+<span class="hljs-comment"># Then convert to KTX2</span>
+ktx create --format R8G8B8A8_SRGB texture.png texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_optimizing_ktx2_files"><a class="anchor" href="#_optimizing_ktx2_files"></a>Optimizing KTX2 Files</h3>
+<div class="paragraph">
+<p>To get the most out of KTX2 files, consider these optimization techniques:</p>
+</div>
+<div class="sect3">
+<h4 id="_compression_options"><a class="anchor" href="#_compression_options"></a>Compression Options</h4>
+<div class="paragraph">
+<p>KTX2 supports various compression methods:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)"><span class="hljs-comment"># Basis Universal compression (highly portable)</span>
+ktx create --format R8G8B8A8_SRGB --encode basis-lz texture.png texture.ktx2
+
+<span class="hljs-comment"># ASTC compression (good for mobile)</span>
+ktx create --format ASTC_4x4_SRGB_BLOCK texture.png texture.ktx2
+
+<span class="hljs-comment"># BC7 compression (good for desktop)</span>
+ktx create --format BC7_SRGB_BLOCK texture.png texture.ktx2
+
+<span class="hljs-comment"># ETC2 compression (good for Android)</span>
+ktx create --format ETC2_R8G8B8A8_SRGB_BLOCK texture.png texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_mipmap_generation"><a class="anchor" href="#_mipmap_generation"></a>Mipmap Generation</h4>
+<div class="paragraph">
+<p>Mipmaps improve rendering performance and quality:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)"><span class="hljs-comment"># Generate mipmaps</span>
+ktx create --format R8G8B8A8_SRGB --generate-mipmap texture.png texture.ktx2
+
+<span class="hljs-comment"># Generate mipmaps with a specific filter</span>
+ktx create --format R8G8B8A8_SRGB --generate-mipmap --mipmap-filter lanczos4 texture.png texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_metadata"><a class="anchor" href="#_metadata"></a>Metadata</h4>
+<div class="paragraph">
+<p>You can inspect the key-value metadata already embedded in a KTX2 file with <code>ktx info</code>; adding custom key-value pairs at creation time is handled by a separate step in the <code>ktx</code> toolset rather than a flag on <code>create</code> — see <code>ktx help create</code> for the version of KTX-Software you have installed, since this has changed between releases.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_tools_for_working_with_ktx2_files"><a class="anchor" href="#_tools_for_working_with_ktx2_files"></a>Tools for Working with KTX2 Files</h3>
+<div class="paragraph">
+<p>Several tools are available for working with KTX2 files:</p>
+</div>
+<div class="sect3">
+<h4 id="_command_line_tools"><a class="anchor" href="#_command_line_tools"></a>Command-line Tools</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>KTX-Software Suite</strong> (the <code>ktx</code> CLI, which superseded the standalone <code>toktx</code>/<code>ktx2ktx2</code>/<code>ktxinfo</code>/<code>ktxsc</code>/<code>ktxunpack</code> executables):</p>
+</li>
+<li>
+<p><code>ktx create</code>: Create KTX2 files</p>
+</li>
+<li>
+<p><code>ktx convert</code>: Convert between KTX versions</p>
+</li>
+<li>
+<p><code>ktx info</code>: Display information about KTX files</p>
+</li>
+<li>
+<p><code>ktx deflate</code>: Apply supercompression to KTX2 files</p>
+</li>
+<li>
+<p><code>ktx extract</code>: Unpack a KTX file to individual images</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_libraries_and_sdks"><a class="anchor" href="#_libraries_and_sdks"></a>Libraries and SDKs</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>KTX-Software Library</strong>: C/C++ library for reading, writing, and processing KTX files</p>
+</li>
+<li>
+<p><strong>libktx</strong>: The core library used by KTX-Software</p>
+</li>
+<li>
+<p><strong>Basis Universal</strong>: Compression technology used in KTX2</p>
+</li>
+<li>
+<p><strong>Vulkan SDK</strong>: Includes KTX tools and libraries</p>
+</li>
+<li>
+<p><strong>glTF-Transform</strong>: JavaScript library that can process KTX2 textures in glTF files</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_viewers_and_debuggers"><a class="anchor" href="#_viewers_and_debuggers"></a>Viewers and Debuggers</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>KTX Load Test</strong>: Part of KTX-Software, for viewing KTX files</p>
+</li>
+<li>
+<p><strong>RenderDoc</strong>: Graphics debugger that can inspect KTX2 textures</p>
+</li>
+<li>
+<p><strong>Khronos Texture Tools</strong>: Includes viewers for KTX files</p>
+</li>
+<li>
+<p><strong>glTF Viewer</strong>: Many glTF viewers support KTX2 textures</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_integration_with_game_engines"><a class="anchor" href="#_integration_with_game_engines"></a>Integration with Game Engines</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Unity</strong>: Supports KTX2 through plugins</p>
+</li>
+<li>
+<p><strong>Unreal Engine</strong>: Supports KTX2 through plugins</p>
+</li>
+<li>
+<p><strong>Godot</strong>: Has KTX2 support in development</p>
+</li>
+<li>
+<p><strong>Three.js</strong>: Supports KTX2 textures</p>
+</li>
+<li>
+<p><strong>Babylon.js</strong>: Supports KTX2 textures</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_converting_images_to_ktx2"><a class="anchor" href="#_converting_images_to_ktx2"></a>Converting Images to KTX2</h3>
+<div class="paragraph">
+<p>To convert existing image files to KTX2, you can use:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>ktx create</strong>: A command-line tool included with the KTX-Software package</p>
+</li>
+<li>
+<p><strong>KTX-Software</strong>: A library with tools for creating and manipulating KTX files</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Example using <code>ktx create</code> to create a KTX2 file with Basis Universal compression:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)">ktx create --format R8G8B8A8_SRGB --encode basis-lz texture.png texture.ktx2</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Migrating from OBJ/PNG to glTF/KTX2 brings significant benefits for modern graphics applications:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Better performance</strong>: Optimized formats for GPU usage</p>
+</li>
+<li>
+<p><strong>More features</strong>: Support for advanced 3D features and texture formats</p>
+</li>
+<li>
+<p><strong>Industry standards</strong>: Formats designed specifically for modern graphics APIs</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>While the migration requires some code changes, the benefits in terms of performance, features, and future-proofing make it worthwhile for serious graphics applications.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/35_gltf_ktx.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,82 @@
+# OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/03_hardware_alignment_luid 译文 1/1（b001–b030）
+
+@@ b001
+硬件对齐
+
+@@ b002
+在许多现代计算环境中，尤其是高端游戏桌面机上，拥有多块 GPU 是很常见的——比如处理器上的集成显卡和一块独立的高性能显卡。对空间计算来说，我们的应用程序和 OpenXR 运行时必须使用完全相同的物理硬件，这一点绝对关键。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于这样一个类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+让你的 Vulkan 物理设备与 XR 运行时偏好的硬件保持对齐，是确保高性能资源共享的必经步骤。关键在于，这不是一个可以商量的过程：OpenXR 运行时会**强制**规定你必须使用哪块 GPU，并直接把那个设备交到你手上。你不需要做任何匹配或搜索。
+
+@@ b006
+“PCIe 税”：为什么对齐是强制性的
+
+@@ b007
+要理解我们为什么在意硬件对齐，就必须考虑数据搬移的代价。PCIe 总线是你的 CPU、系统内存和各块 GPU 之间的高速公路。虽然它非常快，但仍比现代 GPU 的内部内存总线（显存）慢好几个数量级。
+
+@@ b008
+**显示器发现**：运行时已经与操作系统（比如在 Windows 上通过 DXGI）协商过，确定了头戴设备的显示器在电气上连接的是哪块物理 GPU。
+
+@@ b009
+**避免跨 GPU 复制**：如果我们的引擎在 GPU A 上渲染一帧，而头戴设备连接在 GPU B 上，操作系统就被迫跨 **PCIe** 总线复制这幅图像。这会增加几毫秒的延迟——对 90Hz 的头戴设备来说，可能相当于你一半的帧预算。
+
+@@ b010
+**显存内部的高效率**：在同一块 GPU 内部移动图像几乎是瞬间完成的。通过把应用程序钉在同一块 GPU 上，运行时确保你的帧始终待在高速显存里。
+
+@@ b011
+因为在这个问题上犯错会悄无声息地损失性能（或者干脆破坏资源共享），OpenXR 完全不把设备选择留给应用程序——它会确切告诉你该用哪个 `VkPhysicalDevice`。
+
+@@ b012
+查询 XR 设备
+
+@@ b013
+初始化好 `xr::Instance` 之后，我们就可以查询运行时要求我们使用的那个特定的 `VkPhysicalDevice` 了。方法是调用 `xrGetVulkanGraphicsDevice2KHR`（或者较旧的 `xrGetVulkanGraphicsDeviceKHR`）。
+
+@@ b015
+这个句柄就是答案。运行时已经替你解决了显示拓扑、驱动适配器枚举和跨进程共享要求——这正是这个调用存在的目的。你要做的就是把 `xrRequiredDevice` 直接用作你的 `VkPhysicalDevice`，而不是用其他办法重新推导一遍。
+
+@@ b016
+直接使用句柄
+
+@@ b017
+在 `vulkan-hpp` 的 RAII 世界里，XR 模式下你根本不需要枚举物理设备——运行时要求的句柄已经在你的手里了。直接把它包装起来：
+
+@@ b019
+如果你还是想要一个 `vk::raii::PhysicalDevice`（比如想复用某段期望拿到这种对象的适用性检查代码），那就通过比较原始句柄来找到匹配的条目——而不是比较任何派生出来的标识符：
+
+@@ b021
+这只是简单的句柄比较，不是硬件“指纹”匹配——运行时已经告诉我们这是哪个设备了。
+
+@@ b022
+跨进程内存可见性
+
+@@ b023
+使用运行时提供的设备是**跨进程内存可见性**的基础。由于 XR 运行时通常生活在与引擎不同的进程里，我们渲染的图像必须跨越进程边界共享。
+
+@@ b024
+通过使用运行时要求的那个确切的 `VkPhysicalDevice`，我们可以保证“等待—获取—释放”这个周期完全在设备上完成，不需要昂贵的 CPU 侧同步，也不需要经过系统内存的复制。
+
+@@ b025
+进阶：多 GPU 负载均衡与设备组
+
+@@ b026
+虽然 OpenXR 会话通常绑定在连接显示器的那块 GPU 上，但 Vulkan 让我们能走得更远：
+
+@@ b027
+**Vulkan 设备组**：你可以用 `VK_KHR_device_group` 把多块 GPU 当作一个逻辑设备。这样你可以把重计算任务（比如物理或场景分解）交给副 GPU，在主 GPU 上汇总结果，然后再把最终帧交给 XR 合成器。
+
+@@ b028
+**处理硬件变化**：如果硬件配置发生了变化（比如外接 GPU 被拔掉），你可以利用 Vulkan 的硬件抽象检测到这些变化，并提示用户干净地重启引擎。重启时只要重新查询 `xrGetVulkanGraphicsDevice2KHR` 就行——运行时会把现在正确的设备交给你。
+
+@@ b029
+想了解更多关于硬件对齐的信息，请查阅官方的 [xrGetVulkanGraphicsDevice2KHR 的 OpenXR 规范](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#xrGetVulkanGraphicsDevice2KHR)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/00_introduction.adoc)。
+
+@@ b030
+[上一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/02_system_integration.html) \| [下一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/04_vulkan_1_3_feature_requirements.html)

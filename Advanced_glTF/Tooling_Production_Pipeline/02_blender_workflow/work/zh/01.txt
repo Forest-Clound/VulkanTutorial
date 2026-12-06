@@ -1,0 +1,136 @@
+# Advanced_glTF/Tooling_Production_Pipeline/02_blender_workflow 译文 1/1（b001–b046）
+
+@@ b001
+Blender 到 Vulkan 的工作流
+
+@@ b002
+命名约定：不成文的契约
+
+@@ b003
+美术与引擎程序员之间最常见的困惑来源就是命名。如果引擎加载器要找一个名为 `"Spine1"` 的骨骼来挂接 IK 链，而骨架用的却是 `"spine_1"`、`"Spine_01"` 或 `"spine.001"`（复制骨骼时 Blender 的默认命名），它会悄无声息地失败。这不是加载器或骨架的 bug——而是双方之间命名契约的破裂。
+
+@@ b004
+在构建第一个角色之前就确立命名约定，把它们写下来并一以贯之地执行，是小团队能做的回报最高的投资之一。约定不必精细——只需要大家认同并遵守。
+
+@@ b005
+对骨架关节而言，实践中行之有效的标准是：全部小写，单词之间用下划线分隔，用 `_l` 或 `_r` 后缀（分别表示左右）标明侧别，并保持一致的层级命名模式。按照这套约定，人形的脊柱链会是 `hips`、`spine`、`spine_upper`、`chest`、`neck`、`head`；一条腿链会是 `thigh_l`、`shin_l`、`foot_l`、`toes_l`。这是 Blender 内置的 Rigify 系统和 Mixamo 所用的约定，因此与大量现有动画内容兼容。
+
+@@ b006
+为引擎着想，加载器代码永远不要硬编码关节名——应该从 glTF 文件、或从把语义名映射到 glTF 名的小配置文件里去发现它们。这样，不同资产可以使用不同的命名约定，而无需改动引擎代码。不过，我们在第 2 章定义的基于 extras 的物理与约束元数据用字符串 `"parent_bone"` 来引用关节名，所以这些名字必须与导出的关节名完全一致。
+
+@@ b007
+顶点组与蒙皮权重
+
+@@ b008
+在 Blender 中，骨骼蒙皮是通过**顶点组（vertex group）**定义的：顶点组是命名的顶点集合，其中每个顶点带有一个权重值（介于 0 和 1 之间），表示该组的骨骼对它的影响程度。Blender 把顶点组权重导出为 glTF 文件中的 `JOINTS` 和 `WEIGHTS` 访问器。
+
+@@ b009
+有几个 Blender 侧的问题可能在导出时破坏蒙皮数据：
+
+@@ b010
+**权重未归一化。**如果一个顶点的骨骼权重之和不是 1.0，蒙皮计算就会得出错误结果——顶点在移动时会收缩或膨胀。Blender 的权重绘制（Weight Paint）模式里有归一化选项，导出前先做一次。glTF 规范并不要求权重归一化，但你的蒙皮着色器几乎肯定会按 `sum(weight_i * joint_matrix_i)` 计算混合矩阵，而这一计算以归一化为前提。
+
+@@ b011
+**每个顶点超过四个影响。**glTF 的标准蒙皮（`JOINTS_0`/`WEIGHTS_0`）为每个顶点恰好支持四个骨骼影响。使用自动权重绘制时，Blender 骨架经常产生超过四个的影响——在腋窝、臀褶这类关节交汇处尤其如此。Blender 权重绘制工具中的 Limit Total 选项可以把每个顶点削减到最多 N 个影响；导出前把 N 设为 4，之后再重新归一化。
+
+@@ b012
+**零权重顶点组。**如果某个顶点组存在，而顶点在其中的权重为零，Blender 仍可能把这个组算作四个影响之一，白白浪费一个本可留给有效影响的槽位。用 Blender 的 Clean Weights 选项清理掉它们。
+
+@@ b013
+**静止姿势不匹配。**glTF 导出会把骨架在导出那一刻的当前姿势记录为绑定姿势（bind pose）。如果导出时骨架被摆过姿势、不在静止姿势（rest pose），所有逆绑定矩阵都会是错的，角色在基础 T-pose 下就会显得变形。第一次导出之前，务必确保骨架处于静止位置（必要时执行 `Pose mode → Pose → Apply Pose as Rest Pose`，然后再导出），并把“只从静止姿势导出”定为工作流规则。
+
+@@ b014
+用于物理 extras 的自定义属性
+
+@@ b015
+第 2 章描述过物理碰撞体与约束定义如何存入 glTF 的“extras” JSON、并在加载时由引擎解析。在 Blender 一侧，这些 extras 来自 Blender 的**自定义属性（Custom Properties）**面板，在姿态模式下对骨骼可用（Properties → Bone → Custom Properties）。
+
+@@ b016
+关键的细节是数据格式。Blender 把自定义属性作为原始 JSON 值导出到 extras 字段：浮点属性变成 JSON 数字，字符串属性变成 JSON 字符串。新版 Blender 的 glTF 导出器能直接处理字典属性，让你无需手工做字符串编码，就能在 glTF `extras` 字段里创建复杂、嵌套的 JSON 结构。
+
+@@ b017
+处理物理 extras 最干净的做法，是在 Blender 的脚本编辑器（Script Editor）里运行一段 Python 脚本。这段脚本遍历骨架中的所有骨骼，依据一个配置字典以编程方式设置自定义属性：
+
+@@ b019
+这个脚本产出的嵌套 JSON 结构，正是第 2 章的 `parse_collider_extras` 与 `parse_constraint_def` 函数所预期的。新版 Blender 保证这些字典属性会作为正式的 JSON 对象导出到 glTF `extras` 字段，与我们用 `tinygltf` 实现的 C++ 解析逻辑相匹配。把这个脚本与 blend 文件放在一起保存，并在每次改动骨架之后运行它。把脚本与 blend 文件一起纳入版本控制，能确保物理参数可复现、可追踪。
+
+@@ b020
+glTF 导出清单
+
+@@ b021
+从 Blender 导出时，请在 `Export glTF 2.0` 对话框中使用以下设置，确保角色数据正确抵达引擎：
+
+@@ b022
+**格式**：`glTF Binary (.glb)`
+
+@@ b023
+**包含**：
+
+@@ b024
+`Selected Objects`（确保只选中网格和骨架）
+
+@@ b025
+`Custom Properties`（**关键**：物理元数据就存在这里）
+
+@@ b026
+**变换**：
+
+@@ b027
+`+Y Up`（glTF 标准约定）
+
+@@ b028
+**Data → Mesh**：
+
+@@ b029
+`UVs`、`Normals`、`Tangents`（PBR 和蒙皮必需）
+
+@@ b030
+`Vertex Weights`（骨骼动画必需）
+
+@@ b031
+`Shape Keys`（变形目标必需）
+
+@@ b032
+**Data → Armature**：
+
+@@ b033
+`Use Rest Position Armature`
+
+@@ b034
+`Export Deformation Bones Only`（如果有 IK 需要引用的非变形控制骨骼，保持**不勾选**）
+
+@@ b035
+`Add Leaf Bones`（**不勾选**：避免在链的末端多出额外骨骼）
+
+@@ b036
+**动画**：
+
+@@ b037
+`Animation`（勾选以导出动画片段）
+
+@@ b038
+`Shape Key Animation`（如果面部表情做了关键帧，此项必需）
+
+@@ b039
+变形目标（形态键）工作流
+
+@@ b040
+glTF 中的变形目标（在 Blender 里称为**形态键（Shape Key）**）可以处理骨骼动画无法单独应对的复杂变形，比如面部表情。
+
+@@ b041
+**创建**：在 `Mesh Data` 属性面板中创建形态键。第一个键永远是 `Basis`（即静止姿势），其余的键定义相对这个基准的位移。
+
+@@ b042
+**命名**：给形态键起有语义的名字（例如 `blink_l`、`smile`、`mouth_open`）。这些名字会导出到 glTF 的 `extras.targetNames` 字段，让引擎能够按名字访问它们。
+
+@@ b043
+**范围**：确保形态键的设计是可叠加的。如果一个顶点同时被 `smile` 变形和 `blink` 变形移动，引擎会把两者的位移相加。
+
+@@ b044
+**导出**：如清单中所述，确保 glTF 导出器里的 **Shape Keys** 与 **Shape Key Animation** 选项已启用。
+
+@@ b045
+**校验**：导出之后，把你的 `.glb` 送过 **glTF-Validator**。它会检查形态键是否在合适之处使用了**稀疏访问器（Sparse Accessors）**——对复杂的面部绑定而言，这是一项关键优化。
+
+@@ b046
+[上一页：工具链与制作流程](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Tooling_Production_Pipeline/01_introduction.html) \| [下一页：校验](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Tooling_Production_Pipeline/03_validation.html)

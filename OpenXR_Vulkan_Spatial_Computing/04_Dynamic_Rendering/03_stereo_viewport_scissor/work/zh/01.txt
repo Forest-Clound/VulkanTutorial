@@ -1,0 +1,85 @@
+# OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/03_stereo_viewport_scissor 译文 1/1（b001–b029）
+
+@@ b001
+立体视口与裁剪矩形管理
+
+@@ b002
+为 XR 渲染时，我们不再只是对着一块屏幕作画，而是要画到多个**视图**（view）上，每个视图都有自己的视角和投影。要在动态渲染的环境下管理好这一切，我们必须掌握**视口**（viewport）和**裁剪矩形**（scissor）。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于以下类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+管理多个视口是空间视图的标准需求。你必须使用 Vulkan 的动态状态（dynamic state），让自己的渲染与运行时为每只眼睛提供的光学参数对齐。
+
+@@ b006
+眼睛的构造：不对称投影
+
+@@ b007
+要理解为什么视口和裁剪矩形管理在 XR 中如此关键，我们必须看看透镜的光学特性。与标准显示器不同，XR 的透镜常常是偏置的，这就导致了**不对称投影**。
+
+@@ b008
+**镜头畸变校正**：运行时知道透镜的物理曲率。它提供的视口通常比物理显示面板的分辨率**更大**（往往是 1.4 倍），以弥补在“桶形畸变”（barrel distortion）扭曲过程中丢失的细节。
+
+@@ b009
+**最优像素密度**：运行时会确保透镜的“最佳区域”（sweet spot，即光学中心）获得最密集的渲染像素。
+
+@@ b010
+**视锥对齐**：不对称的视场角（FOV）数值经过设计，与头戴设备外壳的物理边界精确对齐，确保你不会浪费 GPU 周期去渲染那些被设备物理遮住的像素。
+
+@@ b012
+单纹理与数组纹理交换链
+
+@@ b013
+交换链的布局并不是运行时突然塞给我们的——是**我们**事先通过 `XrSwapchainCreateInfo` 里的 `arraySize` 选定的（参见[运行时拥有的交换链](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/02_external_image_negotiation.html)）。实际可行的选项有两个：
+
+@@ b014
+**数组纹理**（`arraySize = viewCount`）：两只眼睛共用一个 `XrSwapchain`，以分离的数组层（array layer）存在。我们把视口保持在 `(0,0)`，通过改变 `vk::RenderingAttachmentInfo` 里的 `imageView`（或 `baseArrayLayer`）来选择眼睛。几乎所有现代 OpenXR 运行时期望的都是这种布局，它也是**原生多视图**（`VK_KHR_multiview`）所要求的布局，详见[原生多视图](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/08_Slang_Spatial_Shaders/02_native_multiview.html)——在那种模式下，两只眼睛在一次绘制调用（draw call）里完成渲染，而不是每只眼睛循环一次。
+
+@@ b015
+**单纹理图集（atlas）**：一种早于 OpenXR 的老技术：应用用视口的 `x`/`y` 偏移，手动把两只眼睛并排合成到一张双倍宽的纹理里。这不是运行时会替你提供的东西，而且与多视图渲染不兼容，所以它是遗留（legacy）的退路，而不是今天设计时该围绕的方案。
+
+@@ b016
+由于动态渲染让我们可以在每次绘制时调整附件和视口，而不必碰管线对象，从朴素的逐眼循环迁移到数组纹理（并最终到多视图）渲染，只是改绑哪一层的问题，不需要重构渲染循环。
+
+@@ b017
+进阶：可变速率着色与模板掩码
+
+@@ b018
+Vulkan 允许我们超越 OpenXR 提供的标准矩形视口：
+
+@@ b019
+**可变速率着色（VRS）**：你可以用 Vulkan 的 VRS 把着色速率与视口分辨率解耦。这样，你既能用高分辨率的视口满足镜头畸变的要求，又能用着色率图像（shading rate image）降低周边区域的 GPU 负载。
+
+@@ b020
+**非矩形裁剪**：OpenXR 的裁剪矩形严格是矩形的。借助 Vulkan 的**模板缓冲区**（stencil buffer），你可以定义与透镜可见孔径相匹配的“隐藏区域掩码”（hidden area mask），确保你永远不会渲染出一个会被头戴设备外壳遮住的像素。
+
+@@ b021
+最优视图管理：节奏模式
+
+@@ b022
+为了把状态切换降到最少、优化性能，我们的引擎对每个眼睛视图都遵循一个特定的模式：
+
+@@ b023
+**获取索引**：从 OpenXR 拿到当前帧的交换链索引。
+
+@@ b024
+**绑定视图**：把 `vk::RenderingAttachmentInfo` 指向正确的眼睛层或图集区域。
+
+@@ b025
+**应用视口/裁剪矩形**：告诉 GPU 当前眼睛视锥的精确边界。
+
+@@ b026
+**发出绘制调用**：使用预测的视图矩阵和投影矩阵渲染场景。
+
+@@ b027
+把视口和裁剪矩形当作动态状态来处理，我们就能避免沉重的“管线停顿”（pipeline stall）——如果每换一只眼睛就得切换整个管线对象，那种停顿就会发生。
+
+@@ b028
+关于视口和裁剪矩形状态的更多信息，请参阅官方的 [Vulkan 规范](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#pipelines-dynamic-state)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/00_introduction.adoc)。
+
+@@ b029
+[上一页：渲染到空间交换链](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/02_rendering_to_spatial_swapchains.html) \| [下一页：接入引擎](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/04_incorporating_into_the_engine.html)

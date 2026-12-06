@@ -1,0 +1,83 @@
+@@ b001
+一个实用的示例：由 OpenCL 驱动的 Vulkan 渲染
+
+@@ b002
+前面几节介绍了 Vulkan 上运行 OpenCL 工具链里的两个工具：`clspv`（提前编译）和 `clvk`（运行时分层）。本节用一个实时、可交互的示例把它们串起来。
+
+@@ b003
+首先要把定位说清楚。这**不是**“一个碰巧跑在 Vulkan 上的 OpenCL 程序”，恰恰相反：它是一个普通的 **Vulkan 应用**——有窗口、交换链、呈现循环、自由飞行相机——却**用一个 OpenCL 内核来绘制场景**。在默认模式下，内核由 `clspv` 编译，作为 Vulkan 引擎自己的计算着色器运行，直接写入要呈现的缓冲区，没有任何拷贝。这正是分层生态的真正价值所在：Vulkan 引擎可以接入现存的大量 OpenCL 内核，把它们当作一等公民着色器来运行。
+
+@@ b004
+完整的源代码在 `attachments/compute`：
+
+@@ b005
+`05_opencl_on_vulkan.cl` ——OpenCL C 内核（一个光线步进（raymarching）的**实例化森林**）
+
+@@ b006
+`05_opencl_on_vulkan.cpp` ——带窗口的 Vulkan 主机应用
+
+@@ b007
+`CMakeLists.txt` ——负责接好可选的 `clspv` 和 OpenCL 检测
+
+@@ b008
+这个场景是关于实例化的一堂小课：**一棵**树的距离场（distance field）被重复铺满无限网格（`round(p.xz / cell)`），每格一个哈希值给每个实例自己的高度、树冠大小、颜色，还有偶尔出现的空地。你可以用 `WASD`/`EQ` 加鼠标拖动实时地穿行其中、环顾四周。
+
+@@ b009
+两种后端
+
+@@ b010
+应用可以在启动时选择用哪个后端来驱动内核（可用 `--backend=aot` 或 `--backend=clvk` 覆盖）：
+
+@@ b011
+后端 | OpenCL 内核如何到达屏幕
+
+@@ b012
+**clspv AOT**（默认，零拷贝） | OpenCL C 内核在构建期由 `clspv` 编译成 `forest.spv`，作为 Vulkan 引擎**自己的**计算着色器运行。它直接写入要呈现的 Vulkan 存储缓冲区——OpenCL 内核字面意义上就是 Vulkan 管线里“不过是又一个着色器”，运行时既没有拷贝，也没有第二个 API。
+
+@@ b013
+**clvk 运行时**（`--backend=clvk`） | 同一个 `.cl` 在运行时由 `clvk`（架在 Vulkan 上的 OpenCL 3.0）编译并执行。`clvk` 没有实现 `cl_khr_external_memory`，所以它的结果要靠每帧一次的 `clEnqueueReadBuffer` 桥接进 Vulkan 缓冲区。它展示了运行时分层工具，代价是每帧多一次拷贝。
+
+@@ b014
+作为 Vulkan 着色器的内核（零拷贝）
+
+@@ b015
+默认路径是“Vulkan 使用 OpenCL”最干净的演示。由于 `clspv` 把 OpenCL C 内核变成了普通的 Vulkan SPIR-V，Vulkan 应用可以像加载任何计算着色器那样加载它，并把它指向即将呈现的缓冲区——内核把最终像素直接写进 Vulkan 自己的内存：
+
+@@ b017
+没有互操作层、没有 FD（file descriptor）导出、没有第二个设备：OpenCL 内核和引擎的其他部分一起跑在同一条 Vulkan 命令缓冲区流程里。
+
+@@ b018
+clvk 运行时路径
+
+@@ b019
+为什么不也用 `clvk` 做零拷贝共享缓冲区呢？因为主线版 `clvk` 不提供 `cl_khr_external_memory`，没办法把 `VkBuffer` 导入它的 OpenCL 上下文。所以运行时路径只能先算进一个普通的 OpenCL 缓冲区，再在每一帧把它读回 Vulkan 可见的内存：
+
+@@ b021
+这就是眼下工具链的现状：`clspv` 给你真正的零拷贝集成，而 `clvk` 让你无需改动 OpenCL 主机代码就能获得运行时编译，代价是一次桥接拷贝。
+
+@@ b022
+可移植的内核
+
+@@ b023
+这个内核仍然遵循前几节的可移植性规则，因此它的描述符映射是确定的，并且在两个后端上都能不加改动地运行：
+
+@@ b025
+光线步进的步数是一个**编译期常量**，不是内核参数。`clspv` 会错误编译上界从存储缓冲区读出来的光线步进循环——它的结构化控制流遍（pass）无法证明循环会终止，生成的着色器会让 GPU 挂死。原生 OpenCL 驱动编译同样的动态上界毫无问题，所以这是个值得记住的可移植性陷阱：打算跑在 `clspv`/`clvk` 上的内核要把循环边界写成常量。
+
+@@ b026
+**只有缓冲区参数** → `clspv` 把两个 `__global` 指针映射到一个可预测的布局（`set=0,binding=0` = Params，`set=0,binding=1` = 输出），AOT 路径手工搭建的 `VkDescriptorSetLayout` 与之完全吻合。
+
+@@ b027
+**`uint` 输出**（紧凑排布的 RGBA8）让所有存储访问都保持在 32 位，因此不需要 Vulkan 的 8 位存储特性。
+
+@@ b028
+**固定的工作组大小**加上主机端的向上取整，让 NDRange 保持一致。
+
+@@ b029
+**没有跨调用的状态**——每个调用（invocation）只对单个像素做光线步进——所以同一个内核在两个后端上都能不加改动地运行（两者之间的任何差异只是两块不同 GPU 之间的浮点舍入）。
+
+@@ b030
+用 `WASD`（移动）、`E`/`Q`（上/下）、鼠标拖动（环视）、`Shift`（加速）、`R`（重置）、`ESC`（退出）在森林中穿行。在默认后端下，你看到的每一个像素都出自一个以 Vulkan 引擎自有计算着色器身份运行的 OpenCL 内核——没有拷贝，没有第二个 API。
+
+@@ b031
+[上一页：clvk 与分层](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/05_clvk_and_layering.html) \| [下一页：用 clspv 开发](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/07_clspv_for_production.html)

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_pacing_the_engine_heartbeat">Pacing the Engine Heartbeat</a></li><li data-level="1"><a href="#_aligning_the_camera">Aligning the Camera</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ve transitioned from a reactive desktop loop to a predictive, runtime-driven spatial heartbeat. To implement this in our <code>simple_game_engine</code>, we must modify the main loop in <code>engine.cpp</code>. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/engine.cpp">engine.cpp</a> and <a href="../../../attachments/openxr_engine/xr_context.cpp">xr_context.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_pacing_the_engine_heartbeat"><a class="anchor" href="#_pacing_the_engine_heartbeat"></a>Pacing the Engine Heartbeat</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>engine.cpp</code>, we need to update <code>Engine::Run</code> to use the OpenXR frame lifecycle. This ensures our simulation and rendering are perfectly aligned with the headset’s display.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::Run</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">while</span> (running) {
+        <span class="hljs-keyword">if</span> (renderer-&gt;IsXrMode()) {
+            <span class="hljs-keyword">auto</span>&amp; xrContext = renderer-&gt;GetXrContext();
+
+            <span class="hljs-comment">// 1. WAIT: OpenXR blocks here until it's time to work on the next frame</span>
+            XrFrameState frameState = xrContext.waitFrame();
+
+            <span class="hljs-comment">// 2. BEGIN: Signal that we are starting CPU work for this frame</span>
+            xrContext.beginFrame();
+
+            <span class="hljs-comment">// Update simulation using predicted display time</span>
+            Update(frameState.predictedDisplayTime);
+
+            <span class="hljs-comment">// 3. RENDER: Record and submit drawing commands</span>
+            Render(frameState.predictedDisplayTime);
+
+            <span class="hljs-comment">// 4. END: Submit the finished frame to the compositor</span>
+            <span class="hljs-comment">// We pass our swapchain image views to the compositor for display</span>
+            xrContext.endFrame(renderer-&gt;GetXrImageViews());
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// Standard desktop loop</span>
+            deltaTimeMs = CalculateDeltaTimeMs();
+            Update(deltaTimeMs);
+            Render();
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_aligning_the_camera"><a class="anchor" href="#_aligning_the_camera"></a>Aligning the Camera</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our <code>Update</code> logic, we must ensure the <code>activeCamera</code> is updated with the predicted poses from the XR runtime.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// camera_component.cpp</span>
+<span class="hljs-comment">// Helper: Build asymmetric projection from FOV tangents</span>
+<span class="hljs-function"><span class="hljs-keyword">inline</span> glm::mat4 <span class="hljs-title">getAsymmetricProjection</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrFovf&amp; fov, <span class="hljs-keyword">float</span> nearZ, <span class="hljs-keyword">float</span> farZ)</span> </span>{
+    <span class="hljs-keyword">float</span> tanLeft = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleLeft);
+    <span class="hljs-keyword">float</span> tanRight = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleRight);
+    <span class="hljs-keyword">float</span> tanUp = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleUp);
+    <span class="hljs-keyword">float</span> tanDown = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleDown);
+
+    <span class="hljs-keyword">float</span> tanWidth = tanRight - tanLeft;
+    <span class="hljs-keyword">float</span> tanHeight = tanUp - tanDown;
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">projection</span><span class="hljs-params">(<span class="hljs-number">0.0f</span>)</span></span>;
+    projection[<span class="hljs-number">0</span>][<span class="hljs-number">0</span>] = <span class="hljs-number">2.0f</span> / tanWidth;
+    projection[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] = <span class="hljs-number">2.0f</span> / tanHeight;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">0</span>] = (tanRight + tanLeft) / tanWidth;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">1</span>] = (tanUp + tanDown) / tanHeight;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">2</span>] = -farZ / (farZ - nearZ);
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">3</span>] = <span class="hljs-number">-1.0f</span>;
+    projection[<span class="hljs-number">3</span>][<span class="hljs-number">2</span>] = -(farZ * nearZ) / (farZ - nearZ);
+
+    <span class="hljs-keyword">return</span> projection;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CameraComponent::SetStereoViews</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrView&amp; left, <span class="hljs-keyword">const</span> XrView&amp; right)</span> </span>{
+    <span class="hljs-comment">// 1. Convert OpenXR poses to 4x4 matrices</span>
+    <span class="hljs-comment">// xrPoseToMatrix is a common helper that builds a GLM matrix from a quaternion/vector</span>
+    eyeViewMatrices[<span class="hljs-number">0</span>] = xrPoseToMatrix(left.pose);
+    eyeViewMatrices[<span class="hljs-number">1</span>] = xrPoseToMatrix(right.pose);
+
+    <span class="hljs-comment">// 2. Build asymmetric projection matrices from FOV tangents</span>
+    <span class="hljs-comment">// These are provided per-eye by the XR runtime</span>
+    eyeProjectionMatrices[<span class="hljs-number">0</span>] = getAsymmetricProjection(left.fov, nearZ, farZ);
+    eyeProjectionMatrices[<span class="hljs-number">1</span>] = getAsymmetricProjection(right.fov, nearZ, farZ);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In <code>engine.cpp</code>, we call this within our <code>Update</code> loop:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::Update</span><span class="hljs-params">(XrTime predictedTime)</span> </span>{
+    <span class="hljs-keyword">if</span> (renderer-&gt;IsXrMode()) {
+        <span class="hljs-keyword">auto</span>&amp; xrContext = renderer-&gt;GetXrContext();
+
+        <span class="hljs-comment">// Retrieve the predicted views (poses and FOVs) from OpenXR</span>
+        xrContext.locateViews(predictedTime);
+        <span class="hljs-keyword">auto</span> views = xrContext.getLatestViews();
+
+        <span class="hljs-comment">// Update the camera with the spatial data</span>
+        <span class="hljs-keyword">if</span> (activeCamera &amp;&amp; views.size() &gt;= <span class="hljs-number">2</span>) {
+            activeCamera-&gt;SetStereoViews(views[<span class="hljs-number">0</span>], views[<span class="hljs-number">1</span>]);
+        }
+    }
+    <span class="hljs-comment">// ... rest of physics and entity updates ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By moving <code>xrWaitFrame</code> into our main loop, we transform the engine from an "as-fast-as-possible" renderer into a "just-in-time" spatial engine. This eliminates the judder caused by simulation/display mismatch and ensures that when the user moves their head, the virtual world moves in perfect, predicted synchrony.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_display_time_prediction.html" class="xref page">Previous</a> | <a href="../06_Late_Latching/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,50 @@
+# Khronos Vulkan® Tutorial :: Index buffer — b001–b030
+
+@@ b001
+索引缓冲区
+@@ b002
+简介
+@@ b003
+在实际应用程序中，你要渲染的 3D 网格（mesh）经常会在多个三角形之间共享顶点。就连绘制一个矩形这么简单的情况也是如此：
+@@ b004
+顶点与索引的对比
+@@ b005
+绘制一个矩形需要两个三角形，这意味着我们需要一个包含六个顶点的顶点缓冲区。问题在于其中两个顶点的数据必须重复，造成 50% 的冗余。网格越复杂，情况只会越糟：顶点平均会被三个三角形复用。这个问题的解决办法是使用*索引缓冲区*（index buffer）。
+@@ b006
+索引缓冲区本质上是一个指向顶点缓冲区的指针数组。它让你可以重新排列顶点数据，并让多个顶点复用已有的数据。上面的插图展示了：如果我们有一个包含四个各不相同的顶点的顶点缓冲区，那么矩形的索引缓冲区会是什么样子。前三个索引定义右上角的三角形，后三个索引定义左下角三角形的顶点。
+@@ b007
+创建索引缓冲区
+@@ b008
+本章我们将修改顶点数据并添加索引数据，绘制一个和插图中一样的矩形。把顶点数据修改为代表四个角：
+@@ b010
+左上角是红色，右上角是绿色，右下角是蓝色，左下角是白色。我们将添加一个新的数组 `indices` 来表示索引缓冲区的内容。它应该与插图中的索引一致，用来绘制右上角的三角形和左下角的三角形。
+@@ b012
+索引缓冲区既可以用 `uint16_t` 也可以用 `uint32_t`，取决于 `vertices` 中条目的数量。我们暂时可以继续用 `uint16_t`，因为我们使用的顶点数少于 65535 个。
+@@ b013
+和顶点数据一样，索引也需要上传到一个 `vk::raii::Buffer` 中，GPU 才能访问它们。定义两个新的类成员来保存索引缓冲区的资源：
+@@ b015
+我们现在要添加的 `createIndexBuffer` 函数与 `createVertexBuffer` 几乎完全相同：
+@@ b017
+只有两个值得注意的区别。`bufferSize` 现在等于索引数量乘以索引类型的大小（`uint16_t` 或 `uint32_t`）。`indexBuffer` 的用途应该是 `vk::BufferUsageFlagBits::eIndexBuffer` 而不是 `vk::BufferUsageFlagBits::eVertexBuffer`，这很好理解。除此之外，整个过程完全一样：我们先创建一个暂存缓冲区（staging buffer），把 `indices` 的内容复制进去，然后再把它复制到最终的设备本地（device local）索引缓冲区。
+@@ b018
+使用索引缓冲区
+@@ b019
+使用索引缓冲区来绘制，需要对 `recordCommandBuffer` 做两处修改。首先我们需要绑定索引缓冲区，就像之前对顶点缓冲区做的那样。区别在于索引缓冲区只能有一个。遗憾的是，无法为每个顶点属性使用不同的索引，所以哪怕只有一个属性不同，我们仍然必须完整地复制顶点数据。
+@@ b021
+索引缓冲区用 `vk::raii::CommandBuffer::bindIndexBuffer` 来绑定，它的参数包括索引缓冲区、缓冲区内的字节偏移量和索引数据的类型。如前所述，可能的类型是 `vk::IndexType::eUint16` 和 `vk::IndexType::eUint32`。
+@@ b022
+仅仅绑定索引缓冲区还不会带来任何改变，我们还需要修改绘制命令，告诉 Vulkan 使用索引缓冲区。删掉 `vk::raii::CommandBuffer::draw` 那一行，换成 `vk::raii::CommandBuffer::drawIndexed`：
+@@ b024
+对这个函数的调用与 `vk::raii::CommandBuffer::draw` 非常相似。前两个参数指定索引数量和实例数量。我们没有使用实例化（instancing），所以实例数量填 `1` 即可。索引数量表示将传给顶点着色器的顶点数量。下一个参数指定索引缓冲区内的偏移量，填 `1` 会让显卡从第二个索引开始读取。倒数第二个参数指定一个偏移量，在索引顶点缓冲区之前会把它加到顶点索引上。最后一个参数指定用于实例化的偏移量，我们没有用到它。
+@@ b025
+现在运行程序，你应该会看到下面的画面：
+@@ b026
+用索引绘制的矩形
+@@ b027
+你现在知道了如何用索引缓冲区复用顶点来节省内存。在我们之后要加载复杂 3D 模型的那一章里，这一点会变得尤其重要。
+@@ b028
+上一章已经提到，应该从单次内存分配中分配多个资源（比如缓冲区），但实际上你还可以更进一步。[驱动程序开发者建议](https://developer.nvidia.com/vulkan-memory-management)，把多个缓冲区（比如顶点缓冲区和索引缓冲区）存进同一个 `vk::raii::Buffer`，并在 `vk::raii::CommandBuffer::bindVertexBuffers` 这类命令中使用偏移量。这样做的好处是，在这种情况下你的数据更缓存友好，因为它们靠得更近。如果多个资源不会在同一次渲染操作中使用，甚至可以让它们复用同一块内存，当然前提是它们的数据会被刷新。这就是所谓的*别名*（aliasing），一些 Vulkan 函数提供了显式的标志来指定你想这么做。
+@@ b029
+在[下一章](https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/00_Descriptor_set_layout_and_buffer.html)中，我们将学习如何把频繁变化的参数传递给 GPU。
+@@ b030
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/21_index_buffer.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.frag)

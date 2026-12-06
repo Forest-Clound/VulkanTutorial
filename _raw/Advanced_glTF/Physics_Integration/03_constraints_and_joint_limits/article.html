@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Constraints & Joint Limits :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Constraints &amp; Joint Limits</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_unconstrained_ragdolls_are_unwatchable">Why Unconstrained Ragdolls Are Unwatchable</a></li><li data-level="1"><a href="#_the_two_constraints_every_humanoid_needs">The Two Constraints Every Humanoid Needs</a></li><li data-level="1"><a href="#_angular_limits_the_human_range_of_motion">Angular Limits: The Human Range of Motion</a></li><li data-level="1"><a href="#_parsing_constraint_definitions">Parsing Constraint Definitions</a></li><li data-level="1"><a href="#_creating_the_constraints">Creating the Constraints</a></li><li data-level="1"><a href="#_reference_limits_for_a_humanoid">Reference Limits for a Humanoid</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_unconstrained_ragdolls_are_unwatchable"><a class="anchor" href="#_why_unconstrained_ragdolls_are_unwatchable"></a>Why Unconstrained Ragdolls Are Unwatchable</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you took the physics bodies we created in the previous section, switched them all to dynamic mode right now, and let the physics solver run, you would get a ragdoll—but a terrible one. Every body part would flail independently. The arm would not be connected to the shoulder. The knee would bend sideways, backward, forward, and in a complete circle. The spine would crumple into a chaotic pile of disconnected body segments. The character would look less like a falling person and more like a bag of loosely related objects that happened to occupy the same space a moment ago.</p>
+</div>
+<div class="paragraph">
+<p>The problem is that physics bodies, by default, have no knowledge of each other. They are individual simulated objects. The thing that connects them—the thing that makes a knee <strong>a knee</strong> and a shoulder <strong>a shoulder</strong>—is a <strong>constraint</strong>. A physics constraint is a rule that the solver must obey: it can say "these two bodies must stay a fixed distance apart," or "this body can rotate relative to that one, but only within this angular range," or "this body is attached to that one and can pivot freely in any direction."</p>
+</div>
+<div class="paragraph">
+<p>Without constraints, you have a pile of separate bricks. With constraints, you have a skeleton.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_two_constraints_every_humanoid_needs"><a class="anchor" href="#_the_two_constraints_every_humanoid_needs"></a>The Two Constraints Every Humanoid Needs</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For a humanoid ragdoll, two constraint types cover the entire body: the <strong>Ball-and-Socket</strong> constraint and the <strong>Hinge</strong> constraint.</p>
+</div>
+<div class="paragraph">
+<p>A Ball-and-Socket constraint (sometimes called a Spherical constraint) allows rotation in any direction but prevents the bodies from separating. Think of how a human shoulder or hip works: you can rotate your arm or leg in a wide cone of directions, but the joint itself doesn’t translate—the ball stays in the socket. This is the right constraint for shoulders, hips, the neck, and the ankles. In physics engine terms, it removes all three translational degrees of freedom but leaves three rotational degrees of freedom active, subject to angular limits.</p>
+</div>
+<div class="paragraph">
+<p>A Hinge constraint allows rotation around exactly one axis. Think of a knee: it bends in one plane and does not rotate laterally or axially (at least not significantly). A hinge constraint enforces this single-axis rotation and is the right choice for knees, elbows, and sometimes the wrist depending on how much detail your ragdoll requires. It removes all three translational degrees of freedom and two of the three rotational degrees of freedom, leaving only one.</p>
+</div>
+<div class="paragraph">
+<p>The distinction matters because it directly determines how a ragdoll reads to the eye. A knee that bends sideways is immediately, viscerally wrong. A shoulder that bends in a cone looks right even if the exact cone angles aren’t biologically precise. Matching the constraint type to the anatomical function is the single most important thing you can do to make a ragdoll look plausible.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_angular_limits_the_human_range_of_motion"><a class="anchor" href="#_angular_limits_the_human_range_of_motion"></a>Angular Limits: The Human Range of Motion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A constraint type alone is not enough. A ball-and-socket joint with no angular limits allows the arm to rotate 360 degrees—which means a character’s arm could point straight backward behind their shoulder, or spin like a helicopter blade. Even though a real shoulder is a ball-and-socket joint, it has a finite range of motion defined by soft tissue, and exceeding that range produces the "arm rotating impossibly" look that makes ragdolls laughable.</p>
+</div>
+<div class="paragraph">
+<p>Angular limits tell the physics solver the valid range of rotation for each axis. For a Hinge constraint, this is straightforward: a minimum and maximum angle around the single hinge axis. For a Ball-and-Socket, it is more complex—we typically specify a <strong>swing limit</strong> (the cone half-angle describing how far the bone can deviate from its neutral axis) and a <strong>twist limit</strong> (how far the bone can rotate around its own primary axis).</p>
+</div>
+<div class="paragraph">
+<p>Storing these limits in glTF extras follows the same pattern as the collider definitions. A shoulder bone’s extras might look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-json hljs" data-lang="json">{
+  <span class="hljs-attr">"physics"</span>: {
+    <span class="hljs-attr">"collider"</span>: <span class="hljs-string">"capsule"</span>,
+    <span class="hljs-attr">"radius"</span>: <span class="hljs-number">0.06</span>,
+    <span class="hljs-attr">"half_height"</span>: <span class="hljs-number">0.14</span>,
+    <span class="hljs-attr">"mass"</span>: <span class="hljs-number">2.5</span>,
+    <span class="hljs-attr">"constraint"</span>: {
+      <span class="hljs-attr">"type"</span>: <span class="hljs-string">"ball_socket"</span>,
+      <span class="hljs-attr">"swing_limit_deg"</span>: <span class="hljs-number">80</span>,
+      <span class="hljs-attr">"twist_limit_deg"</span>: <span class="hljs-number">45</span>,
+      <span class="hljs-attr">"parent_bone"</span>: <span class="hljs-string">"spine_upper"</span>
+    },
+    <span class="hljs-attr">"collision_group"</span>: <span class="hljs-string">"arm"</span>,
+    <span class="hljs-attr">"collision_mask"</span>: <span class="hljs-string">"world,props"</span>
+  }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">json</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy JSON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And a knee bone’s extras:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-json hljs" data-lang="json">{
+  <span class="hljs-attr">"physics"</span>: {
+    <span class="hljs-attr">"collider"</span>: <span class="hljs-string">"capsule"</span>,
+    <span class="hljs-attr">"radius"</span>: <span class="hljs-number">0.055</span>,
+    <span class="hljs-attr">"half_height"</span>: <span class="hljs-number">0.20</span>,
+    <span class="hljs-attr">"mass"</span>: <span class="hljs-number">3.0</span>,
+    <span class="hljs-attr">"constraint"</span>: {
+      <span class="hljs-attr">"type"</span>: <span class="hljs-string">"hinge"</span>,
+      <span class="hljs-attr">"hinge_axis"</span>: [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>],
+      <span class="hljs-attr">"limit_min_deg"</span>: <span class="hljs-number">-140</span>,
+      <span class="hljs-attr">"limit_max_deg"</span>: <span class="hljs-number">0</span>,
+      <span class="hljs-attr">"parent_bone"</span>: <span class="hljs-string">"thigh"</span>
+    },
+    <span class="hljs-attr">"collision_group"</span>: <span class="hljs-string">"leg"</span>,
+    <span class="hljs-attr">"collision_mask"</span>: <span class="hljs-string">"world,props"</span>
+  }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">json</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy JSON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>parent_bone</code> field tells us which body this constraint connects to. The constraint will be created between the parent bone’s physics body and this bone’s physics body. The <code>hinge_axis</code> specifies the rotation axis in the bone’s local space.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_parsing_constraint_definitions"><a class="anchor" href="#_parsing_constraint_definitions"></a>Parsing Constraint Definitions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We extend our extras parsing to capture constraint definitions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ConstraintDef</span> {</span>
+    <span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Type</span> {</span> NONE, BALL_SOCKET, HINGE };
+
+    Type        type              = Type::NONE;
+    <span class="hljs-keyword">float</span>       swing_limit_deg   = <span class="hljs-number">180.0f</span>;   <span class="hljs-comment">// Ball-socket: cone half-angle</span>
+    <span class="hljs-keyword">float</span>       twist_limit_deg   = <span class="hljs-number">180.0f</span>;   <span class="hljs-comment">// Ball-socket: twist range</span>
+    <span class="hljs-keyword">float</span>       hinge_min_deg     = <span class="hljs-number">-180.0f</span>;  <span class="hljs-comment">// Hinge: minimum angle</span>
+    <span class="hljs-keyword">float</span>       hinge_max_deg     =  <span class="hljs-number">180.0f</span>;  <span class="hljs-comment">// Hinge: maximum angle</span>
+    glm::vec3   hinge_axis        = {<span class="hljs-number">0</span>,<span class="hljs-number">0</span>,<span class="hljs-number">1</span>};  <span class="hljs-comment">// Hinge: rotation axis in local space</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> parent_bone;                  <span class="hljs-comment">// Name of the parent node</span>
+};
+
+<span class="hljs-function">ConstraintDef <span class="hljs-title">parse_constraint_def</span><span class="hljs-params">(<span class="hljs-keyword">const</span> tinygltf::Value&amp; phys_extras)</span>
+</span>{
+    ConstraintDef def;
+    <span class="hljs-keyword">if</span> (!phys_extras.Has(<span class="hljs-string">"constraint"</span>)) <span class="hljs-keyword">return</span> def;
+
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; con = phys_extras.Get(<span class="hljs-string">"constraint"</span>);
+
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> type_str = con.Get(<span class="hljs-string">"type"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+    <span class="hljs-keyword">if</span>      (type_str == <span class="hljs-string">"ball_socket"</span>) def.type = ConstraintDef::Type::BALL_SOCKET;
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (type_str == <span class="hljs-string">"hinge"</span>)       def.type = ConstraintDef::Type::HINGE;
+    <span class="hljs-keyword">else</span>                                <span class="hljs-keyword">return</span> def;
+
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"swing_limit_deg"</span>)) def.swing_limit_deg = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(con.Get(<span class="hljs-string">"swing_limit_deg"</span>).GetNumberAsDouble());
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"twist_limit_deg"</span>)) def.twist_limit_deg = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(con.Get(<span class="hljs-string">"twist_limit_deg"</span>).GetNumberAsDouble());
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"limit_min_deg"</span>))   def.hinge_min_deg   = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(con.Get(<span class="hljs-string">"limit_min_deg"</span>).GetNumberAsDouble());
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"limit_max_deg"</span>))   def.hinge_max_deg   = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(con.Get(<span class="hljs-string">"limit_max_deg"</span>).GetNumberAsDouble());
+
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"hinge_axis"</span>)) {
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; ax = con.Get(<span class="hljs-string">"hinge_axis"</span>);
+        def.hinge_axis = {
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ax.Get(<span class="hljs-number">0</span>).GetNumberAsDouble()),
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ax.Get(<span class="hljs-number">1</span>).GetNumberAsDouble()),
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ax.Get(<span class="hljs-number">2</span>).GetNumberAsDouble())
+        };
+    }
+
+    <span class="hljs-keyword">if</span> (con.Has(<span class="hljs-string">"parent_bone"</span>)) def.parent_bone = con.Get(<span class="hljs-string">"parent_bone"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+
+    <span class="hljs-keyword">return</span> def;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_creating_the_constraints"><a class="anchor" href="#_creating_the_constraints"></a>Creating the Constraints</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With the definitions parsed, we create the actual physics constraints. This happens after all bone bodies have been created, because a constraint must reference two bodies—and both must exist before the constraint can be registered with the physics engine.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create_ragdoll_constraints</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-keyword">uint32_t</span>&gt;&amp; name_to_node,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp; bodies,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">map</span>&lt;<span class="hljs-keyword">uint32_t</span>, JPH::BodyID&gt;&amp; node_to_body,
+    PhysicsWorld&amp; physics_world)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        <span class="hljs-keyword">const</span> Node&amp; node        = nodes[bone_body.node_index];
+        <span class="hljs-keyword">const</span> ConstraintDef&amp; con = node.constraint_def;
+
+        <span class="hljs-keyword">if</span> (con.type == ConstraintDef::Type::NONE) <span class="hljs-keyword">continue</span>;
+        <span class="hljs-keyword">if</span> (con.parent_bone.empty()) <span class="hljs-keyword">continue</span>;
+
+        <span class="hljs-comment">// Look up the parent body by name</span>
+        <span class="hljs-keyword">auto</span> parent_node_it = name_to_node.find(con.parent_bone);
+        <span class="hljs-keyword">if</span> (parent_node_it == name_to_node.end()) <span class="hljs-keyword">continue</span>;
+
+        <span class="hljs-keyword">auto</span> parent_body_it = node_to_body.find(parent_node_it-&gt;second);
+        <span class="hljs-keyword">if</span> (parent_body_it == node_to_body.end()) <span class="hljs-keyword">continue</span>;
+
+        JPH::BodyID parent_body = parent_body_it-&gt;second;
+        JPH::BodyID child_body  = bone_body.physics_body;
+
+        <span class="hljs-keyword">if</span> (con.type == ConstraintDef::Type::BALL_SOCKET) {
+            physics_world.create_ball_socket_constraint(
+                parent_body,
+                child_body,
+                glm::radians(con.swing_limit_deg),
+                glm::radians(con.twist_limit_deg));
+
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (con.type == ConstraintDef::Type::HINGE) {
+            physics_world.create_hinge_constraint(
+                parent_body,
+                child_body,
+                con.hinge_axis,
+                glm::radians(con.hinge_min_deg),
+                glm::radians(con.hinge_max_deg));
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There is an important ordering consideration here. The constraints should be created after all bodies are added to the physics world, because some engines (Jolt Physics, for example) require all bodies to be present in the simulation’s broadphase before constraints referencing them can be safely registered.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_reference_limits_for_a_humanoid"><a class="anchor" href="#_reference_limits_for_a_humanoid"></a>Reference Limits for a Humanoid</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To give you a starting point, here are reasonable angular limits for a generic humanoid ragdoll. These are approximate biomechanical values from sports medicine literature, slightly loosened so the ragdoll reads as believable without requiring precise tuning:</p>
+</div>
+<div class="paragraph">
+<p>The shoulder (ball-and-socket) can swing roughly 90 to 100 degrees from neutral and twist around 45 degrees in each direction. The elbow (hinge) flexes from 0 to about 145 degrees, with no meaningful angular freedom in any other axis. The wrist has some lateral deviation (about ±20 degrees) and some flexion/extension (about 70 degrees flexion, 60 degrees extension)—often simplified to a single hinge for ragdoll purposes.</p>
+</div>
+<div class="paragraph">
+<p>The hip (ball-and-socket) swings about 120 degrees forward, 15 degrees backward, and 45 degrees laterally, with about 45 degrees of axial twist. The knee (hinge) flexes from 0 to about 135 degrees. The ankle has flexion and extension of roughly 50 degrees total, often simplified to a hinge.</p>
+</div>
+<div class="paragraph">
+<p>The spine is the most complex case. In reality it is a series of small joints, each with a few degrees of freedom. For a ragdoll, it is common to model the spine as two or three ball-and-socket constraints (lower spine to mid-spine, mid-spine to upper spine) each with a small swing limit of about 15 to 20 degrees—enough to allow the spine to curve and crumple, but not enough to allow grotesque folding.</p>
+</div>
+<div class="paragraph">
+<p>These values are a starting point, not a specification. You will need to tune them for your specific art style and gameplay feel. A stylized action game may want exaggerated ranges. A realistic simulation may need tighter limits derived from biomechanical measurement. The right answer is the one that feels right to play.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_bone_proxy_colliders.html" class="xref page">Previous: Bone Proxy Colliders</a> | <a href="04_ragdoll_handoff.html" class="xref page">Next: The Ragdoll Handoff</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

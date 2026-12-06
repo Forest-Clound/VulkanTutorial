@@ -1,0 +1,30 @@
+b001 h1       L10    | NNEF on Embedded: A Small Example
+b002 h2       L12    | What you’ll accomplish
+b003 p        L14    | By the end of this page you’ll have taken a tiny NNEF model, converted it to a compiler‑friendly IR, compiled it for a Vulkan‑capable embedded GPU, and verified that the numbers match a golden reference. We’ll keep the flow teachable and concrete without burying you in tool flags.
+b004 p        L16    | We’ll use the ONNX→TVM→Vulkan route for specificity (TVM’s ONNX import path is stable), and point to the IREE chapter for the StableHLO route if that’s a better fit for your stack.
+b005 h2       L18    | The mental model, one more time
+b006 p        L20    | NNEF is how the model is described. TVM or IREE turns that description into a program your device can run. Your job is to: 1) normalize the model into a format the compiler likes, 2) compile for Vulkan, 3) run the artifact via the compiler’s runtime, 4) compare against a reference you trust.
+b007 h2       L22    | 1) Start with a tiny NNEF model
+b008 p        L24    | Pick something with Conv→ReLU→Pool or a small classifier—simple enough that you can reason about shapes and spot errors. You’ll have a text graph (e.g., `graph.nnef`) and binary weight files. If you haven’t read an NNEF package before, skim the [NNEF introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html)—it explains what’s on disk and how to think about layout and quantization.
+b009 h2       L26    | 2) Convert NNEF → ONNX
+b010 p        L28    | Use a converter in your toolchain to translate the NNEF graph and weights into ONNX. The converter’s job is mechanical: map op kinds and attributes, preserve shapes and dtypes, and carry any quantization metadata. You don’t need to memorize a specific binary name—the point is to land in ONNX because TVM’s importer is robust there.
+b011 p        L30    | After conversion, open the ONNX file in a viewer or print the graph nodes. Sanity‑check three things: the first input’s shape, the output’s shape, and that your conv/pool attributes look right (kernel, stride, padding).
+b012 h2       L32    | 3) Establish a golden reference
+b013 p        L34    | Before you involve Vulkan, generate expected outputs on CPU. ONNX Runtime makes that short and sweet. Keep this alongside your compiled path; you’ll use it again later on the device.
+b014 code python   L37    (6 lines, kept as is)
+b015 h2       L45    | 4) Compile ONNX → Vulkan with TVM
+b016 p        L47    | In TVM, you import the ONNX model into Relay, build for `target="vulkan"`, and get back a module plus a small runtime wrapper that knows how to execute it. The full example is in [the TVM chapter](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/13_apache_tvm.html); here’s the essential shape to anchor the idea:
+b017 code python   L50    (15 lines, kept as is)
+b018 p        L67    | At this point you can compare `out` to `ref` and compute a simple error metric. If you’re quantized, expect small but bounded differences; otherwise they should match closely.
+b019 p        L69    | To deploy, export a shared library and load it the same way on your device:
+b020 code python   L72    (1 lines, kept as is)
+b021 p        L75    | On‑device you’ll link TVM’s runtime for your ABI, load `model_vulkan.so`, set inputs, run, and fetch outputs. That call cadence is shown in the TVM page’s minimal C++ sketch.
+b022 h2       L77    | 5) Repeat the check on the device
+b023 p        L79    | Run the compiled module on your board, feed the same fixed input, and compute the same error metric against your saved `ref`. This is where you catch layout mix‑ups, dtype promotions, or precision decisions that differ across builds. Only after this passes should you change anything performance‑related.
+b024 h2       L81    | If you prefer IREE
+b025 p        L83    | The IREE path looks similar conceptually: convert NNEF→StableHLO, compile with the Vulkan backend, deploy the `.vmfb` artifact, and invoke functions via IREE’s runtime. The detailed switches and the minimal embedding live in [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html). The same golden‑reference harness applies unchanged.
+b026 h2       L85    | Troubleshooting you’re likely to meet
+b027 p        L87    | Mismatched layouts are the number one cause of “it runs but looks wrong.” Decide on NCHW vs NHWC early and be consistent across preprocessing, the model, and post‑processing. If TVM import fails, try simplifying the ONNX graph (remove training ops, fold constants) and make sure all input shapes are specified. If numerics drift, bisect layer‑by‑layer to find the first tensor that disagrees and fix that, not the last layer’s output.
+b028 h2       L89    | What “done” looks like
+b029 p        L91    | You can run the compiled artifact on the embedded device, the outputs match your CPU reference within an agreed tolerance, and you can measure steady‑state latency without thermal collapse. From here, you can iterate on precision (fp16/INT8), auto‑tune with TVM if needed, and optimize data movement at the boundary with Vulkan once—and only once—correctness is boring.
+b030 p        L93    | [Previous: ML Compilers on Embedded Devices](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/07_ml_compiler.html) \| [Next: Conclusion](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/09_conclusion.html)

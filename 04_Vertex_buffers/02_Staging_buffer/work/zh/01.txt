@@ -1,0 +1,112 @@
+# 04_Vertex_buffers/02_Staging_buffer 译文 1/1（b001–b047）
+
+@@ b001
+暂存缓冲区
+
+@@ b002
+简介
+
+@@ b003
+我们现在拥有的顶点缓冲区工作起来没有问题，但那种允许我们从 CPU 访问它的内存类型，对显卡自己来说未必是最适合读取的内存类型。最优的内存带有 `vk::MemoryPropertyFlagBits::eDeviceLocal` 标志，在独立显卡（dedicated graphics card）上通常无法被 CPU 访问。本章我们将创建两个顶点缓冲区：一个位于 CPU 可访问内存中的*暂存缓冲区*（staging buffer），用来接收从顶点数组上传的数据；以及位于设备本地内存（device local memory）中的最终顶点缓冲区。然后我们会用一个缓冲区复制命令，把数据从暂存缓冲区移动到真正的顶点缓冲区。
+
+@@ b004
+传输队列
+
+@@ b005
+缓冲区复制命令需要一个支持传输操作（transfer operation）的队列族（queue family），由 `vk::QueueFlagBits::eTransfer` 表示。好消息是，任何具有 `vk::QueueFlagBits::eGraphics` 或 `vk::QueueFlagBits::eCompute` 能力的队列族都已经隐式支持 `vk::QueueFlagBits::eTransfer` 操作，在这些情况下，并不要求实现在 `queueFlags` 里显式列出它。
+
+@@ b006
+如果你喜欢挑战，仍然可以尝试用一个单独的队列族来专门处理传输操作。这需要对你的程序做以下修改：
+
+@@ b007
+除了 `uint32_t queueIndex` 之外，再引入一个 `uint32_t transferQueueIndex`（现在也许应该把 `queueIndex` 改名为 `graphicsQueueIndex` 了），并显式寻找一个带有 `vk::QueueFlagBits::eTransfer` 位、而不带 `vk::QueueFlagBits::eGraphics` 的队列族。
+
+@@ b008
+修改 `createLogicalDevice`，让它请求一个 `vk::raii::Queue transferQueue` 句柄（也可以顺便把 `queue` 改名为 `graphicsQueue`）
+
+@@ b009
+为要在传输队列族上提交的命令缓冲区创建第二个命令池
+
+@@ b010
+把资源的 `sharingMode` 改为 `vk::SharingMode::eConcurrent`，并同时指定图形队列族和传输队列族
+
+@@ b011
+把所有传输命令（比如本章会用到的 `vk::raii::CommandBuffer::copyBuffer`）提交到传输队列，而不是图形队列
+
+@@ b012
+这确实要费一些功夫，但它会让你深入理解资源是如何在队列族之间共享的。
+
+@@ b013
+抽象出缓冲区创建
+
+@@ b014
+由于本章要创建多个缓冲区，把缓冲区的创建移到一个辅助函数（helper function）里是个好主意。新建一个函数 `createBuffer`，把 `createVertexBuffer` 里的代码（映射部分除外）移进去。
+
+@@ b016
+记得为缓冲区大小、内存属性和用途添加参数，这样我们就能用这个函数创建许多不同类型的缓冲区。这个函数以 `std::pair` 的形式同时返回创建出来的缓冲区和绑定到它的设备内存。由于 `vk::raii` 句柄不能复制，你必须把它们从函数里移出去。
+
+@@ b017
+现在你可以把缓冲区创建和内存分配的代码从 `createVertexBuffer` 里删掉，改为直接调用 `createBuffer`：
+
+@@ b019
+使用暂存缓冲区
+
+@@ b020
+接下来我们要修改 `createVertexBuffer`，让它只用一个主机可见（host visible）的缓冲区作为临时缓冲区，而用一个设备本地的缓冲区作为真正的顶点缓冲区。
+
+@@ b022
+我们现在用一个新的 `stagingBuffer` 和 `stagingBufferMemory` 来映射并复制顶点数据。本章将使用两个新的缓冲区用途标志（buffer usage flags）：
+
+@@ b023
+`vk::BufferUsageFlagBits::eTransferSrc`：缓冲区可以在内存传输操作中用作源。
+
+@@ b024
+`vk::BufferUsageFlagBits::eTransferDst`：缓冲区可以在内存传输操作中用作目标。
+
+@@ b025
+`vertexBuffer` 现在从设备本地的内存类型分配，这通常意味着我们无法再使用 `vk::raii::DeviceMemory::mapMemory`。不过，我们可以把数据从 `stagingBuffer` 复制到 `vertexBuffer`。为此我们需要表明这个意图：为 `stagingBuffer` 指定传输源标志，为 `vertexBuffer` 指定传输目标标志，同时再加上顶点缓冲区用途标志。
+
+@@ b026
+现在我们要编写一个把内容从一个缓冲区复制到另一个缓冲区的函数，叫做 `copyBuffer`。
+
+@@ b028
+内存传输操作和绘制命令一样，是通过命令缓冲区来执行的。因此我们必须先分配一个临时的命令缓冲区。你可能希望为这类生命周期很短的命令缓冲区单独创建一个命令池，因为这样实现也许能应用一些内存分配方面的优化。在这种情况下，创建命令池时应该使用 `vk::CommandPoolCreateFlagBits::eTransient` 标志。
+
+@@ b030
+然后立即开始录制这个命令缓冲区：
+
+@@ b032
+这个命令缓冲区只会被使用一次，而且我们会等到复制操作执行完毕后才从函数返回。用 `vk::CommandBufferUsageFlagBits::eOneTimeSubmit` 把这一意图告诉驱动程序是种好习惯。
+
+@@ b034
+缓冲区的内容通过 `vk::raii::CommandBuffer::copyBuffer` 命令来传输。它以源缓冲区和目标缓冲区作为参数，外加一个要复制的区域数组。区域由 `vk::BufferCopy` 结构体定义，包含源缓冲区偏移量、目标缓冲区偏移量和大小。与 `vk::raii::DeviceMemory::mapMemory` 命令不同，这里不能指定 `vk::WholeSize`。
+
+@@ b036
+这个命令缓冲区只包含这条复制命令，所以我们可以紧接着结束录制。现在执行这个命令缓冲区来完成传输：
+
+@@ b038
+与绘制命令不同，这一次没有需要等待的事件，我们只是想立即在缓冲区上执行这次传输。同样，等待这次传输完成有两种方式：我们可以使用栅栏（fence），用 `vk::raii::Device::waitForFences` 来等待；或者干脆用 `vk::raii::Queue::waitIdle` 等待传输队列空闲。栅栏允许你同时安排多个传输并等待它们全部完成，而不是一次执行一个，这样也许能给驱动程序更多优化的机会。
+
+@@ b039
+现在我们可以在 `createVertexBuffer` 函数里调用 `copyBuffer`，把顶点数据移动到设备本地缓冲区：
+
+@@ b041
+把数据从暂存缓冲区复制到设备缓冲区之后，RAII 缓冲区对象会自行清理并释放内存。
+
+@@ b042
+运行你的程序，确认你又看到了熟悉的三角形。这个改进现在也许还看不出来，但三角形的顶点数据现在是从高性能内存中加载的了。等我们开始渲染更复杂的几何体时，这就会变得重要起来。
+
+@@ b043
+总结
+
+@@ b044
+需要注意的是，在实际应用程序中，你不应该真的为每一个缓冲区都单独调用 `vk::raii::Device::allocateMemory`。同时进行的内存分配次数上限受物理设备限制 `maxMemoryAllocationCount` 约束，即使在 NVIDIA GTX 1080 这样的高端硬件上，它也可能低至 `4096`。为大量对象同时分配内存的正确做法，是创建一个自定义分配器，利用我们在许多函数里见过的 `offset` 参数，把单次分配拆分给许多不同的对象使用。
+
+@@ b045
+你可以自己实现这样一个分配器，也可以使用 GPUOpen 计划提供的 [VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) 库。不过对本教程来说，为每个资源单独分配一次内存也是可以的，因为我们暂时还远远碰不到这些限制。
+
+@@ b046
+在[下一章](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/03_Index_buffer.html)中，我们将学习用于复用顶点的索引缓冲区。
+
+@@ b047
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/20_staging_buffer.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.frag)

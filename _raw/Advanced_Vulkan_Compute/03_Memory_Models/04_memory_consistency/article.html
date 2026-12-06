@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Memory Consistency: Slang Barriers and Pipeline Stalls :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Memory Consistency: Slang Barriers and Pipeline Stalls</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_all_in_one_barrier_groupmemorybarrierwithgroupsync">The All-In-One Barrier: GroupMemoryBarrierWithGroupSync</a><ul><li data-level="2"><a href="#_glsl_the_explicit_barriers">GLSL: The Explicit Barriers</a></li></ul></li><li data-level="1"><a href="#_the_cost_of_syncing">The Cost of Syncing</a><ul><li data-level="2"><a href="#_reducing_the_impact">Reducing the Impact</a></li></ul></li><li data-level="1"><a href="#_fine_grained_control_in_vulkan_1_4">Fine-Grained Control in Vulkan 1.4</a></li><li data-level="1"><a href="#_whats_next">What’s Next?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous sections, we’ve explored the "what" and "where" of synchronization. Now, we’ll focus on the "how"—specifically, how to balance safety with performance to keep your GPU’s pipeline full.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_all_in_one_barrier_groupmemorybarrierwithgroupsync"><a class="anchor" href="#_the_all_in_one_barrier_groupmemorybarrierwithgroupsync"></a>The All-In-One Barrier: GroupMemoryBarrierWithGroupSync</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Most developers start with Slang’s <code>GroupMemoryBarrierWithGroupSync()</code>. This is a high-level function that combines two critical operations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Execution Sync</strong>: It forces every thread in the current workgroup to wait at this line. No thread can proceed until its neighbors have also reached the barrier.</p>
+</li>
+<li>
+<p><strong>Memory Barrier</strong>: It ensures that all memory writes performed by the workgroup (to both shared and global memory) are made available and visible.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This function is essentially the "Safe Mode" of synchronization. Use it when you need to be 100% sure that all data is ready for the next step of an algorithm.</p>
+</div>
+<div class="sect2">
+<h3 id="_glsl_the_explicit_barriers"><a class="anchor" href="#_glsl_the_explicit_barriers"></a>GLSL: The Explicit Barriers</h3>
+<div class="paragraph">
+<p>In GLSL, you don’t have a single "magic" function that does everything. Instead, you have to be explicit about what you are synchronizing. This is where many bugs creep in, but it’s also where you can find performance wins.</p>
+</div>
+<div class="admonitionblock caution">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-caution" title="Caution"></i>
+</td>
+<td class="content">
+A common idiom calls a <code>memoryBarrier*()</code> function immediately before <code>barrier()</code>. Under the Vulkan Memory Model this ordering doesn’t synchronize what it looks like it <strong>should</strong> an acquire operation must happen <strong>after</strong> the control barrier, not before it. <code>barrier()</code> on its own is already exactly the right tool here — for compute shaders it’s defined as a control barrier that also performs a full acquire-release memory barrier over shared memory, so a preceding <code>memoryBarrierShared()</code> call is redundant.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// barrier() alone already does everything GroupMemoryBarrierWithGroupSync() does for shared memory</span>
+<span class="hljs-built_in">barrier</span>();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you are working with <strong>Global Memory</strong> (SSBOs), <code>barrier()</code> alone only covers shared memory. To also synchronize a workgroup’s buffer writes, use <code>controlBarrier()</code> from the <code>GL_KHR_memory_scope_semantics</code> extension, which performs the release, the barrier, and the acquire together as a single, correctly-ordered operation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-meta">#extension GL_KHR_memory_scope_semantics : enable</span>
+
+<span class="hljs-comment">// Ensuring global memory is ready for other threads in the workgroup</span>
+controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup,
+               gl_StorageSemanticsBuffer, gl_SemanticsAcquireRelease);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Vulkan 1.4 further refines this with <strong>Memory Semantics</strong>, allowing you to specify exactly which "domain" (Uniform, Buffer, Image, or Shared) you are synchronizing, avoiding the "sync everything" penalty of a general barrier.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_cost_of_syncing"><a class="anchor" href="#_the_cost_of_syncing"></a>The Cost of Syncing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synchronization is not free. Every time you call a barrier, you are essentially telling the GPU: "Stop what you are doing and wait."</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Workgroup Barriers</strong> are expensive because they involve many threads (e.g., 256 or 1024). The hardware must track all these threads and ensure they have all reached the same point.</p>
+</li>
+<li>
+<p><strong>Pipeline Stalls</strong>: If some threads finish their work quickly but others are delayed by slow memory fetches, the fast threads sit idle, wasting potential <strong>TFLOPS</strong> (trillions of floating-point operations per second).</p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="_reducing_the_impact"><a class="anchor" href="#_reducing_the_impact"></a>Reducing the Impact</h3>
+<div class="paragraph">
+<p>To minimize the performance penalty of synchronization, consider these strategies:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Batch Your Work</strong>: Try to do as much work as possible between barriers. One large kernel with two barriers is often faster than two small kernels with one barrier each.</p>
+</li>
+<li>
+<p><strong>Double-Buffering Shared Memory</strong>: Instead of reading and writing to the same shared memory array (which requires a barrier), use two arrays. Write to <code>A</code> while reading from <code>B</code>, then swap.</p>
+</li>
+<li>
+<p><strong>Atomic Operations</strong>: For simple tasks like incrementing a global counter, use <code>InterlockedAdd</code> (which Slang inherits from HLSL). <strong>Atomic operations</strong> handle synchronization at the hardware level, which is often much faster than a manual barrier because they are "uninterruptible" by other threads.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_fine_grained_control_in_vulkan_1_4"><a class="anchor" href="#_fine_grained_control_in_vulkan_1_4"></a>Fine-Grained Control in Vulkan 1.4</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Modern Vulkan (1.3+) and Synchronization 2 allow for even more granular control. In your shader, you can use more specific barrier types if your language supports them:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong><code>GroupMemoryBarrier()</code></strong>: Only synchronizes memory, without forcing an execution sync.</p>
+</li>
+<li>
+<p><strong>Subgroup Barriers</strong>: Synchronizing within a bundle of 32/64 threads (a <strong>subgroup</strong>) is significantly faster than synchronizing an entire workgroup because it doesn’t need to involve the GPU’s global scheduler.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_whats_next"><a class="anchor" href="#_whats_next"></a>What’s Next?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ve covered the fundamentals of how GPUs execute code and how they manage memory. But there is a hidden layer of performance that many developers miss.</p>
+</div>
+<div class="paragraph">
+<p>In the next chapter, we’ll dive into <strong>Subgroup Operations</strong>. By learning how to communicate between threads <strong>within</strong> a bundle, we can bypass shared memory altogether and perform high-speed data exchange directly through registers.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_shared_memory_lds.html" class="xref page">Previous: Shared Memory (LDS)</a> | <a href="../04_Subgroup_Operations/01_introduction.html" class="xref page">Next: Why Subgroups Matter</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

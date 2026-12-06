@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hardware Alignment :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Hardware Alignment</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_pcie_tax_why_alignment_is_mandatory">The "PCIe Tax": Why Alignment is Mandatory</a></li><li data-level="1"><a href="#_querying_the_xr_device">Querying the XR Device</a></li><li data-level="1"><a href="#_using_the_handle_directly">Using the Handle Directly</a></li><li data-level="1"><a href="#_cross_process_memory_visibility">Cross-Process Memory Visibility</a></li><li data-level="1"><a href="#_advanced_multi_gpu_load_balancing_and_device_groups">Advanced: Multi-GPU Load Balancing and Device Groups</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In many modern computing environments, especially high-end gaming desktops, it is common to have multiple GPUs—such as an integrated GPU on the processor and a dedicated high-performance card. For spatial computing, it is absolutely critical that both our application and the OpenXR runtime are using the exact same physical hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Aligning your Vulkan physical device with the XR runtime’s preferred hardware is a mandatory step to ensure high-performance resource sharing. Critically, this is not a negotiation: the OpenXR runtime <strong>enforces</strong> which GPU you must use, and it hands you that exact device directly. There is no matching or searching to do.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_pcie_tax_why_alignment_is_mandatory"><a class="anchor" href="#_the_pcie_tax_why_alignment_is_mandatory"></a>The "PCIe Tax": Why Alignment is Mandatory</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand why we care about hardware alignment, we must consider the cost of data movement. The PCIe bus is the highway between your CPU, system RAM, and your GPUs. While it is very fast, it is still orders of magnitude slower than the internal memory bus of a modern GPU (VRAM).</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Display Discovery</strong>: The runtime has negotiated with the operating system (e.g., via DXGI on Windows) to identify which physical GPU is electrically connected to the headset’s display.</p>
+</li>
+<li>
+<p><strong>Avoiding Cross-GPU Copies</strong>: If our engine renders a frame on GPU A, but the headset is connected to GPU B, the OS would be forced to copy that image across the <strong>PCIe</strong> bus. This adds several milliseconds of latency—potentially half of your frame budget for a 90Hz headset.</p>
+</li>
+<li>
+<p><strong>Internal VRAM Efficiency</strong>: Moving an image within the same GPU is almost instantaneous. By pinning the application to the same GPU, the runtime ensures your frames stay within high-speed VRAM at all times.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Because getting this wrong silently costs performance (or breaks resource sharing outright), OpenXR does not leave device selection up to the application at all—it tells you exactly which <code>VkPhysicalDevice</code> to use.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_querying_the_xr_device"><a class="anchor" href="#_querying_the_xr_device"></a>Querying the XR Device</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once we have initialized our <code>xr::Instance</code>, we can query the specific <code>VkPhysicalDevice</code> that the runtime requires us to use. We do this by calling <code>xrGetVulkanGraphicsDevice2KHR</code> (or the older <code>xrGetVulkanGraphicsDeviceKHR</code>).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">VkPhysicalDevice xrRequiredDevice;
+
+XrVulkanGraphicsDeviceGetInfoKHR getInfo{XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR};
+getInfo.systemId = systemId;
+getInfo.vulkanInstance = instance;
+
+xrGetVulkanGraphicsDevice2KHR(xrInstance, &amp;getInfo, &amp;xrRequiredDevice);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This handle is the answer. The runtime has already resolved display topology, driver adapter enumeration, and cross-process sharing requirements on your behalf—that is precisely what this call is for. Your job is simply to use <code>xrRequiredDevice</code> as your <code>VkPhysicalDevice</code>, not to re-derive it by some other means.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_the_handle_directly"><a class="anchor" href="#_using_the_handle_directly"></a>Using the Handle Directly</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the <code>vulkan-hpp</code> RAII world, you don’t need to enumerate physical devices at all in XR mode—you already have the handle the runtime requires. Wrap it directly:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// The runtime enforces this choice; we don't search for it, we're told it.</span>
+<span class="hljs-function">vk::PhysicalDevice <span class="hljs-title">requiredDevice</span><span class="hljs-params">(xrRequiredDevice)</span></span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you still want a <code>vk::raii::PhysicalDevice</code> (for example, to reuse suitability-checking code that expects one), find the matching entry by comparing the raw handle—not any derived identifier:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; physicalDevice : instance.enumeratePhysicalDevices()) {
+    <span class="hljs-keyword">if</span> (*physicalDevice == requiredDevice) {
+        <span class="hljs-keyword">return</span> physicalDevice;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is a simple handle comparison, not a hardware "fingerprint" match—the runtime already told us which device this is.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_cross_process_memory_visibility"><a class="anchor" href="#_cross_process_memory_visibility"></a>Cross-Process Memory Visibility</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Using the runtime-provided device is the foundation of <strong>Cross-Process Memory Visibility</strong>. Because the XR runtime usually lives in a separate process from our engine, the images we render must be shared across process boundaries.</p>
+</div>
+<div class="paragraph">
+<p>By using the exact <code>VkPhysicalDevice</code> the runtime requires, we guarantee that the "Wait-Acquire-Release" cycle can happen entirely on-device, without expensive CPU-side synchronization or system memory copies.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_multi_gpu_load_balancing_and_device_groups"><a class="anchor" href="#_advanced_multi_gpu_load_balancing_and_device_groups"></a>Advanced: Multi-GPU Load Balancing and Device Groups</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While an OpenXR session is typically tied to the single GPU connected to the display, Vulkan allows us to go further:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Vulkan Device Groups</strong>: You can use <code>VK_KHR_device_group</code> to treat multiple GPUs as a single logical device. This allows you to use a secondary GPU for heavy compute tasks (like physics or scene decomposition) and aggregate the results on the primary GPU before handing the final frame to the XR compositor.</p>
+</li>
+<li>
+<p><strong>Handling Hardware Changes</strong>: If the hardware configuration changes (e.g., an external GPU is disconnected), you can use Vulkan’s hardware abstraction to detect these changes and prompt the user for a clean engine restart. On restart, simply re-query <code>xrGetVulkanGraphicsDevice2KHR</code>—the runtime will hand you whatever device is now correct.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on hardware alignment, check out the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html#xrGetVulkanGraphicsDevice2KHR">OpenXR Specification on xrGetVulkanGraphicsDevice2KHR</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_system_integration.html" class="xref page">Previous</a> | <a href="04_vulkan_1_3_feature_requirements.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

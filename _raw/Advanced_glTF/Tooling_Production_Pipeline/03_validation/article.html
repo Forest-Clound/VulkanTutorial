@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Validation: The Khronos glTF-Validator :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Validation: The Khronos glTF-Validator</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_validate_before_loading">Why Validate Before Loading</a></li><li data-level="1"><a href="#_installing_and_running_the_validator">Installing and Running the Validator</a></li><li data-level="1"><a href="#_reading_the_validator_output">Reading the Validator Output</a></li><li data-level="1"><a href="#_integrating_validation_into_the_build_pipeline">Integrating Validation into the Build Pipeline</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_validate_before_loading"><a class="anchor" href="#_why_validate_before_loading"></a>Why Validate Before Loading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Your engine’s glTF loader is not a general-purpose parser—it is written to handle correctly-formed assets and may silently misbehave or crash when it encounters malformed data. The Khronos glTF-Validator is a reference implementation that checks a glTF file against the full specification and reports every violation, warning, and hint it finds. Running your assets through this tool before loading them in the engine costs seconds and can save hours.</p>
+</div>
+<div class="paragraph">
+<p>The validator catches a wide range of issues that are easy to accidentally introduce during export:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Accessor byte offsets that are not properly aligned for the component type (a common issue with custom exporters and Python scripts that write binary data manually).</p>
+</li>
+<li>
+<p>Skin joints that reference nodes not listed in the scene hierarchy.</p>
+</li>
+<li>
+<p>Animation samplers with input arrays that are not strictly monotonically increasing (which violates the spec and can cause interpolation to produce nonsense).</p>
+</li>
+<li>
+<p>Buffer views that overlap or extend beyond the buffer length.</p>
+</li>
+<li>
+<p>Morph target accessors with the wrong vertex count (does not match the base primitive).</p>
+</li>
+<li>
+<p>Missing required fields (a skin without an <code>inverseBindMatrices</code> accessor, for example).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Many of these issues would not cause an immediate crash in a lenient loader like tinygltf—they would silently produce wrong data or be ignored. The validator finds them when the asset is still isolated and the source of the error is obvious.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_installing_and_running_the_validator"><a class="anchor" href="#_installing_and_running_the_validator"></a>Installing and Running the Validator</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The Khronos glTF-Validator is available as a command-line tool and as a web-based drag-and-drop interface. For integration into a production pipeline, the command-line tool is the right choice. It is distributed as a Dart application; install it via the Dart package manager:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment"># Install Dart SDK (Linux, using apt)</span>
+sudo apt-get update &amp;&amp; sudo apt-get install dart
+
+<span class="hljs-comment"># Install the validator</span>
+dart pub global activate gltf_validator
+
+<span class="hljs-comment"># Add Dart's global pub cache to your PATH (if not already done)</span>
+<span class="hljs-built_in">export</span> PATH=<span class="hljs-string">"<span class="hljs-variable">$PATH</span>:<span class="hljs-variable">$HOME</span>/.pub-cache/bin"</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>On macOS with Homebrew:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">brew install dart
+dart pub global activate gltf_validator</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Once installed, validate a file with:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">gltf_validator character.glb</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For CI integration, use the <code>--format json</code> flag to get machine-readable output:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">gltf_validator --format json character.glb &gt; validation_report.json</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The validator exits with a non-zero status code if any errors are found, which makes it straightforward to fail a CI build on invalid assets.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_reading_the_validator_output"><a class="anchor" href="#_reading_the_validator_output"></a>Reading the Validator Output</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The validator categorizes its findings into four levels: <strong>Errors</strong>, <strong>Warnings</strong>, <strong>Infos</strong>, and <strong>Hints</strong>.</p>
+</div>
+<div class="paragraph">
+<p>An <strong>Error</strong> indicates a spec violation that will definitely produce incorrect behavior. If the validator reports any errors, the asset should not be used until they are fixed. Common errors include buffer overflows (an accessor claims to read data that extends beyond the buffer), invalid joint indices (a skin references a node index that doesn’t exist), and malformed morph target counts (the number of morph target accessors doesn’t match across primitives).</p>
+</div>
+<div class="paragraph">
+<p>A <strong>Warning</strong> indicates a situation that is technically valid according to the spec but is likely wrong or potentially problematic. Unnormalized skinning weights produce a warning—they are allowed by the spec but almost always indicate an artist workflow problem. Duplicate vertex positions within a primitive are also a warning—they suggest the mesh was not properly welded and may have topology issues.</p>
+</div>
+<div class="paragraph">
+<p>An <strong>Info</strong> message is informational: the asset has valid but unusual characteristics that might be intentional or might not. A very large number of morph targets (say, 100 or more) generates an info message—not because it’s wrong, but because it’s unusual enough to warrant attention.</p>
+</div>
+<div class="paragraph">
+<p>A <strong>Hint</strong> suggests a style or optimization issue that doesn’t affect correctness. For example, using 32-bit floats for texture coordinates when 16-bit would be sufficient with no quality loss.</p>
+</div>
+<div class="paragraph">
+<p>For character assets specifically, pay close attention to warnings about skinning weights and to any errors relating to animation samplers. Animation errors are particularly insidious because they may only manifest at specific points in the animation timeline—a clip that looks correct at frame 0 might produce corrupt data at frame 120 if the sampler’s input timestamps are incorrectly formed.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_integrating_validation_into_the_build_pipeline"><a class="anchor" href="#_integrating_validation_into_the_build_pipeline"></a>Integrating Validation into the Build Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a team environment, validation should run automatically as part of the asset build pipeline, not as a manual step. The exact integration depends on your build system, but the pattern is always the same: after any glTF export step, run the validator and fail the build if any errors are found.</p>
+</div>
+<div class="paragraph">
+<p>A simple Makefile rule:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-makefile hljs" data-lang="makefile" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">assets/%.glb: blender/%.blend
+	blender -b $&lt; --python scripts/export_gltf.py -- $@
+	gltf_validator $@ || (echo "Validation failed for $@"; exit 1)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">makefile</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy MAKEFILE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This ensures that any <code>.glb</code> asset in the <code>assets/</code> directory was produced by the Blender export script and passed validation before it was committed. If the validation fails, the build fails, and the error is visible immediately—not three days later when an engineer loads the character and gets a crash.</p>
+</div>
+<div class="paragraph">
+<p>For Python-based pipelines, the validator can also be invoked programmatically. The <code>gltf_validator</code> package exposes a library API that returns structured result objects, which you can inspect to implement custom policies (for example, treating certain info-level messages as errors in your project).</p>
+</div>
+<div class="paragraph">
+<p><a href="02_blender_workflow.html" class="xref page">Previous: Blender Workflow</a> | <a href="04_gltf_viewer_audit.html" class="xref page">Next: glTF Viewer Audit</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

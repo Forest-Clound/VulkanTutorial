@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gaze-Driven Logic and Eye-Tracking Telemetry :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Gaze-Driven Logic and Eye-Tracking Telemetry</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_biological_exploit_saccadic_suppression">The Biological Exploit: Saccadic Suppression</a></li><li data-level="1"><a href="#_implementing_gaze_driven_vrs">Implementing Gaze-Driven VRS</a></li><li data-level="1"><a href="#_advanced_predictive_gaze_and_conditional_rendering">Advanced: Predictive Gaze and Conditional Rendering</a></li><li data-level="1"><a href="#_latency_the_immersion_killer">Latency: The Immersion Killer</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>While static peripheral optimization is a great baseline, the real power of foveated rendering comes when we align the high-detail region with the user’s actual gaze. This is known as <strong>Dynamic Foveated Rendering (DFR)</strong>. To achieve this, we ingest eye-tracking data from the OpenXR runtime via the <strong>XR_EXT_eye_gaze_interaction</strong> extension.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR provides the raw eye-tracking telemetry via extensions, the complex process of projecting that data into 2D viewport coordinates and updating shading rate maps in real-time is a Vulkan-driven optimization. You use Vulkan to bridge the gap between the runtime’s input and your engine’s shading density.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_biological_exploit_saccadic_suppression"><a class="anchor" href="#_the_biological_exploit_saccadic_suppression"></a>The Biological Exploit: Saccadic Suppression</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand why Dynamic Foveated Rendering (DFR) is so effective, we must look at how the human brain processes visual information. Our eyes are constantly making tiny, rapid movements called <strong>Saccades</strong>. During a saccade, the brain "blanks out" visual input—a phenomenon called <strong>Saccadic Suppression</strong>.</p>
+</div>
+<div class="paragraph">
+<p>DFR exploits this. By using high-speed eye tracking (usually 120Hz or higher), our engine can shift the high-detail foveal region to the user’s new gaze point during the saccade itself. The user never "catches" the low-resolution periphery because their brain ignores visual input while the eye is moving.</p>
+</div>
+<div class="paragraph">
+<p>While your engine processes these updates, the runtime is sampling internal IR cameras at high frequency and applying the user’s personal calibration to report the most accurate <code>XrEyeGaze</code> pose possible.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_gaze_driven_vrs"><a class="anchor" href="#_implementing_gaze_driven_vrs"></a>Implementing Gaze-Driven VRS</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The process involves three steps:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Ingestion</strong>: Querying the <code>XrEyeGaze</code> pose to find where the user is looking in 3D space.</p>
+</li>
+<li>
+<p><strong>Projection</strong>: Projecting that 3D gaze vector onto the 2D plane of the viewport to find the "foveal center" in UV coordinates.</p>
+</li>
+<li>
+<p><strong>Update</strong>: Regenerating or shifting the <strong>Shading Rate Image</strong> using a compute shader.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Updating the shading rate image based on projected gaze coordinates</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateShadingRateMap</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmd, <span class="hljs-keyword">const</span> glm::vec2&amp; gazeCenter)</span> </span>{
+    <span class="hljs-comment">// We use a simple compute shader to fill a small R8_UINT texture.</span>
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *gazeVrsPipeline);
+    cmd.pushConstants&lt;glm::vec2&gt;(*pipelineLayout, vk::ShaderStageFlagBits::eCompute, <span class="hljs-number">0</span>, gazeCenter);
+    cmd.dispatch(shadingRateWidth / <span class="hljs-number">8</span>, shadingRateHeight / <span class="hljs-number">8</span>, <span class="hljs-number">1</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Simple Compute Shader to generate a Gaze-Driven Shading Rate Map</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">8</span>, <span class="hljs-keyword">local_size_y</span> = <span class="hljs-number">8</span>) <span class="hljs-keyword">in</span>;
+<span class="hljs-keyword">layout</span>(set = <span class="hljs-number">0</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>, <span class="hljs-keyword">r8ui</span>) <span class="hljs-keyword">uniform</span> <span class="hljs-keyword">writeonly</span> <span class="hljs-type">uimage2D</span> shadingRateImage;
+
+<span class="hljs-keyword">layout</span>(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">vec2</span> gazeCenter; <span class="hljs-comment">// UV coordinates of the eye gaze</span>
+};
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">ivec2</span> pos = <span class="hljs-type">ivec2</span>(<span class="hljs-built_in">gl_GlobalInvocationID</span>.xy);
+    <span class="hljs-type">vec2</span> uv = <span class="hljs-type">vec2</span>(pos) / <span class="hljs-type">vec2</span>(<span class="hljs-built_in">imageSize</span>(shadingRateImage));
+
+    <span class="hljs-type">float</span> dist = <span class="hljs-built_in">distance</span>(uv, gazeCenter);
+
+    <span class="hljs-comment">// Shading Rate values: 0 = 1x1, 4 = 2x1, 5 = 2x2</span>
+    <span class="hljs-type">uint</span> rate = <span class="hljs-number">0</span>; <span class="hljs-comment">// 1x1 (Full Quality)</span>
+    <span class="hljs-keyword">if</span> (dist &gt; <span class="hljs-number">0.35</span>) {
+        rate = <span class="hljs-number">5</span>;  <span class="hljs-comment">// 2x2 (Coarse)</span>
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (dist &gt; <span class="hljs-number">0.15</span>) {
+        rate = <span class="hljs-number">4</span>;  <span class="hljs-comment">// 2x1 (Medium)</span>
+    }
+
+    <span class="hljs-built_in">imageStore</span>(shadingRateImage, pos, <span class="hljs-type">uvec4</span>(rate));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_predictive_gaze_and_conditional_rendering"><a class="anchor" href="#_advanced_predictive_gaze_and_conditional_rendering"></a>Advanced: Predictive Gaze and Conditional Rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows you to implement proactive optimizations beyond the standard gaze interaction:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Predictive Gaze Smoothing</strong>: Using Vulkan’s <strong>ML Inference</strong> extensions, you can analyze the history of gaze points to predict the next fixation point during a saccade, pre-updating your shading rate map to minimize perceived latency.</p>
+</li>
+<li>
+<p><strong>Blink-Aware Optimization</strong>: If the user blinks, you can use Vulkan’s <strong>Conditional Rendering</strong> to instantly skip the rendering of the high-detail foveal inset, saving GPU power during the blink event.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_latency_the_immersion_killer"><a class="anchor" href="#_latency_the_immersion_killer"></a>Latency: The Immersion Killer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If your eye-tracking telemetry or shading rate update has too much latency, the user will see the blurriness at the edge of their vision before the high-detail patch "catches up."</p>
+</div>
+<div class="paragraph">
+<p>This is why <strong>Late Latching</strong> (Chapter 6) is critical. We want to sample the eye gaze at the absolute last microsecond before we signal the timeline semaphore to start the GPU work. By minimizing this gap, we maintain the illusion of a perfectly high-resolution world.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on eye tracking, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#XR_EXT_eye_gaze_interaction">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_fragment_density_control.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

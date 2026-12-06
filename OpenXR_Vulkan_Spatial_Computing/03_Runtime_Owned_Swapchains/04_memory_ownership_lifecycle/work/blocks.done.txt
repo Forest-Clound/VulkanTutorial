@@ -1,0 +1,32 @@
+b001 h1       L10    | Memory Ownership Lifecycle
+b002 p        L12    | In a standard desktop Vulkan application, we use `vkAcquireNextImageKHR` to get an image index from the swapchain. When we are done, we call `vkQueuePresentKHR`. In OpenXR, this is replaced by a more explicit three-step lifecycle: **Wait**, **Acquire**, and **Release**.
+b003 h2       L14    | Ecosystem Perspective
+b004 p        L16    | This chapter falls under the category: **Using Vulkan with an OpenXR Runtime**.
+b005 p        L18    | The Wait-Acquire-Release cycle is the core synchronization mechanism for OpenXR frame processing. Implementing this correctly is mandatory for any high-performance spatial engine.
+b006 h2       L20    | The Three-Step Dance: Syncing with the Compositor
+b007 p        L22    | Unlike a desktop window, which can handle images whenever the GPU is ready, an XR headset is a rigid, time-sensitive display. The compositor manages high-frequency tasks like **Asynchronous Reprojection** while keeping our engine’s rendering pipeline efficient through a three-step lifecycle:
+b008 li       L24    | **Wait**: "Is there an image available for me to start drawing into?"
+b009 li       L25    | **Acquire**: "Give me the index of that image and lock it for my use."
+b010 li       L26    | **Release**: "I’m done drawing; you can have it back now."
+b011 p        L28    | This dance ensures that the engine and the compositor never attempt to access the same memory at the same time, preventing "tearing" or "stuttering."
+b012 h2       L30    | 1. Wait (`xrWaitSwapchainImage`)
+b013 p        L32    | The first step is `xrWaitSwapchainImage`. This call is a blocking operation that waits until the XR runtime is ready for the application to begin writing to the next image in the swapchain.
+b014 code cpp      L35    (5 lines, kept as is)
+b015 p        L42    | **Pacing and Exhaustion**: If your engine is rendering faster than the headset’s refresh rate, `xrWaitSwapchainImage` will block your engine thread, acting as a natural pacing mechanism. However, if you don’t release images in a timely manner, this call will block indefinitely, causing your entire engine to stall.
+b016 h2       L44    | 2. Acquire (`xrAcquireSwapchainImage`)
+b017 p        L46    | Once the wait is satisfied, we call `xrAcquireSwapchainImage`. This function identifies which specific image index in our swapchain we should render into.
+b018 code cpp      L49    (5 lines, kept as is)
+b019 p        L56    | After this call, our application formally "owns" the image at `imageIndex`. This is the Vulkan-level guarantee that the compositor is no longer reading from this specific piece of VRAM.
+b020 h2       L58    | 3. Synchronization and Layout Transitions
+b021 p        L60    | Even though OpenXR manages the ownership, we are still responsible for Vulkan-side synchronization. We use **Synchronization 2** (Vulkan 1.3) to transition the image to `VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL` before use.
+b022 code cpp      L63    (22 lines, kept as is)
+b023 h2       L87    | 4. Release (`xrReleaseSwapchainImage`)
+b024 p        L89    | Finally, once our command buffer has been submitted to the GPU, we call `xrReleaseSwapchainImage`. This tells the XR runtime: "I am finished writing to this image; you may take it back for composition."
+b025 code cpp      L92    (4 lines, kept as is)
+b026 p        L98    | **Asynchronous Reprojection**: After you `Release` the image, the runtime takes it into its own high-priority queue. If your engine misses its next frame deadline, the runtime will take the **last** released image and "warp" it based on the user’s latest head movement, maintaining comfort even during performance dips.
+b027 h2       L100   | Advanced: Coordinating Asynchronous Compute
+b028 p        L102   | While OpenXR manages the acquisition cycle, Vulkan’s **Timeline Semaphores** allow you to create a granular synchronization relationship with your own asynchronous compute or physics queues.
+b029 li       L104   | **Granular Release**: You can ensure that an image is only released after both the render pass and a secondary compute pass (such as real-time audio synthesis based on the frame data) are complete.
+b030 li       L105   | **Latency Monitoring**: You can use Vulkan **Query Pools** to monitor your own GPU timing and ensure you are releasing resources fast enough to avoid stalling the engine.
+b031 p*       L108   | For more details, consult the official [OpenXR Specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrWaitSwapchainImage), the [Vulkan Guide](https://docs.vulkan.org/guide/latest/index.html), and our [main tutorial series](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/00_introduction.adoc).
+b032 p        L111   | [Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/03_raii_resource_integration.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/05_incorporating_into_the_engine.html)

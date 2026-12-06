@@ -1,0 +1,62 @@
+b001 h1       L10    | From Hardcoded to Flexible
+b002 p        L12    | Look at the hardcoded implementation from the previous chapter. Three dense layers, nearly identical code repeated three times. Change the descriptors, update the push constants, dispatch. Barrier. Repeat.
+b003 p        L14    | This works, but it’s brittle. Want to add a fourth layer? Copy-paste more code. Want to try a different architecture? Rewrite everything. Want to support convolution layers? Figure out where to insert them in the hardcoded sequence.
+b004 p        L16    | The code is screaming at us: there’s a pattern here. Let’s extract it.
+b005 h2       L18    | What’s the Same, What’s Different?
+b006 p        L20    | Every layer execution follows this structure:
+b007 li       L22    | Bind the pipeline (compute shader)
+b008 li       L23    | Bind descriptor set (input/output buffers, weights)
+b009 li       L24    | Set push constants (dimensions, parameters)
+b010 li       L25    | Dispatch (workgroup count)
+b011 li       L26    | Insert barrier for next layer
+b012 p        L28    | The structure is identical. What changes?
+b013 p        L30    | **Pipeline**: Dense layer uses dense.spv shader. Convolution would use conv2d.spv. ReLU uses relu.spv.
+b014 p        L32    | **Descriptors**: Different buffers for input/output, different weight tensors. But the binding pattern is the same—input, weights, output.
+b015 p        L34    | **Push constants**: Dimensions vary (128 outputs vs 64 outputs), but the mechanism is identical.
+b016 p        L36    | **Dispatch size**: Calculated from output size, but the formula is predictable.
+b017 p        L38    | If we can parameterize these differences, we can write the execution code once and reuse it for every layer.
+b018 h2       L40    | The Layer Abstraction
+b019 p        L42    | What if each layer was an object that knew how to execute itself? Something like:
+b020 code cpp      L45    (8 lines, kept as is)
+b021 p        L55    | Then our forward pass becomes:
+b022 code cpp      L58    (5 lines, kept as is)
+b023 p        L65    | Much cleaner. Each layer encapsulates its specific behavior—which shader to use, how to calculate dispatch size, what parameters to set. The execution loop doesn’t care about those details.
+b024 h2       L67    | A Concrete Example: DenseLayer
+b025 p        L69    | Let’s make this concrete with the dense layer:
+b026 code cpp      L72    (44 lines, kept as is)
+b027 p        L118   | Now creating our three-layer network is simple:
+b028 code cpp      L121   (13 lines, kept as is)
+b029 p        L136   | Much better. Want a four-layer network? Add another push_back. Want to insert a ReLU layer between dense layers? Create a ReLULayer class and insert it.
+b030 h2       L138   | Buffer Management
+b031 p        L140   | Notice a problem with the execute signature? We’re passing input and output buffers, but what about the intermediate results between layers?
+b032 p        L142   | Layer 1 outputs to some buffer. Layer 2 needs that as input. Layer 3 needs layer 2’s output. We need a way to manage these intermediate tensors.
+b033 p        L144   | One approach: pre-allocate buffers and pass them explicitly. But this gets messy with branching architectures (skip connections, multiple outputs, etc.).
+b034 p        L146   | Better approach: let each layer own its output buffer. During construction, layers allocate their output buffers. During execution, each layer writes to its own output buffer, and the next layer reads from it.
+b035 p        L148   | This means layers need to know about each other’s buffers. That’s where a graph representation comes in—but we’re not there yet. For now, we’ll keep it simple with sequential execution and explicit buffer passing.
+b036 h2       L150   | What About Convolution?
+b037 p        L152   | Dense layers are straightforward. Convolution is more complex—it needs kernel size, stride, padding parameters. How does that fit our abstraction?
+b038 p        L154   | Same pattern, more parameters:
+b039 code cpp      L157   (20 lines, kept as is)
+b040 p        L179   | Different parameters, different shader, different dispatch pattern. But the same interface—execute() does its job, the caller doesn’t need to know the details.
+b041 h2       L181   | Activation Functions
+b042 p        L183   | Activation functions like ReLU are even simpler—they’re element-wise operations with no learned parameters:
+b043 code cpp      L186   (13 lines, kept as is)
+b044 p        L201   | No weights, no bias, just element count. The shader is trivial—`output[i] = max(0, input[i])`.
+b045 h2       L203   | The Pattern Emerges
+b046 p        L205   | Every layer type implements the same interface but with different internals:
+b047 li       L207   | **DenseLayer**: Matrix multiply, needs weight matrix and bias vector
+b048 li       L208   | **Conv2DLayer**: Convolution, needs kernels with spatial parameters
+b049 li       L209   | **ReLULayer**: Element-wise max, no parameters
+b050 li       L210   | **MaxPoolLayer**: Spatial pooling, needs pool size and stride
+b051 li       L211   | **BatchNormLayer**: Normalization, needs mean/variance/scale/shift
+b052 p        L213   | They all execute the same way from the caller’s perspective. The abstraction hides the complexity.
+b053 h2       L215   | What We’ve Gained
+b054 p        L217   | This abstraction gives us:
+b055 p        L219   | **Flexibility**: Easy to add new layer types—implement the interface, done.
+b056 p        L221   | **Reusability**: The execution loop works for any sequence of layers.
+b057 p        L223   | **Testability**: Can test each layer type in isolation.
+b058 p        L225   | **Clarity**: The forward pass is now obviously "execute each layer in sequence" instead of pages of nearly-identical code.
+b059 p        L227   | But we’ve only solved part of the problem. We still have to manually instantiate layers, manage buffer connections, and know the execution order. For a three-layer network, that’s fine. For ResNet-50 with skip connections and 50 layers? We need more structure.
+b060 p        L229   | That’s where the graph representation comes in. Instead of a flat list of layers, we represent the network as a directed acyclic graph where nodes are operations and edges are data dependencies.
+b061 p        L231   | Next chapter: building that graph representation.
+b062 p        L233   | [Previous: Hardcoded Forward Propagation](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/02_hardcoded_forward_prop.html) \| [Next: Model Representation](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/04_model_representation.html)

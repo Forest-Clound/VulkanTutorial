@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating Scene Understanding into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating Scene Understanding into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_tracking_spatial_mesh_lifecycle">Tracking Spatial Mesh Lifecycle</a></li><li data-level="1"><a href="#_applying_semantic_intelligence">Applying Semantic Intelligence</a></li><li data-level="1"><a href="#_architectural_win_unified_pipelines">Architectural Win: Unified Pipelines</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Integrating <strong>Scene Understanding</strong> allows our <code>simple_game_engine</code> to treat the physical room as dynamic geometry. We achieve this by bridging OpenXR spatial data with our engine’s <code>Entity</code> and <code>MeshComponent</code> systems. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/xr_context.cpp">xr_context.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tracking_spatial_mesh_lifecycle"><a class="anchor" href="#_tracking_spatial_mesh_lifecycle"></a>Tracking Spatial Mesh Lifecycle</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>engine.cpp</code>, within the <code>Engine::update()</code> loop, we add a synchronization step that queries OpenXR for updated spatial meshes. This process ensures that virtual objects interact with the room as it is scanned.</p>
+</div>
+<div class="paragraph">
+<p>We create a dedicated method, <code>Engine::updateSpatialMeshes()</code>, which iterates through the runtime’s mesh stream.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-comment">// Supporting Struct: Spatial Mesh Bridge</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">XrSpatialMesh</span> {</span>
+    XrUuidMSFT meshGuid;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec3&gt; vertices;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; indices;
+    glm::mat4 transform;
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::updateSpatialMeshes</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">if</span> (!xrMode) <span class="hljs-keyword">return</span>;
+
+    <span class="hljs-comment">// 1. Retrieve current spatial meshes from the OpenXR context</span>
+    <span class="hljs-keyword">auto</span> xrMeshes = xrContext.getLatestSpatialMeshes();
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; xrMesh : xrMeshes) {
+        <span class="hljs-comment">// 2. Map the XR mesh ID to an Engine Entity</span>
+        <span class="hljs-comment">// We use a internal map: std::unordered_map&lt;XrUuidMSFT, Entity*&gt;</span>
+        Entity* spatialEntity = getOrCreateSpatialEntity(xrMesh.meshGuid);
+
+        <span class="hljs-keyword">auto</span>* meshComp = spatialEntity-&gt;getComponent&lt;MeshComponent&gt;();
+        <span class="hljs-keyword">auto</span>* transform = spatialEntity-&gt;getComponent&lt;TransformComponent&gt;();
+
+        <span class="hljs-comment">// 3. Update the GPU resources via our Renderer</span>
+        <span class="hljs-comment">// This transfers raw XrVector3f data into our vk::raii::Buffer</span>
+        renderer-&gt;updateDynamicMesh(
+            meshComp-&gt;getBuffer(),
+            xrMesh.vertices,
+            xrMesh.indices
+        );
+
+        <span class="hljs-comment">// 4. Update the transform to match the physical room coordinates</span>
+        <span class="hljs-comment">// OpenXR spatial data is already provided as a 4x4 matrix</span>
+        transform-&gt;setLocalMatrix(xrMesh.transform);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_applying_semantic_intelligence"><a class="anchor" href="#_applying_semantic_intelligence"></a>Applying Semantic Intelligence</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>mesh_component.h</code>, we extend the component to store a <strong>Semantic Label</strong>. This allows our physics and AI systems to query whether a specific piece of geometry represents a "Floor," "Table," or "Wall."</p>
+</div>
+<div class="paragraph">
+<p>When the engine detects a new mesh, we assign its properties in <code>engine.cpp</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::configureSpatialEntity</span><span class="hljs-params">(Entity* entity, XrSceneComponentTypeMSFT type)</span> </span>{
+    <span class="hljs-keyword">auto</span>* meshComp = entity-&gt;getComponent&lt;MeshComponent&gt;();
+
+    <span class="hljs-keyword">if</span> (type == XR_SCENE_COMPONENT_TYPE_PLANE_MSFT) {
+        <span class="hljs-comment">// High-level plane: Perfect for floor-based AI navigation</span>
+        meshComp-&gt;setSemanticTag(<span class="hljs-string">"Floor"</span>);
+        entity-&gt;addComponent&lt;RigidBodyComponent&gt;(Physics::Static);
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (type == XR_SCENE_COMPONENT_TYPE_OBJECT_MSFT) {
+        <span class="hljs-comment">// Physical object: Enable shadows and complex physics</span>
+        meshComp-&gt;setSemanticTag(<span class="hljs-string">"Prop"</span>);
+        entity-&gt;addComponent&lt;RigidBodyComponent&gt;(Physics::Kinematic);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_architectural_win_unified_pipelines"><a class="anchor" href="#_architectural_win_unified_pipelines"></a>Architectural Win: Unified Pipelines</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By mapping spatial data into our existing <code>Entity</code> system, we don’t need a "special" renderer for the real world. Our <strong>PBR</strong> (Physically Based Rendering) pipeline in <code>renderer_rendering.cpp</code> simply sees these spatial entities as standard geometry. They receive virtual light, cast virtual shadows, and provide depth information for our transparency passes automatically.</p>
+</div>
+<div class="paragraph">
+<p>This "Unified Geometry" approach is the foundation of believable Mixed Reality, allowing us to treat the physical room and our virtual assets as a single, coherent scene.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_zero_copy_hand_off.html" class="xref page">Previous</a> | <a href="../17_ML_Inference_Spatial/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

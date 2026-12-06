@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Untitled :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<div class="sect1">
+<h2 id="_gui_input_handling"><a class="anchor" href="#_gui_input_handling"></a>GUI: Input Handling</h2>
+<div class="sectionbody">
+
+</div>
+</div>
+<div class="sect1">
+<h2 id="_input_handling"><a class="anchor" href="#_input_handling"></a>Input Handling</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the challenges when integrating a GUI into a 3D application is managing input events. We need to ensure that input events are correctly routed to either the GUI or the 3D scene. For example, if the user is interacting with a UI element, we don’t want their mouse movements to also rotate the camera.</p>
+</div>
+<div class="paragraph">
+<p>In this section, we’ll explore how to handle input for both the GUI and the 3D scene, ensuring a smooth user experience regardless of the windowing library you choose to use.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>A <strong>windowing library</strong> is a software framework that provides functionality for creating and managing application windows, handling user input events (keyboard, mouse, touch), and interfacing with the operating system’s display and input systems. Examples include GLFW, SDL, Qt, and SFML. These libraries abstract the platform-specific details of window management and input handling, allowing developers to write code that works across different operating systems without dealing with platform-specific APIs directly.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="sect2">
+<h3 id="_creating_a_platform_agnostic_input_system"><a class="anchor" href="#_creating_a_platform_agnostic_input_system"></a>Creating a Platform-Agnostic Input System</h3>
+<div class="paragraph">
+<p>To create an effective input system that works with any windowing library, we need to abstract the input mechanisms and provide a clean interface. Let’s define a simple input system that can be adapted to different platforms:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// InputSystem.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">pragma</span> once</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;functional&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;unordered_map&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vector&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span>
+
+<span class="hljs-comment">// Input actions that our application can respond to</span>
+<span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">InputAction</span> {</span>
+    MOVE_FORWARD,
+    MOVE_BACKWARD,
+    MOVE_LEFT,
+    MOVE_RIGHT,
+    MOVE_UP,
+    MOVE_DOWN,
+    LOOK_UP,
+    LOOK_DOWN,
+    LOOK_LEFT,
+    LOOK_RIGHT,
+    ZOOM_IN,
+    ZOOM_OUT,
+    TOGGLE_UI_MODE,
+    <span class="hljs-comment">// Add more actions as needed</span>
+};
+
+<span class="hljs-comment">// Input state that tracks the current state of inputs</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">InputState</span> {</span>
+    glm::vec2 cursorPosition = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    glm::vec2 cursorDelta = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    <span class="hljs-keyword">bool</span> mouseButtons[<span class="hljs-number">3</span>] = {<span class="hljs-literal">false</span>, <span class="hljs-literal">false</span>, <span class="hljs-literal">false</span>};
+    <span class="hljs-keyword">float</span> scrollDelta = <span class="hljs-number">0.0f</span>;
+
+    <span class="hljs-comment">// For touch input</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">TouchPoint</span> {</span>
+        <span class="hljs-keyword">int</span> id;
+        glm::vec2 position;
+        glm::vec2 delta;
+    };
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;TouchPoint&gt; touchPoints;
+
+    <span class="hljs-comment">// Reset delta values after each frame</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">resetDeltas</span><span class="hljs-params">()</span> </span>{
+        cursorDelta = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+        scrollDelta = <span class="hljs-number">0.0f</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; touch : touchPoints) {
+            touch.delta = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+        }
+    }
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">InputSystem</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Shutdown</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Update input state (called once per frame)</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span></span>;
+
+    <span class="hljs-comment">// Register a callback for an input action</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">RegisterActionCallback</span><span class="hljs-params">(InputAction action, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">float</span>)&gt; callback)</span></span>;
+
+    <span class="hljs-comment">// Process a platform-specific input event</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">ProcessInputEvent</span><span class="hljs-params">(<span class="hljs-keyword">void</span>* event)</span></span>;
+
+    <span class="hljs-comment">// Get the current input state</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> InputState&amp; <span class="hljs-title">GetInputState</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Check if ImGui is capturing input</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">IsImGuiCapturingKeyboard</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">IsImGuiCapturingMouse</span><span class="hljs-params">()</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">static</span> InputState inputState;
+    <span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;InputAction, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">float</span>)&gt;&gt; actionCallbacks;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_input_prioritization"><a class="anchor" href="#_input_prioritization"></a>Input Prioritization</h3>
+<div class="paragraph">
+<p>The general approach for input handling in applications with both 3D navigation and GUI is:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>First, check if the GUI is capturing input (e.g., mouse is over a UI element)</p>
+</li>
+<li>
+<p>If the GUI is not capturing input, then process the input for 3D navigation</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s implement this approach using our cross-platform input system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">processInput</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Check if ImGui is capturing keyboard input</span>
+    <span class="hljs-keyword">bool</span> imguiCapturingKeyboard = InputSystem::IsImGuiCapturingKeyboard();
+
+    <span class="hljs-comment">// Check if ImGui is capturing mouse input</span>
+    <span class="hljs-keyword">bool</span> imguiCapturingMouse = InputSystem::IsImGuiCapturingMouse();
+
+    <span class="hljs-comment">// Get the current input state</span>
+    <span class="hljs-keyword">const</span> InputState&amp; inputState = InputSystem::GetInputState();
+
+    <span class="hljs-comment">// Process keyboard input for camera movement if ImGui is not capturing keyboard</span>
+    <span class="hljs-keyword">if</span> (!imguiCapturingKeyboard) {
+        <span class="hljs-comment">// Forward these to the camera system</span>
+        <span class="hljs-comment">// This could be done through the action callback system</span>
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_FORWARD))
+            camera.processKeyboard(CameraMovement::FORWARD, deltaTime);
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_BACKWARD))
+            camera.processKeyboard(CameraMovement::BACKWARD, deltaTime);
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_LEFT))
+            camera.processKeyboard(CameraMovement::LEFT, deltaTime);
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_RIGHT))
+            camera.processKeyboard(CameraMovement::RIGHT, deltaTime);
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_UP))
+            camera.processKeyboard(CameraMovement::UP, deltaTime);
+        <span class="hljs-keyword">if</span> (InputSystem::IsActionActive(InputAction::MOVE_DOWN))
+            camera.processKeyboard(CameraMovement::DOWN, deltaTime);
+    }
+
+    <span class="hljs-comment">// Process mouse/touch input for camera rotation if ImGui is not capturing mouse</span>
+    <span class="hljs-keyword">if</span> (!imguiCapturingMouse) {
+        <span class="hljs-keyword">if</span> (inputState.cursorDelta.x != <span class="hljs-number">0.0f</span> || inputState.cursorDelta.y != <span class="hljs-number">0.0f</span>) {
+            camera.processMouseMovement(inputState.cursorDelta.x, -inputState.cursorDelta.y);
+        }
+
+        <span class="hljs-keyword">if</span> (inputState.scrollDelta != <span class="hljs-number">0.0f</span>) {
+            camera.processMouseScroll(inputState.scrollDelta);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_platform_adapters_for_input"><a class="anchor" href="#_implementing_platform_adapters_for_input"></a>Implementing Platform Adapters for Input</h3>
+<div class="paragraph">
+<p>While our input system design is platform-agnostic, we still need platform-specific adapters to bridge between our unified interface and each windowing library’s native input events. Here’s an example implementation using GLFW, a popular windowing library:</p>
+</div>
+<div class="sect3">
+<h4 id="_example_glfw_implementation"><a class="anchor" href="#_example_glfw_implementation"></a>Example: GLFW Implementation</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// InputSystem_GLFW.cpp</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"InputSystem.h"</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;GLFW/glfw3.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;imgui.h&gt;</span></span>
+
+<span class="hljs-comment">// Store the GLFW window pointer</span>
+<span class="hljs-keyword">static</span> GLFWwindow* gWindow = <span class="hljs-literal">nullptr</span>;
+<span class="hljs-keyword">static</span> <span class="hljs-keyword">bool</span> mouseCaptureMode = <span class="hljs-literal">false</span>;
+
+<span class="hljs-comment">// GLFW callback functions</span>
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">glfwMouseButtonCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">int</span> button, <span class="hljs-keyword">int</span> action, <span class="hljs-keyword">int</span> mods)</span> </span>{
+    <span class="hljs-keyword">if</span> (button &gt;= <span class="hljs-number">0</span> &amp;&amp; button &lt; <span class="hljs-number">3</span>) {
+        InputState&amp; state = InputSystem::GetInputState();
+        state.mouseButtons[button] = action == GLFW_PRESS;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">glfwCursorPosCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">double</span> xpos, <span class="hljs-keyword">double</span> ypos)</span> </span>{
+    InputState&amp; state = InputSystem::GetInputState();
+
+    <span class="hljs-comment">// Calculate delta from last position</span>
+    <span class="hljs-function">glm::vec2 <span class="hljs-title">newPos</span><span class="hljs-params">(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(xpos), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ypos))</span></span>;
+    state.cursorDelta = newPos - state.cursorPosition;
+    state.cursorPosition = newPos;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">glfwScrollCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">double</span> xoffset, <span class="hljs-keyword">double</span> yoffset)</span> </span>{
+    InputState&amp; state = InputSystem::GetInputState();
+    state.scrollDelta = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(yoffset);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">glfwKeyCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">int</span> key, <span class="hljs-keyword">int</span> scancode, <span class="hljs-keyword">int</span> action, <span class="hljs-keyword">int</span> mods)</span> </span>{
+    <span class="hljs-comment">// Map GLFW keys to our input actions</span>
+    <span class="hljs-keyword">if</span> (action == GLFW_PRESS || action == GLFW_RELEASE) {
+        <span class="hljs-keyword">bool</span> pressed = (action == GLFW_PRESS);
+
+        <span class="hljs-comment">// Toggle mouse capture mode with Escape key</span>
+        <span class="hljs-keyword">if</span> (key == GLFW_KEY_ESCAPE &amp;&amp; pressed) {
+            mouseCaptureMode = !mouseCaptureMode;
+
+            <span class="hljs-keyword">if</span> (mouseCaptureMode) {
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            } <span class="hljs-keyword">else</span> {
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            }
+        }
+
+        <span class="hljs-comment">// Map other keys to actions</span>
+        <span class="hljs-comment">// ...</span>
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">InputSystem::Initialize</span><span class="hljs-params">(GLFWwindow* window)</span> </span>{
+    gWindow = window;
+
+    <span class="hljs-comment">// Set up GLFW callbacks</span>
+    glfwSetMouseButtonCallback(window, glfwMouseButtonCallback);
+    glfwSetCursorPosCallback(window, glfwCursorPosCallback);
+    glfwSetScrollCallback(window, glfwScrollCallback);
+    glfwSetKeyCallback(window, glfwKeyCallback);
+
+    <span class="hljs-comment">// Initially capture the cursor for camera control</span>
+    mouseCaptureMode = <span class="hljs-literal">true</span>;
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">InputSystem::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Poll for input events</span>
+    glfwPollEvents();
+
+    <span class="hljs-comment">// Update key states for continuous actions (like movement)</span>
+    <span class="hljs-keyword">if</span> (glfwGetKey(gWindow, GLFW_KEY_W) == GLFW_PRESS) {
+        <span class="hljs-keyword">if</span> (<span class="hljs-keyword">auto</span> it = actionCallbacks.find(InputAction::MOVE_FORWARD); it != actionCallbacks.end()) {
+            it-&gt;second(deltaTime);
+        }
+    }
+
+    <span class="hljs-comment">// ... other keys ...</span>
+
+    <span class="hljs-comment">// Reset delta values after processing</span>
+    inputState.resetDeltas();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">InputSystem::IsImGuiCapturingKeyboard</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">return</span> ImGui::GetIO().WantCaptureKeyboard;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">InputSystem::IsImGuiCapturingMouse</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">return</span> ImGui::GetIO().WantCaptureMouse;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_input_modes"><a class="anchor" href="#_input_modes"></a>Input Modes</h3>
+<div class="paragraph">
+<p>For applications that need different input modes (e.g., camera control vs. UI interaction), we can implement a mode system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Define input modes</span>
+<span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">InputMode</span> {</span>
+    CAMERA_CONTROL,
+    UI_INTERACTION,
+    OBJECT_MANIPULATION
+};
+
+<span class="hljs-comment">// Current input mode</span>
+<span class="hljs-keyword">static</span> InputMode currentInputMode = InputMode::CAMERA_CONTROL;
+
+<span class="hljs-comment">// Set the input mode</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setInputMode</span><span class="hljs-params">(InputMode mode)</span> </span>{
+    currentInputMode = mode;
+
+    <span class="hljs-comment">// Update platform-specific settings based on the mode</span>
+    <span class="hljs-comment">// This example shows how to implement this with GLFW</span>
+    <span class="hljs-keyword">if</span> (mode == InputMode::CAMERA_CONTROL) {
+        <span class="hljs-comment">// In GLFW, we can disable the cursor for camera control</span>
+        glfwSetInputMode(gWindow, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// For UI interaction, we want the cursor to be visible</span>
+        glfwSetInputMode(gWindow, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    }
+
+    <span class="hljs-comment">// With other windowing libraries, you would use their equivalent APIs</span>
+}
+
+<span class="hljs-comment">// Toggle between camera control and UI interaction modes</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">toggleInputMode</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">if</span> (currentInputMode == InputMode::CAMERA_CONTROL) {
+        setInputMode(InputMode::UI_INTERACTION);
+    } <span class="hljs-keyword">else</span> {
+        setInputMode(InputMode::CAMERA_CONTROL);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_handling_gui_specific_input"><a class="anchor" href="#_handling_gui_specific_input"></a>Handling GUI-Specific Input</h3>
+<div class="paragraph">
+<p>Some GUI interactions might require special handling. For example, you might want to implement drag-and-drop functionality or custom keyboard shortcuts for UI elements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawGUI</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Start a new ImGui frame</span>
+    ImGui::NewFrame();
+
+    <span class="hljs-comment">// Create a window for camera controls</span>
+    ImGui::Begin(<span class="hljs-string">"Camera Controls"</span>);
+
+    <span class="hljs-comment">// Add a button to reset camera position</span>
+    <span class="hljs-keyword">if</span> (ImGui::Button(<span class="hljs-string">"Reset Camera"</span>)) {
+        camera.setPosition(glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">3.0f</span>));
+        camera.setYaw(<span class="hljs-number">-90.0f</span>);
+        camera.setPitch(<span class="hljs-number">0.0f</span>);
+    }
+
+    <span class="hljs-comment">// Add sliders for camera settings</span>
+    <span class="hljs-keyword">float</span> movementSpeed = camera.getMovementSpeed();
+    <span class="hljs-keyword">if</span> (ImGui::SliderFloat(<span class="hljs-string">"Movement Speed"</span>, &amp;movementSpeed, <span class="hljs-number">1.0f</span>, <span class="hljs-number">10.0f</span>)) {
+        camera.setMovementSpeed(movementSpeed);
+    }
+
+    <span class="hljs-keyword">float</span> sensitivity = camera.getMouseSensitivity();
+    <span class="hljs-keyword">if</span> (ImGui::SliderFloat(<span class="hljs-string">"Mouse Sensitivity"</span>, &amp;sensitivity, <span class="hljs-number">0.1f</span>, <span class="hljs-number">1.0f</span>)) {
+        camera.setMouseSensitivity(sensitivity);
+    }
+
+    <span class="hljs-keyword">float</span> zoom = camera.getZoom();
+    <span class="hljs-keyword">if</span> (ImGui::SliderFloat(<span class="hljs-string">"Zoom"</span>, &amp;zoom, <span class="hljs-number">1.0f</span>, <span class="hljs-number">45.0f</span>)) {
+        camera.setZoom(zoom);
+    }
+
+    ImGui::End();
+
+    <span class="hljs-comment">// Render ImGui</span>
+    ImGui::Render();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integrating_input_handling_with_the_main_loop"><a class="anchor" href="#_integrating_input_handling_with_the_main_loop"></a>Integrating Input Handling with the Main Loop</h3>
+<div class="paragraph">
+<p>Finally, let’s integrate our input handling system with the main loop:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">mainLoop</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Main application loop</span>
+    <span class="hljs-keyword">while</span> (isRunning) {
+        <span class="hljs-comment">// Calculate delta time</span>
+        <span class="hljs-keyword">float</span> deltaTime = calculateDeltaTime();
+
+        <span class="hljs-comment">// Update input system</span>
+        InputSystem::Update(deltaTime);
+
+        <span class="hljs-comment">// Process input for camera and other systems</span>
+        processInput(deltaTime);
+
+        <span class="hljs-comment">// Draw GUI</span>
+        drawGUI();
+
+        <span class="hljs-comment">// Update uniform buffer with latest camera data</span>
+        updateUniformBuffer(currentFrame);
+
+        <span class="hljs-comment">// Draw frame</span>
+        drawFrame();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_main_loop_integration"><a class="anchor" href="#_main_loop_integration"></a>Main Loop Integration</h3>
+<div class="paragraph">
+<p>The input system needs to be integrated with your application’s main loop. Here’s an example of how to do this with GLFW, but similar principles apply to other windowing libraries:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Example main loop with GLFW</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">runMainLoop</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Initialize input system with your window</span>
+    <span class="hljs-comment">// With GLFW, this would look like:</span>
+    InputSystem::Initialize(window);
+
+    <span class="hljs-comment">// Main loop - with GLFW, we check if the window should close</span>
+    <span class="hljs-comment">// Other libraries would have their own condition</span>
+    <span class="hljs-keyword">while</span> (!glfwWindowShouldClose(window)) {
+        <span class="hljs-keyword">float</span> deltaTime = calculateDeltaTime();
+
+        <span class="hljs-comment">// Update input and process events</span>
+        <span class="hljs-comment">// This would be platform-specific</span>
+        InputSystem::Update(deltaTime);
+
+        <span class="hljs-comment">// Rest of the main loop is platform-independent</span>
+        processInput(deltaTime);
+        drawGUI();
+        updateUniformBuffer(currentFrame);
+        drawFrame();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_input_handling_techniques"><a class="anchor" href="#_advanced_input_handling_techniques"></a>Advanced Input Handling Techniques</h3>
+<div class="paragraph">
+<p>For more complex applications, you might want to consider these advanced input handling techniques:</p>
+</div>
+<div class="sect3">
+<h4 id="_gesture_recognition"><a class="anchor" href="#_gesture_recognition"></a>Gesture Recognition</h4>
+<div class="paragraph">
+<p>Gesture recognition can enhance the user experience regardless of which windowing library you use:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// GestureRecognizer.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">pragma</span> once</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vector&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;functional&gt;</span></span>
+
+<span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">GestureType</span> {</span>
+    TAP,
+    DOUBLE_TAP,
+    LONG_PRESS,
+    SWIPE,
+    PINCH,
+    ROTATE,
+    PAN
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">GestureEvent</span> {</span>
+    GestureType type;
+    glm::vec2 position;
+    glm::vec2 delta;
+    <span class="hljs-keyword">float</span> scale;  <span class="hljs-comment">// For pinch</span>
+    <span class="hljs-keyword">float</span> rotation;  <span class="hljs-comment">// For rotate</span>
+    <span class="hljs-keyword">int</span> pointerCount;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">GestureRecognizer</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState, <span class="hljs-keyword">float</span> deltaTime)</span></span>;
+
+    <span class="hljs-comment">// Register callbacks for different gesture types</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">RegisterGestureCallback</span><span class="hljs-params">(GestureType type, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">const</span> GestureEvent&amp;)&gt; callback)</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">detectTap</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">detectSwipe</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">detectPinch</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">detectRotate</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">detectPan</span><span class="hljs-params">(<span class="hljs-keyword">const</span> InputState&amp; inputState)</span></span>;
+
+    <span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;GestureType, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">const</span> GestureEvent&amp;)&gt;&gt; gestureCallbacks;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_input_context_system"><a class="anchor" href="#_input_context_system"></a>Input Context System</h4>
+<div class="paragraph">
+<p>For more complex applications with different input requirements in different states:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-comment">// InputContext.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">pragma</span> once</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;string&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;unordered_map&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;functional&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;stack&gt;</span></span>
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">InputContext</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// Create a new input context</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">CreateContext</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span></span>;
+
+    <span class="hljs-comment">// Push a context onto the stack (making it active)</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">PushContext</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span></span>;
+
+    <span class="hljs-comment">// Pop the top context from the stack</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">PopContext</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Get the current active context</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> <span class="hljs-title">GetActiveContext</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Register an action handler for a specific context</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">RegisterActionHandler</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; contextName, InputAction action, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">float</span>)&gt; handler)</span></span>;
+
+    <span class="hljs-comment">// Process an action in the current context</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">ProcessAction</span><span class="hljs-params">(InputAction action, <span class="hljs-keyword">float</span> deltaTime)</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;InputAction, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">float</span>)&gt;&gt;&gt; contextHandlers;
+    <span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">stack</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; contextStack;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With these advanced input handling techniques, your application can provide a consistent and intuitive user experience. In the next section, we’ll explore how to create various UI elements to control your application.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_imgui_setup.html" class="xref page">Previous: Setting Up Dear ImGui</a> | <a href="04_ui_elements.html" class="xref page">Next: UI Elements</a></p>
+</div>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

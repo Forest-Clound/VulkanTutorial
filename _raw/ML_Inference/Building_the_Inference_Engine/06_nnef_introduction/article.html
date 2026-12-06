@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NNEF Introduction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">NNEF Introduction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_nnef_is_and_isnt">What NNEF is (and isn’t)</a></li><li data-level="1"><a href="#_anatomy_of_an_nnef_model">Anatomy of an NNEF model</a></li><li data-level="1"><a href="#_recommended_usage_in_this_tutorial">Recommended usage in this tutorial</a></li><li data-level="1"><a href="#_loading_nnef_with_the_official_c_api_adapter_pattern">Loading NNEF with the official C++ API (adapter pattern)</a></li><li data-level="1"><a href="#_build_integration_c">Build integration (C++)</a></li><li data-level="1"><a href="#_mapping_details_that_matter_for_vulkan_compute">Mapping details that matter (for Vulkan compute)</a></li><li data-level="1"><a href="#_professional_neutral_positioning_onnx_vs_nnef">Professional, neutral positioning (ONNX vs NNEF)</a></li><li data-level="1"><a href="#_validation_checklist">Validation checklist</a></li><li data-level="1"><a href="#_authoritative_resources">Authoritative resources</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>NNEF (Neural Network Exchange Format) is a Khronos standard for packaging trained neural networks as a human‑readable graph with external binary tensor data. The design goal is precision and stability in operator definitions together with a text representation that can be read, reviewed, and diffed. That combination makes it a comfortable on‑disk contract for engine authors and compiler pipelines.</p>
+</div>
+<div class="paragraph">
+<p>This page shows how to use NNEF effectively in C++. We start with what lives inside a package and how that differs in practice from ONNX, then walk through ingestion with the official Khronos C++ API from NNEF‑Tools while leaving your Vulkan execution path unchanged.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_nnef_is_and_isnt"><a class="anchor" href="#_what_nnef_is_and_isnt"></a>What NNEF is (and isn’t)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>An NNEF package describes a model in a textual <code>graph.nnef</code> file and stores the tensor data in companion binaries. The operator set is standardized with the intent of precise semantics rather than rapid churn. The format sits comfortably between tools, compilers, and runtimes, which is why it works well when you want transparent import into your own IR instead of a black box.</p>
+</div>
+<div class="paragraph">
+<p>By contrast, ONNX is a binary Protocol Buffers serialization with an evolving operator set (“opset”). Its breadth and ecosystem make it attractive for “drop‑in” use on desktop and server, but definitions may track external papers and move more quickly. In this tutorial we support both: ONNX for convenience, and NNEF as a native path via its official parser.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_anatomy_of_an_nnef_model"><a class="anchor" href="#_anatomy_of_an_nnef_model"></a>Anatomy of an NNEF model</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On disk, an NNEF model is usually a directory. The <code>graph.nnef</code> file contains the graph itself—operators, tensors, shapes and data types, and attributes. The parameters referenced in the graph are stored in one or more raw binary files that sit next to the text file. Here is an abridged example of a tiny MLP‑style block:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">version 1.0;
+
+graph (input: tensor&lt;scalar, 1, 784&gt;) -&gt; (prob: tensor&lt;scalar, 1, 10&gt;)
+{
+    # Parameters declared in the package reference external binary files
+    param W1: tensor&lt;scalar, 784, 128&gt;;
+    param b1: tensor&lt;scalar, 128&gt;;
+    param W2: tensor&lt;scalar, 128, 10&gt;;
+    param b2: tensor&lt;scalar, 10&gt;;
+
+    h = add( matmul(input, W1), b1 );
+    h_relu = relu(h);
+    prob = add( matmul(h_relu, W2), b2 );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The point of the example is not the specific math but the structure: parameters are declared and then used by name, the operations are plain text, and shapes and data types are explicit. The actual tensor bytes live in external files referenced by the package, which keeps the graph itself small and readable.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_recommended_usage_in_this_tutorial"><a class="anchor" href="#_recommended_usage_in_this_tutorial"></a>Recommended usage in this tutorial</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If your source model is ONNX and your team prefers to standardize on NNEF, do the ONNX→NNEF conversion as an acquisition step. For execution inside this tutorial, load NNEF directly using the official Khronos C++ parser from NNEF‑Tools; there is no reason to convert back to ONNX just to run the model.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_loading_nnef_with_the_official_c_api_adapter_pattern"><a class="anchor" href="#_loading_nnef_with_the_official_c_api_adapter_pattern"></a>Loading NNEF with the official C++ API (adapter pattern)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Keep parsing and execution separated. Let the NNEF parser populate a lightweight, in‑memory representation, then use a thin adapter to build your <code>ComputationGraph</code>. The Vulkan execution path—buffers, pipelines, dispatch—stays identical across ONNX, TFLite, and NNEF.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// High‑level ingestion outline; see NNEF‑Tools cpp_api.md for exact classes/functions.</span>
+<span class="hljs-comment">// Repo: https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository</span>
+<span class="hljs-comment">// C++ API notes: https://github.com/KhronosGroup/NNEF-Tools/blob/main/nnef-pyproject/cpp_api.md</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;nnef.h&gt;    // From Khronos NNEF‑Tools (C++ API)</span></span>
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ImportStats</span> {</span>
+    <span class="hljs-keyword">size_t</span> parameterBytes = <span class="hljs-number">0</span>;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-keyword">size_t</span>&gt; opHistogram;
+};
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">loadNNEFIntoEngine</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; modelDir,
+                        ComputationGraph&amp; graph,
+                        ImportStats* statsOut = <span class="hljs-literal">nullptr</span>)</span>
+</span>{
+    <span class="hljs-comment">// 1) Parse package (text graph + external tensor binaries) using the official API.</span>
+    <span class="hljs-comment">//    The API provides access to tensors (incl. constants) and nodes (ops + attributes).</span>
+    <span class="hljs-comment">//    Refer to cpp_api.md for the exact parser and graph types.</span>
+    <span class="hljs-comment">//    Example pseudo‑code:</span>
+    <span class="hljs-comment">//</span>
+    <span class="hljs-comment">//    nnef::Parser parser;</span>
+    <span class="hljs-comment">//    nnef::Graph  nnefGraph = parser.parseDirectory(modelDir);</span>
+
+    <span class="hljs-comment">// 2) Import tensors (I/O + constants) into our engine’s IR.</span>
+    <span class="hljs-comment">//    For graph inputs/outputs: create logical tensors with element type and shape.</span>
+    <span class="hljs-comment">//    For constants: map the external binary buffers and upload to device memory.</span>
+    <span class="hljs-comment">//    Accumulate total parameter bytes for quick sanity checks.</span>
+
+    <span class="hljs-comment">// 3) Import operations.</span>
+    <span class="hljs-comment">//    For each NNEF node:</span>
+    <span class="hljs-comment">//      Read op type (e.g., "conv", "relu", "matmul", ...)</span>
+    <span class="hljs-comment">//      Read attributes (kernel_shape, strides, pads, dilation, transpose, etc.)</span>
+    <span class="hljs-comment">//      Connect inputs/outputs by tensor name</span>
+    <span class="hljs-comment">//      Create the corresponding Operation in our IR</span>
+    <span class="hljs-comment">//      Update an op histogram for a concise import summary</span>
+
+    <span class="hljs-comment">// 4) Handle common shims in the adapter:</span>
+    <span class="hljs-comment">//    Layout: map between NCHW/NHWC as required by your shaders</span>
+    <span class="hljs-comment">//    DType: normalize (e.g., float32 vs float16) and set quantization params if used</span>
+    <span class="hljs-comment">//    Defaults: fill in missing optional attributes with spec defaults</span>
+
+    <span class="hljs-comment">// 5) Emit a short import summary to logs (helps students validate quickly).</span>
+    <span class="hljs-comment">//    Example: inputs/outputs, total parameters in MB, and the op histogram.</span>
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Practical guidance that goes beyond the raw API: keep the adapter thin and avoid allocating GPU resources during parsing; focus on IR objects and metadata. When an operator is not yet supported, fail fast with a helpful message that includes the op name, the shapes and data types you saw, and exactly where to add the missing implementation. And always print a short import summary—reported input and output shapes, total parameter size in MiB, and a quick operator histogram—to catch surprises early.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_build_integration_c"><a class="anchor" href="#_build_integration_c"></a>Build integration (C++)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You can either vendor the parser directly from the NNEF‑Tools repository or depend on a prebuilt package if your environment provides one. Vendoring is simple: place the repository (or a shallow copy) under a <code>third_party/nnef-tools/</code> directory, include headers from <code>nnef-pyproject/nnef/cpp/include</code>, and create a small static library from the minimal C++ sources in <code>nnef-pyproject/nnef/cpp</code> that you link into your target. If you have a system package, point CMake to its include path and library and link it like any other dependency.</p>
+</div>
+<div class="paragraph">
+<p>Example CMake snippet (illustrative):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"># Assume the NNEF‑Tools repo is placed at third_party/nnef-tools
+set(NNEF_TOOLS_DIR ${CMAKE_SOURCE_DIR}/third_party/nnef-tools/nnef-pyproject)
+include_directories(${NNEF_TOOLS_DIR}/nnef/cpp/include)
+
+# If you create a static lib target "nnef_parser" from the C++ sources in the repo:
+target_link_libraries(your_engine_target PRIVATE nnef_parser)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Always refer to the upstream <code>cpp_api.md</code> for authoritative, up‑to‑date build guidance and API signatures.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_mapping_details_that_matter_for_vulkan_compute"><a class="anchor" href="#_mapping_details_that_matter_for_vulkan_compute"></a>Mapping details that matter (for Vulkan compute)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Choose a canonical internal layout—NHWC for image‑like ops is a common pick—and convert at import time if necessary. Keep those conversions explicit and centralized. Start with <code>float32</code> support and plan for <code>float16</code> and affine INT8 when you need them; store any quantization scales and zero‑points alongside tensors in the IR so your shaders can read them consistently. Validate ranks and broadcasting rules during import and, where it helps, pass exact shapes through push constants to avoid divergence inside compute kernels. Collect enough size information during import to plan buffer lifetimes and reuse, which becomes essential as models grow.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_professional_neutral_positioning_onnx_vs_nnef"><a class="anchor" href="#_professional_neutral_positioning_onnx_vs_nnef"></a>Professional, neutral positioning (ONNX vs NNEF)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>ONNX is a binary format based on Protocol Buffers with an evolving operator set and a broad ecosystem, which makes it excellent for “drop‑in” scenarios and interchange across many tools. NNEF is a textual exchange format that emphasizes precise and stable operator definitions and easy inspectability, which suits engine authors and compiler flows. Both are useful. In this tutorial, NNEF is a first‑class, native input via the official parser while ONNX remains a convenient option for many desktop workflows.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_validation_checklist"><a class="anchor" href="#_validation_checklist"></a>Validation checklist</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After import, take a minute to sanity‑check what the engine reports. Make sure the input and output shapes match your expectations, the total parameter size (in MiB) is plausible for the model you chose, and the operator mix looks reasonable—many <code>conv</code> and <code>relu</code> in a CNN, for instance. Then run a small inference and compare to a reference framework; matching within floating‑point tolerance tells you the path is wired correctly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_authoritative_resources"><a class="anchor" href="#_authoritative_resources"></a>Authoritative resources</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For deeper details, start with the Khronos NNEF overview at <a href="https://www.khronos.org/nnef/" class="bare">https://www.khronos.org/nnef/</a>, browse the official tools and C++ API in the repository at <a href="https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository" class="bare">https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository</a>, and keep the concise C++ API notes handy at <a href="https://github.com/KhronosGroup/NNEF-Tools/blob/main/nnef-pyproject/cpp_api.md" class="bare">https://github.com/KhronosGroup/NNEF-Tools/blob/main/nnef-pyproject/cpp_api.md</a>.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_model_formats_as_input.html" class="xref page">Previous: Model Formats as Input</a> | <a href="07_putting_it_together.html" class="xref page">Next: Putting It Together</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

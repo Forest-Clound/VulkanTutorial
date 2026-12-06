@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fragment Density Control & VRS :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Fragment Density Control &amp; VRS</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_decoupling_rasterization_from_shading">The Concept: Decoupling Rasterization from Shading</a></li><li data-level="1"><a href="#_shading_rate_images_the_density_map">Shading Rate Images: The Density Map</a></li><li data-level="1"><a href="#_advanced_temporal_stability_and_async_compute">Advanced: Temporal Stability and Async Compute</a></li><li data-level="1"><a href="#_fixed_vignette_shading">Fixed Vignette Shading</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Variable Rate Shading (VRS) allows us to reduce shading cost while maintaining geometric sharpness by decoupling the shading rate from the rasterization rate.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While Vulkan provides the powerful VRS extensions required for foveated shading, the OpenXR standard does not yet mandate their use or coordinate the generation of shading rate maps. You use Vulkan to implement these optimizations to push your engine’s performance beyond standard runtime expectations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_decoupling_rasterization_from_shading"><a class="anchor" href="#_the_concept_decoupling_rasterization_from_shading"></a>The Concept: Decoupling Rasterization from Shading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In legacy pipelines, reducing shading quality often meant rendering to a lower-resolution buffer and upscaling, which introduced blurring. Modern Vulkan provides a much more elegant solution via <strong>Variable Rate Shading (VRS)</strong>.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Rasterization</strong>: Determining which pixels are covered by a triangle.</p>
+</li>
+<li>
+<p><strong>Shading</strong>: Running a fragment shader to determine the color of those pixels.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>With <strong>VRS</strong>, you can run one fragment shader for a <strong>group</strong> of pixels (e.g., a 2x2 or 4x4 block) while still keeping the high-resolution edges and depth data from the rasterizer. This maintains <strong>Geometric Sharpness</strong> while significantly reducing the <strong>ALU</strong> cost of complex lighting.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_shading_rate_images_the_density_map"><a class="anchor" href="#_shading_rate_images_the_density_map"></a>Shading Rate Images: The Density Map</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a spatial pipeline, we use a <strong>Shading Rate Image</strong>. This is a low-resolution attachment where each "pixel" represents a tile of the screen (e.g., 8x8 or 16x16).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Configuring the shading rate state using designated initializers</span>
+vk::PipelineFragmentShadingRateStateCreateInfoKHR shadingRateState{
+    .fragmentSize = {<span class="hljs-number">1</span>, <span class="hljs-number">1</span>}, <span class="hljs-comment">// Default fallback</span>
+    .combinerOps = {
+        vk::FragmentShadingRateCombinerOpKHR::eReplace, <span class="hljs-comment">// Use the image's rate</span>
+        vk::FragmentShadingRateCombinerOpKHR::eKeep
+    }
+};
+
+vk::GraphicsPipelineCreateInfo pipelineInfo{
+    .pNext = &amp;shadingRateState
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The runtime checks your hardware’s supported tile sizes and ensures your density map matches these limits. It may even "warp" your density map during reprojection to keep the high-resolution "Sweet Spot" aligned with the lens optics.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_temporal_stability_and_async_compute"><a class="anchor" href="#_advanced_temporal_stability_and_async_compute"></a>Advanced: Temporal Stability and Async Compute</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to push VRS further than the OpenXR standard:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Temporal Shading Stability</strong>: You can use Vulkan’s <strong>Subgroup Operations</strong> in a compute shader to analyze the previous frame’s depth and motion vectors, generating a refined density map that prevents "shimmering" artifacts in the periphery.</p>
+</li>
+<li>
+<p><strong>Async Compute Coordination</strong>: You can use Vulkan to perform heavy compute work that respects the shading rate map of the primary graphics pass, ensuring your volumetric or lighting calculations are optimized alongside your geometry.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_fixed_vignette_shading"><a class="anchor" href="#_fixed_vignette_shading"></a>Fixed Vignette Shading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because XR lenses are naturally bluer and more distorted at the edges, we can pre-calculate a "Vignette" map. The center of the lens is set to 1x1, while the outer rings are set to 2x2 or 4x4. Since the user rarely looks at the extreme edges, this is essentially "Free Performance."</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on VRS and density maps, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#primsrast-fragment-shading-rate">Vulkan Specification on VRS</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_gaze_driven_logic.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

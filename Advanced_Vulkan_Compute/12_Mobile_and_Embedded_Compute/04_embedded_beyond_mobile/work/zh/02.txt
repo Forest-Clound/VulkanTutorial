@@ -1,0 +1,146 @@
+@@ b047
+NVIDIA Jetson：Vulkan 计算环境搭建
+
+@@ b048
+NVIDIA Jetson 模块（Jetson Orin、Jetson AGX Xavier、Jetson Nano）运行 NVIDIA 专有的 Vulkan 驱动，它包含在 **JetPack SDK** 里——底层 GPU IP 与 NVIDIA 的移动端芯片相同，只是通过一套完整的 Vulkan 实现暴露出来。
+
+@@ b049
+安装 JetPack SDK
+
+@@ b050
+从 [developer.nvidia.com/embedded/jetpack](https://developer.nvidia.com/embedded/jetpack) 下载 **JetPack**。JetPack 是一个包罗万象的 SDK，里面包括：
+
+@@ b051
+**L4T（Linux for Tegra）**——Jetson 专用的、基于 Ubuntu 的操作系统镜像。
+
+@@ b052
+**CUDA**——NVIDIA 的 GPGPU 计算 API（在同一硬件上与 Vulkan 并存运行）。
+
+@@ b053
+**cuDNN**——深度学习基础算子。
+
+@@ b054
+**TensorRT**——推理优化器。
+
+@@ b055
+**Vulkan 头文件和加载器**——从 JetPack 5.x 起包含在 L4T 中。
+
+@@ b056
+用 SDK Manager 工具（Windows/Linux 主机）刷写目标模块，或者按照 JetPack 文档里 Jetson 专属的刷机说明操作。刷写完成后，确认 Vulkan：
+
+@@ b058
+安装开发头文件：
+
+@@ b060
+在 x86 主机上为 Jetson 交叉编译
+
+@@ b061
+Jetson 是 64 位 ARM（aarch64）。你可以沿用树莓派一节里同一个 `CMakeToolchain-aarch64-linux.cmake`，只是把 sysroot 换成 Jetson 的 L4T sysroot，而不是 Raspberry Pi OS 的 sysroot。NVIDIA 提供了一个基于 Docker 的交叉编译环境，名为 **Jetson Linux Developer Guide**{{tn|原文如此：Jetson Linux Developer Guide 实为一份开发指南，这里却称其为交叉编译环境。}}，它把完整的 L4T rootfs 和工具链打包在一起——请查阅 [docs.nvidia.com/jetson](https://docs.nvidia.com/jetson/archives/l4t-archived/) 找到与你的 JetPack 版本匹配的版本。
+
+@@ b062
+另一种选择是，CLion 基于 SSH 的远程开发在 Jetson 上表现出色，因为模块的算力足够强（Orin 上的 Cortex-A78AE），跑 CLion 服务器后端毫无压力。
+
+@@ b063
+Jetson 上的 CUDA 与 Vulkan 互操作
+
+@@ b064
+Jetson 是少数几个 **CUDA–Vulkan 互操作**（`VK_KHR_external_memory`、`VK_KHR_external_semaphore`）真正有用的嵌入式目标之一：让 `VkDeviceMemory` 与 CUDA 的 `cudaExternalMemory_t` 共享，你就可以在同样的数据上、同一个硬件引擎里既跑 CUDA 内核又跑 Vulkan 计算内核。这让渐进式迁移成为可能：把管线中的一个阶段改写成 Vulkan 计算，其余部分留在 CUDA 里。NVIDIA 在 [CUDA Interoperability Guide](https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#interoperability-with-vulkan) 中对此有说明。
+
+@@ b065
+Jetson 相关资源
+
+@@ b066
+[JetPack SDK](https://developer.nvidia.com/embedded/jetpack)——下载、刷写说明和发布说明。
+
+@@ b067
+[Jetson AI 项目](https://developer.nvidia.com/embedded/community/jetson-projects)——社区示例，其中很多把 Vulkan 计算和 TensorRT 搭在一起用。
+
+@@ b068
+[L4T Developer Guide](https://docs.nvidia.com/jetson/archives/l4t-archived/)——完整的 Linux 层面文档，包括 Vulkan 层路径和驱动说明。
+
+@@ b069
+无头计算：无窗口，无表面
+
+@@ b070
+许多嵌入式系统的一个标志性特征，是它们**根本没有显示器**。好消息是 Vulkan 计算并不需要显示器。本教程系列里的一切——管线、描述符、分发——都可以在不创建 `VkSurfaceKHR` 或交换链的情况下工作。
+
+@@ b071
+要以无头方式运行，只需**省略**表面和呈现相关的机制：
+
+@@ b072
+**不要**启用 `VK_KHR_surface`、`VK_KHR_swapchain` 或任何平台相关的 `*_surface` 扩展。
+
+@@ b073
+选择一个报告 `VK_QUEUE_COMPUTE_BIT` 的队列族；你不需要呈现支持，所以可以完全跳过 `vkGetPhysicalDeviceSurfaceSupportKHR` 检查。
+
+@@ b074
+提交分发并通过缓冲区把结果读回来，和上一节 Android 读回示例里的做法一模一样。
+
+@@ b076
+上面的 `findQueueFamily` 辅助函数值得单独展开讲，因为在嵌入式芯片上，你往往想要一个**专用**的计算队列（一个不同时支持图形的队列），这样你的分发就不会和任何显示工作抢资源：
+
+@@ b078
+同样的无头路径也适用于服务端计算节点、验证内核的 CI 运行器，或者没有屏幕的机器人控制器。
+
+@@ b079
+驱动与一致性差异比桌面上更大
+
+@@ b080
+在嵌入式芯片上，你不能想当然地认为会有最新的 Vulkan 版本或齐全的可选特性：
+
+@@ b081
+始终把可选特性放在特性查询之后。几乎所有已上市的嵌入式硬件（树莓派 4/5、NVIDIA Jetson JetPack ≥ 5.1、Android API 33+）都支持 Vulkan 1.3。在较老或高度特化的工业设备上，你可能会遇到 Vulkan 1.1 或 1.2，但对任何新项目来说，1.3 都是一个合理的基线。
+
+@@ b082
+有些嵌入式驱动会省掉你以为理所当然的可选能力，比如 `shaderInt64`、某些子组操作，或**缓冲区设备地址（BDA）**。要提供回退路径，或者给出清晰的提示、体面地失败。
+
+@@ b083
+Mesa 驱动（`v3dv`，以及作为软件回退的 `lavapipe`）在这里很常见；`lavapipe` 尤其有用——它是一个基于 CPU、符合规范的 Vulkan 实现，可以在完全没有 GPU 的机器上测试计算。
+
+@@ b084
+由于 `lavapipe` 完全跑在 CPU 上，它是 CI 关卡的理想选择：即使构建机器上没有 GPU，也能验证你的内核。选择它的办法是，在启动无头应用之前，通过标准 Vulkan 加载器把 `VK_ICD_FILENAMES` 指向 Mesa 的软件 ICD：
+
+@@ b086
+这样一来，随嵌入式设备出货的**同一个二进制**就能在 CI 里做冒烟测试——在真机稀缺时，这一点尤其宝贵。
+
+@@ b087
+通过 clvk 与 OpenCL 获得可移植性
+
+@@ b088
+嵌入式厂商提供的经常是 OpenCL 技术栈，而不是手写的 Vulkan 计算路径，在视觉和机器学习工具链里尤其如此。`clvk` 提供了一个分层构建在 Vulkan 之上的、符合规范的 OpenCL 3.0 运行时。对嵌入式来说，这是一条很有说服力的可移植性路径：
+
+@@ b089
+用 OpenCL 写的机器人或视觉代码库，只要链接 `clvk`，就能跑在任何只有 Vulkan 驱动的嵌入式设备上——内核和主机代码都不用重写。
+
+@@ b090
+反过来，如果你直接以 Vulkan 为目标，`clspv` 能让你把现有的 OpenCL C 内核编译成 SPIR-V，在这同样的设备上复用。
+
+@@ b091
+对嵌入式团队来说，这往往就决定了一个现有的算法库到底能不能部署到只有 Vulkan 的 SoC 上。
+
+@@ b092
+为嵌入式 Linux 构建 clvk
+
+@@ b093
+在 x86 主机上，用前面交叉编译一节里那套 aarch64 工具链交叉编译 `clvk`，然后把编译出的库部署到设备上：
+
+@@ b095
+如果在设备上**原生**构建（Jetson 上很实际，树莓派上慢但可行），省略 `-DCMAKE_TOOLCHAIN_FILE` 参数：
+
+@@ b097
+用 clinfo 验证 clvk
+
+@@ b098
+`clinfo` 工具会报告系统上所有可见的 OpenCL 平台和设备。部署好 `libOpenCL.so` 之后，测试一下：
+
+@@ b100
+成功的输出里会看到一个名字类似 `clvk` 或 `Vulkan-backed OpenCL` 的平台，下面挂着 GPU 设备条目。如果看到 “No platforms found”，请再检查 `libOpenCL.so` 是否在链接器搜索路径上（`ldconfig -p | grep OpenCL`），以及是否装好了支持 Vulkan 的驱动（`vulkaninfo --summary` 必须先能成功）。
+
+@@ b101
+把 clvk 集成进嵌入式 Linux 的 CMake 项目
+
+@@ b102
+部署好 `libOpenCL.so` 之后，在 CMake 项目里使用它非常直接：
+
+@@ b104
+运行时，`LD_LIBRARY_PATH` 或 `ldconfig` 必须把 `libOpenCL.so` 解析到 `clvk` 库，而不是系统里可能同时存在的厂商 OpenCL 运行时。Jetson 上 NVIDIA 自带基于 CUDA 的 OpenCL，所以要明确决定到底加载哪一个库：

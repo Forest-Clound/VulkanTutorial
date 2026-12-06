@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Integrating Third-Party ML Libraries: Introduction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Integrating Third-Party ML Libraries: Introduction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_three_path_philosophy">The Three-Path Philosophy</a></li><li data-level="1"><a href="#_why_use_third_party_libraries">Why Use Third-Party Libraries?</a></li><li data-level="1"><a href="#_when_custom_vulkan_implementation_makes_sense">When Custom Vulkan Implementation Makes Sense</a></li><li data-level="1"><a href="#_the_hybrid_approach">The Hybrid Approach</a></li><li data-level="1"><a href="#_what_this_chapter_covers">What This Chapter Covers</a><ul><li data-level="2"><a href="#_library_specific_chapters">Library-Specific Chapters</a></li><li data-level="2"><a href="#_integration_and_optimization_chapters">Integration and Optimization Chapters</a></li><li data-level="2"><a href="#_ml_compiler_chapters">ML Compiler Chapters</a></li></ul></li><li data-level="1"><a href="#_how_to_navigate_this_chapter">How to Navigate This Chapter</a></li><li data-level="1"><a href="#_prerequisites">Prerequisites</a></li><li data-level="1"><a href="#_a_note_on_practicality">A Note on Practicality</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s be direct: for most applications, you shouldn’t build your own ML inference engine from scratch. The previous chapter gave you the foundational understanding of how neural networks work, what inference means, and how it maps to GPU execution. That knowledge is valuable—it helps you make informed decisions, debug problems, and optimize performance. But when it comes to actually deploying ML models in production, the smart choice is usually to leverage existing, battle-tested libraries.</p>
+</div>
+<div class="paragraph">
+<p>This might seem contradictory in a tutorial series about ML inference with Vulkan. Why spend time learning about third-party libraries when the rest of the series teaches you to build your own inference engine? Because understanding both approaches—and knowing when to use each—is what makes you an effective engineer.</p>
+</div>
+<div class="paragraph">
+<p>This chapter explores how to integrate third-party ML inference libraries with your Vulkan applications. You’ll learn how to bridge between ML frameworks and your Vulkan rendering pipeline, share GPU resources efficiently, synchronize between inference and rendering, and choose the right library for your specific needs.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_three_path_philosophy"><a class="anchor" href="#_the_three_path_philosophy"></a>The Three-Path Philosophy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This tutorial takes a unique teaching approach: throughout the series, wherever possible, we offer <strong>three ways</strong> to achieve your ML inference goals.</p>
+</div>
+<div class="paragraph">
+<p><strong>Path 1: Third-Party Libraries</strong> - The recommended approach for most production applications. You’ll learn to integrate mature, battle-tested ML frameworks with your Vulkan applications.</p>
+</div>
+<div class="paragraph">
+<p><strong>Path 2: Custom Vulkan Implementation</strong> - Building your own inference engine using Vulkan compute shaders. This path teaches you how ML inference actually works at the GPU level.  In this tutorial, this is mostly an academic exercise, but understanding it is crucial for advanced optimization and debugging.  AI is a very sophisticated specialty in Computer Science, and this tutorial can only teach the basics.  If you find your needs require full inference in shader development, I’ve tried to make this a decent starting point; but by no means should you think this is a comprehensive guide to AI.</p>
+</div>
+<div class="paragraph">
+<p><strong>Path 3: ML Compiler</strong> - Use an ML compiler to lower your model to optimized kernels and a minimal runtime (often targeting Vulkan via SPIR‑V). This provides performance and portability beyond generic runtimes without requiring you to hand‑code Vulkan shaders.</p>
+</div>
+<div class="paragraph">
+<p>Why teach all three? Because someone familiar with the core concepts of the internals is better able to understand how to use the libraries and compilers in production. When you understand how convolutions map to GPU operations, how memory is managed, and where synchronization matters, you become better at debugging, optimization, decision making, and architecture design.</p>
+</div>
+<div class="paragraph">
+<p>The goal isn’t to make you choose a single path—it’s to give you the core understanding of all three, so you can choose the right tool for each situation and apply that understanding effectively.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_use_third_party_libraries"><a class="anchor" href="#_why_use_third_party_libraries"></a>Why Use Third-Party Libraries?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Production ML libraries (TensorFlow Lite, ONNX Runtime, PyTorch Mobile, DirectML) offer compelling advantages:</p>
+</div>
+<div class="paragraph">
+<p><strong>Battle-Tested Implementations</strong>: Thousands of person-years of engineering effort, deployed in millions of applications. They handle edge cases, numerical stability, platform quirks, and security issues.</p>
+</div>
+<div class="paragraph">
+<p><strong>Broad Operator Support</strong>: Hundreds of operations already implemented (convolutions, pooling, normalization, attention mechanisms, embeddings, etc.). Each operation is optimized for different input sizes, data types, and hardware.</p>
+</div>
+<div class="paragraph">
+<p><strong>Hardware Acceleration</strong>: Automatic use of specialized AI hardware—Apple Neural Engine, Qualcomm Hexagon DSP, NVIDIA Tensor Cores, AMD Matrix Cores, Intel AMX, and various NPUs. Production libraries leverage hardware that’s unavailable to Vulkan compute shaders alone.</p>
+</div>
+<div class="paragraph">
+<p><strong>Active Maintenance</strong>: Continuous updates for new operations, performance improvements, bug fixes, hardware support, and security patches. Vulkan applications benefit from ongoing improvements just by updating the library version.</p>
+</div>
+<div class="paragraph">
+<p><strong>Reduced Development Time</strong>: ML inference working in days or hours instead of months of implementation, debugging, and optimization.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_custom_vulkan_implementation_makes_sense"><a class="anchor" href="#_when_custom_vulkan_implementation_makes_sense"></a>When Custom Vulkan Implementation Makes Sense</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Despite these advantages, custom implementation is the right choice for specific scenarios:</p>
+</div>
+<div class="paragraph">
+<p><strong>Tight Graphics Integration</strong>: When ML features (upscaling, denoising, procedural generation) run every frame within your existing Vulkan rendering pipeline. Custom implementation eliminates data transfers and context switches between separate GPU contexts, saving milliseconds per frame.  Those features are usually quite small and simple networks so they’re at the scale where implementing them in compute shaders is an option.</p>
+</div>
+<div class="paragraph">
+<p><strong>Rendering AI Techniques</strong>: Gaussian splatting, neural rendering, and graphics-focused AI methods often use lightweight architectures with limited operation sets. Custom implementation provides aggressive optimization for frame-rate-critical techniques.</p>
+</div>
+<div class="paragraph">
+<p><strong>Embedded and Resource-Constrained Platforms</strong>: Specialized hardware that supports Vulkan but not standard ML frameworks. Custom implementation provides precise control over memory usage, binary size, and execution—essential for industrial devices, automotive systems, aerospace applications, or IoT devices.  Although, it must be said, that other solutions might fill these areas equally if not better, such as OpenCL or SyCL.  Sometimes you want graphics, and already have a Vulkan context in your embedded system.</p>
+</div>
+<div class="paragraph">
+<p><strong>Novel Model Architectures</strong>: Cutting-edge research models using operations not yet supported by standard frameworks. Custom implementation provides flexibility for recent papers or domain-specific operations.  Also, graphics research in neural rendering and procedural generation often requires custom implementations due to the unique nature of the operations.</p>
+</div>
+<div class="paragraph">
+<p><strong>Learning and Understanding</strong>: Even if you ultimately use production libraries, understanding ML inference at the Vulkan level makes you better at debugging, optimization, and architectural decisions.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_hybrid_approach"><a class="anchor" href="#_the_hybrid_approach"></a>The Hybrid Approach</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In practice, many applications use a hybrid approach: production libraries for most inference workloads, with custom Vulkan implementations for specific performance-critical or tightly-integrated components.</p>
+</div>
+<div class="paragraph">
+<p>For example, a game might use ONNX Runtime for complex AI behaviors (NPC decision-making, strategy planning, dialogue generation), custom Vulkan shaders for real-time upscaling and denoising, and TensorFlow Lite for mobile deployment of simpler models.</p>
+</div>
+<div class="paragraph">
+<p>This gives you the best of both worlds: the reliability and broad support of production libraries where they make sense, and the performance and integration benefits of custom implementation where they matter most.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_this_chapter_covers"><a class="anchor" href="#_what_this_chapter_covers"></a>What This Chapter Covers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter provides comprehensive coverage of integrating third-party ML libraries with Vulkan applications:</p>
+</div>
+<div class="sect2">
+<h3 id="_library_specific_chapters"><a class="anchor" href="#_library_specific_chapters"></a>Library-Specific Chapters</h3>
+<div class="paragraph">
+<p><strong><a href="02_onnx_runtime.html" class="xref page">ONNX Runtime</a></strong> - Microsoft’s framework-agnostic, cross-platform inference engine. Supports models from PyTorch, TensorFlow, and other frameworks. Recommends the <strong>WebGPU</strong> execution provider for generic cross-platform acceleration (utilizing <strong>Vulkan</strong> or <strong>DirectML</strong> natively), while supporting specialized providers like <strong>CUDA</strong> for hardware-specific optimizations.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="03_tensorflow_lite.html" class="xref page">TensorFlow Lite</a></strong> - Google’s mobile-focused library optimized for size, efficiency, and battery life. Excellent quantization support for model compression. Best choice when targeting mobile platforms (Android, iOS).</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="04_pytorch_mobile.html" class="xref page">PyTorch Mobile</a></strong> - Facebook’s mobile inference solution with tight PyTorch training workflow integration. Ideal when you’re already using PyTorch for training and want seamless training-to-deployment via TorchScript.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="05_directml.html" class="xref page">DirectML</a></strong> - Microsoft’s DirectX 12-based ML library for vendor-agnostic GPU acceleration on Windows. Works with NVIDIA, AMD, and Intel GPUs. Best used via ONNX Runtime’s DirectML execution provider.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integration_and_optimization_chapters"><a class="anchor" href="#_integration_and_optimization_chapters"></a>Integration and Optimization Chapters</h3>
+<div class="paragraph">
+<p><strong><a href="06_integration_patterns.html" class="xref page">Integration Patterns</a></strong> - Three fundamental approaches for bridging Vulkan and ML libraries: separate contexts (simple, CPU-mediated), shared resources (GPU memory sharing), and interleaved execution (unified command stream).</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="07_gpu_resource_sharing.html" class="xref page">GPU Resource Sharing</a></strong> - Technical implementation of zero-copy data transfer using Vulkan external memory extensions, platform-specific handle types, and cross-context synchronization primitives.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="08_data_transfer_optimization.html" class="xref page">Data Transfer Optimization</a></strong> - Techniques for minimizing transfer overhead, asynchronous transfer queues, memory mapping strategies, and batching for improved throughput.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="09_practical_examples.html" class="xref page">Practical Examples</a></strong> - Complete working examples for desktop, mobile, and real-time applications with source code, build instructions, and performance analysis.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="10_choosing_library.html" class="xref page">Choosing the Right Library</a></strong> - Systematic decision framework considering platform support, performance requirements, and integration complexity with recommendation matrices for different use cases.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_ml_compiler_chapters"><a class="anchor" href="#_ml_compiler_chapters"></a>ML Compiler Chapters</h3>
+<div class="paragraph">
+<p><strong><a href="11_ML_Compilers.html" class="xref page">ML Compilers Overview</a></strong> - What ML compilers are and when to use them.
+<strong><a href="12_iree.html" class="xref page">IREE</a></strong> - Vulkan‑centric compiler/runtime with AOT/JIT options and mobile/desktop focus.
+<strong><a href="13_apache_tvm.html" class="xref page">Apache TVM</a></strong> - End‑to‑end compiler stack with auto‑tuning and Vulkan/OpenCL backends.
+<strong><a href="14_mojo_max.html" class="xref page">Mojo / MAX</a></strong> - Modular’s compiler‑driven inference with developer‑friendly workflows.
+<strong><a href="15_openxla.html" class="xref page">OpenXLA</a></strong> - XLA/StableHLO ecosystem with multiple backends, including Vulkan via IREE.
+<strong><a href="16_choosing_compiler.html" class="xref page">Choosing the Right ML Compiler</a></strong> - Decision guidance across compilers and model formats (including NNEF considerations).</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_to_navigate_this_chapter"><a class="anchor" href="#_how_to_navigate_this_chapter"></a>How to Navigate This Chapter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter is designed to be both a tutorial and a reference. Here’s how to use it effectively:</p>
+</div>
+<div class="paragraph">
+<p><strong>If you’re new to ML library integration</strong>: Read sequentially through the library-specific chapters (02-05) to understand your options, then proceed to integration patterns (06-08) to learn implementation techniques.</p>
+</div>
+<div class="paragraph">
+<p><strong>If you know which library you need</strong>: Skip directly to that library’s chapter (e.g., if you’re targeting mobile, go straight to TensorFlow Lite). Then read the integration chapters (06-08) for implementation guidance.</p>
+</div>
+<div class="paragraph">
+<p><strong>If you’re optimizing an existing integration</strong>: Focus on chapters 07-08 (GPU Resource Sharing and Data Transfer Optimization) for advanced techniques.</p>
+</div>
+<div class="paragraph">
+<p><strong>If you’re deciding between libraries</strong>: Start with chapter 10 (Choosing the Right Library) for a systematic decision framework, then read the relevant library chapters.</p>
+</div>
+<div class="paragraph">
+<p><strong>If you only care about one platform</strong>: You can skip libraries that don’t support your platform. For example, if you’re only targeting Windows desktop, you can skip PyTorch Mobile and focus on ONNX Runtime with DirectML.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_prerequisites"><a class="anchor" href="#_prerequisites"></a>Prerequisites</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter assumes you’re comfortable with:</p>
+</div>
+<div class="paragraph">
+<p><strong>Vulkan Fundamentals</strong>: You should understand Vulkan memory management, command buffers, synchronization primitives (barriers, semaphores, fences), and compute pipelines. If you need a refresher, revisit the main Vulkan tutorial.</p>
+</div>
+<div class="paragraph">
+<p><strong>ML Inference Basics</strong>: You should understand what neural network inference is, how data flows through a network, and basic concepts like tensors, layers, and operations. The previous chapter (ML Inference Pipeline) provides this foundation.</p>
+</div>
+<div class="paragraph">
+<p>*C/C Programming*: The examples use C with modern features (C++17/20). You should be comfortable with RAII, smart pointers, and basic template usage.</p>
+</div>
+<div class="paragraph">
+<p><strong>Build Systems</strong>: Examples use CMake. You should know how to configure and build CMake projects.</p>
+</div>
+<div class="paragraph">
+<p>You don’t need prior experience with the ML libraries we’ll cover—we’ll introduce each one from scratch.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_a_note_on_practicality"><a class="anchor" href="#_a_note_on_practicality"></a>A Note on Practicality</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter is the most immediately practical in the entire tutorial series. While the rest of the series teaches you the fundamentals of how ML inference works at a low level, this chapter shows you how to actually deploy ML models in production applications today.</p>
+</div>
+<div class="paragraph">
+<p>For most readers, this chapter will be directly applicable to your projects. You’ll learn patterns and techniques you can use immediately. The later chapters on building custom inference engines are valuable for understanding and for specialized use cases, but this chapter is where theory meets practice for the majority of applications.</p>
+</div>
+<div class="paragraph">
+<p>That said, don’t skip the later chapters even if you plan to use production libraries. Understanding how inference works under the hood—what operations are expensive, how memory is managed, where synchronization is needed—makes you much more effective at using and optimizing library-based solutions.</p>
+</div>
+<div class="paragraph">
+<p>Let’s begin by examining the major ML inference libraries and understanding what each one offers.</p>
+</div>
+<div class="paragraph">
+<p><a href="../ML_Inference_Pipeline/07_mental_model_gpu_execution.html" class="xref page">Previous: Mental Model: GPU Execution</a> | <a href="02_onnx_runtime.html" class="xref page">Next: ONNX Runtime</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,77 @@
+@@ b001
+Xcode 与 Apple Silicon
+
+@@ b002
+简介
+
+@@ b003
+Apple 平台上的 Vulkan 总要经过一层转换层（translation layer），因为 Apple 原生并不支持 Vulkan。可选方案有两个：**MoltenVK** 和 **KosmicKrisp**，两者的取舍各不相同。**KosmicKrisp** 是一个基于 Mesa、专为 Apple Silicon 打造的实现，用 Metal 4 来支持现代 Vulkan（最高到 1.4）；它目前面向 macOS 26+，并正在向 iOS（A14+）扩展。**MoltenVK** 是更老、兼容面更广的桥接层，从 Intel Mac 到最新的 iPhone 和 iPad 都支持，对于需要覆盖大量设备的生产应用来说，通常是更稳妥的选择。
+
+@@ b004
+AI 助手在这里的主要用处，是帮你管理两者之间的差异，并在需要切换时协助迁移工作。
+
+@@ b005
+AI 真正能帮上忙的地方：迁移与打包
+
+@@ b006
+Apple Vulkan 开发里繁琐的部分，通常是为支持这两座桥所需的条件编译和单独的构建目标，而不是图形逻辑本身。这里适合把活交给 AI：把约束说清楚（例如“iOS 目标出于兼容性需要 MoltenVK，但为 A14+ 保留一条实验性的 KosmicKrisp 路径”），让助手起草构建配置和创建表面（surface）的代码（用 `vkCreateMacOSSurfaceMVK` 还是 `vkCreateIOSSurfaceMVK`，或它们在 KosmicKrisp 里的对应函数），然后由你来审查——这正是那种重复性强、规格明确的结构调整，检查起来容易，手工做却容易出错。
+
+@@ b007
+Xcode 26 的原生与智能体式工具
+
+@@ b008
+Xcode 26 内置了**预测式代码补全（Predictive Code Completion）**和 **Swift Assist**，它们是面向 Swift 和 Apple 特有代码的设备端模型。这些工具对 Vulkan 项目里 Swift/SwiftUI 那一侧很有用——例如，重构使用 `VK_EXT_scalar_block_layout` 的计算着色器数据结构，让它在 M4 Max 上获得更好的缓存表现。
+
+@@ b009
+至于更大的、跨文件的工作——跨平台重构、编译-修复循环——仍然值得在 Xcode 内置工具之外搭配使用 **Goose** 这样的外部智能体（agent），而不是用它们取而代之。Xcode 负责内层循环（Swift 代码补全、它自带的 Instruments 性能分析器），外部智能体负责外层循环。
+
+@@ b010
+搭建工作流
+
+@@ b011
+第 1 步：用 Swift Assist 做 Swift/C++ 桥接
+
+@@ b013
+第 2 步：用 Goose 做跨平台重构
+
+@@ b015
+第 3 步：通过 Ollama 进行本地推理
+
+@@ b016
+Apple Silicon 的统一内存（unified memory）意味着本地模型能用的内存比在典型独立显卡上多得多。像 **Qwen 3-Coder** 这样的 30B 模型，可以在配备 48GB 以上可用内存的 M 系列 Max/Ultra 芯片上本地运行。
+
+@@ b018
+第 4 步：为入门级硬件准备更小的模型
+
+@@ b019
+在只有 16GB 或 24GB 内存的入门款 M3 或 M4 上，30B 模型很可能带不动。**Mistral-Nemo（12B）**或 **Llama 4（17B）**能在 Apple 的神经网络引擎（Neural Engine）上高效运行，并给你的 Vulkan 帧缓冲区和纹理流送留出更多内存。
+
+@@ b020
+为什么统一内存对本地推理很重要
+
+@@ b021
+在典型的 PC 上，本地模型只能用你显卡的那点显存。而在 Mac 上，模型和操作系统共享同一个内存池，所以一台 64GB 内存的机器可以把大部分内存交给本地模型——你可以本地跑一个 30B 模型，同时给大型纹理数组留出余量，这在 12–16GB 显存的独立显卡上要难得多。Apple 的 **MLX** 框架能让模型专门在神经网络引擎上高效运行，在这方面也有帮助。
+
+@@ b022
+权衡
+
+@@ b023
+**在 Xcode 的原生 AI 和外部智能体之间交接**是主要的摩擦点——没有一个工具能同时覆盖 Swift 一侧和繁重的 Vulkan 重构。常见的变通办法是使用基于终端的智能体（Aider），或者让与 Xcode 并行运行的 Goose 触发器来干活。
+
+@@ b024
+**它能帮上忙的地方：着色器转换错误。**当 MoltenVK 或 KosmicKrisp 无法把 SPIR-V 转换成 Metal 时，产生的错误信息单看很难弄明白。把日志连同 Vulkan 规范和 MSL（Metal 着色语言）两方面的上下文一起喂给模型，是缩小范围、找出哪条 SPIR-V 指令出了问题、以及该如何调整 GLSL/Slang 源码的合理办法。KosmicKrisp 用户还可以设置 `MESA_KK_DEBUG=msl`，直接查看生成的 MSL，配合 AI 的解释一起分析。
+
+@@ b025
+继续之前
+
+@@ b026
+本教程其余部分假设的 Apple 环境是：用 Xcode 26 的原生代码补全处理 Swift/C++ 桥接，用 Goose 这样的智能体（由 Claude 4.6 这类云端模型驱动）做跨文件重构，再通过 Ollama/MLX 用本地模型快速迭代。这些都就位之后，继续阅读[Goose 与本地智能](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent.html)，完成智能体和本地推理的设置。
+
+@@ b027
+小结
+
+@@ b028
+Apple 上的 Vulkan 开发意味着跨两层工作——Swift/Metal 和 Vulkan/C++——而 AI 助手最大的用处，就是别让 MoltenVK 和 KosmicKrisp 之间的样板代码和转换层差异吃掉你的时间，无论你追求的是广泛兼容，还是 KosmicKrisp 更新的特性集。
+
+@@ b029
+[上一页：环境简介](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/01_introduction.html) \| [下一页：Goose 原生智能体](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent.html)

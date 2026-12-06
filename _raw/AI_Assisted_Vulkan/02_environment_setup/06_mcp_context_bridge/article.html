@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Context Bridge: Model Context Protocol (MCP) :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Context Bridge: Model Context Protocol (MCP)</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_why_this_matters_in_practice">Why this matters in practice</a></li><li data-level="1"><a href="#_the_mcp_vulkan_server">The mcp-Vulkan server</a><ul><li data-level="2"><a href="#_building_the_server">Building the server</a></li><li data-level="2"><a href="#_connecting_mcp_vulkan_to_goose">Connecting mcp-Vulkan to Goose</a></li><li data-level="2"><a href="#_connecting_mcp_vulkan_to_your_ide">Connecting mcp-Vulkan to your IDE</a></li></ul></li><li data-level="1"><a href="#_tradeoffs">Tradeoffs</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Even a strong model like <strong>Qwen 3-Coder</strong> has a hard limit: its training data has a cutoff date. It can’t know about a Vulkan extension released after that date, it can’t see your local filesystem, and it has no way of knowing your GPU’s <code>maxSamplerAnisotropy</code> limit unless something tells it. The <strong>Model Context Protocol (MCP)</strong> is an open standard for letting an AI query that kind of ground truth — your local environment, or an external data source like the Vulkan registry — instead of guessing from memorized training data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_this_matters_in_practice"><a class="anchor" href="#_why_this_matters_in_practice"></a>Why this matters in practice</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Ask a generic model "how do I implement a mesh shader for our <code>Renderer</code> class?" and, if its defaults assume Vulkan 1.0, it may not even recognize what a mesh shader is. With MCP, an assistant pointed at the <strong>mcp-Vulkan</strong> server can query the actual registry and pick up newer features — mesh shaders, ray tracing, descriptor buffers — that aren’t reliably in its training data. The Vulkan MCP server also serves samples, guide entries, man pages, and other reference material, so the assistant isn’t limited to whatever subset of the ecosystem it happened to see during training.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_mcp_vulkan_server"><a class="anchor" href="#_the_mcp_vulkan_server"></a>The mcp-Vulkan server</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>mcp-Vulkan</strong> is an open-source MCP server that exposes tools for searching Vulkan documentation and pulling specific topics from the current spec.</p>
+</div>
+<div class="paragraph">
+<p>A common failure mode without it: an assistant suggests a deprecated call like <code>vkCreateDescriptorPool</code> without the <code>pNext</code> structures a modern feature needs. With mcp-Vulkan connected, you can ask it to set its context to a specific Vulkan version ("Vulkan 1.3, then list the extensions that are core in that version") and get an answer grounded in that version’s actual spec rather than an average across versions.</p>
+</div>
+<div class="sect2">
+<h3 id="_building_the_server"><a class="anchor" href="#_building_the_server"></a>Building the server</h3>
+<div class="paragraph">
+<p>If you haven’t built it yet, see <a href="01_introduction.html#_first_step_building_the_vulkan_mcp_server" class="xref page">First Step: Building the Vulkan MCP Server</a>. That covers cloning the repo and running <code>npm install &amp;&amp; npm run build</code> in <code>mcp-Vulkan/vulkan/</code>.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_connecting_mcp_vulkan_to_goose"><a class="anchor" href="#_connecting_mcp_vulkan_to_goose"></a>Connecting mcp-Vulkan to Goose</h3>
+<div class="paragraph">
+<p>Register the server as a Goose extension by editing its config file — <code>~/.config/goose/config.yaml</code> on macOS/Linux, or <code>%APPDATA%\goose\config.yaml</code> (typically <code>C:\Users\&lt;YourUser&gt;\AppData\Roaming\goose\config.yaml</code>) on Windows.</p>
+</div>
+<div class="paragraph">
+<p>Add this under <code>extensions:</code>, replacing <code>/path/to/</code> with the actual path (<code>pwd</code> inside the <code>mcp-Vulkan</code> directory):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml"><span class="hljs-attr">extensions:</span>
+  <span class="hljs-attr">vulkan:</span>
+    <span class="hljs-attr">type:</span> <span class="hljs-string">stdio</span>
+    <span class="hljs-attr">cmd:</span> <span class="hljs-string">node</span>
+    <span class="hljs-attr">args:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-string">/path/to/mcp-Vulkan/vulkan/build/index.js</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">yaml</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy YAML code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Restart your Goose session (<code>goose session</code>) and confirm the connection by asking "list the tools you have available" — you should see <code>search-vulkan-docs</code> and <code>get-vulkan-topic</code>.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_connecting_mcp_vulkan_to_your_ide"><a class="anchor" href="#_connecting_mcp_vulkan_to_your_ide"></a>Connecting mcp-Vulkan to your IDE</h3>
+<div class="paragraph">
+<p>The same server can be registered directly in your IDE instead of (or in addition to) Goose. <strong>JetBrains CLion</strong> and <strong>Android Studio</strong> users add it through the AI Assistant’s MCP Servers panel; <strong>Visual Studio</strong> and <strong>VS Code</strong> users can register it via the <strong>Continue</strong> or <strong>Copilot</strong> extensions. See the platform-specific chapters earlier in this section for the exact steps.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tradeoffs"><a class="anchor" href="#_tradeoffs"></a>Tradeoffs</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Filesystem access is a real permission grant, not a formality.</strong> The first time you enable an MCP tool with filesystem access, your IDE or agent will ask which directory to allow. Scope it to your project folder — don’t grant access to your home directory or anything outside the project.</p>
+</div>
+<div class="paragraph">
+<p><strong>Where it helps: consistency with existing code.</strong> Because the model can pull in your engine’s own history through MCP, you can ask it to design something like a new post-processing pass "matching the style and memory management of the existing shadow pass." It will actually read the shadow pass implementation rather than generating something generic — the result still needs review, but it starts from your codebase’s conventions rather than a default template.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>MCP is what turns a model from something that answers from memory into something that can check its answers against the current spec and your own codebase. That’s the last piece of the environment setup covered in this section.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="../03_model_selection_specialization/01_introduction.html" class="xref page">Model Selection &amp; Specialization</a>, where we look at picking a model for this setup.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_goose_native_agent.html" class="xref page">Previous: Goose &amp; Local Intelligence</a> | <a href="../03_model_selection_specialization/01_introduction.html" class="xref page">Next: Model Selection &amp; Specialization</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

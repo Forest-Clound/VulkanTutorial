@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_enhancing_the_post_processing_chain">Enhancing the Post-Processing Chain</a></li><li data-level="1"><a href="#_slang_warp_shader_integration">Slang Warp Shader Integration</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The addition of <strong>Warp and Blend</strong> capabilities allows our <code>simple_game_engine</code> to handle geometric distortion and multi-projector blending in <code>renderer_rendering.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enhancing_the_post_processing_chain"><a class="anchor" href="#_enhancing_the_post_processing_chain"></a>Enhancing the Post-Processing Chain</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we introduce a compute-based "Warp" pass that runs after the main scene rendering is complete.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ... Main Scene Pass (Raster) ...</span>
+
+    <span class="hljs-comment">// NEW: Post-Process Warp Pass (Compute)</span>
+    <span class="hljs-comment">// This kernel maps our rectilinear render target to a warped swapchain image</span>
+    <span class="hljs-keyword">auto</span>&amp; cmd = commandBuffers[currentFrame];
+
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *warpPipeline);
+
+    <span class="hljs-comment">// Bind the Rectilinear Input (Descriptor Set 0)</span>
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *warpPipelineLayout, <span class="hljs-number">0</span>, *rectilinearSets[currentFrame], <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-comment">// Bind the Warp Map LUT (Descriptor Set 1)</span>
+    cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *warpPipelineLayout, <span class="hljs-number">1</span>, *warpMapSets, <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-comment">// Dispatch the warp compute kernel</span>
+    <span class="hljs-keyword">uint32_t</span> groupCountX = (swapChainExtent.width + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+    <span class="hljs-keyword">uint32_t</span> groupCountY = (swapChainExtent.height + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+    cmd.dispatch(groupCountX, groupCountY, <span class="hljs-number">1</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_slang_warp_shader_integration"><a class="anchor" href="#_slang_warp_shader_integration"></a>Slang Warp Shader Integration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our <code>warp.slang</code> shader, we use the Warp Map LUT to calculate the distorted texture coordinates.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// warp.slang</span>
+<span class="hljs-type">Texture2D</span>&lt;<span class="hljs-type">float3</span>&gt; inputTexture : <span class="hljs-keyword">register</span>(t0);
+<span class="hljs-type">Texture2D</span>&lt;<span class="hljs-type">float2</span>&gt; warpMap : <span class="hljs-keyword">register</span>(t1); <span class="hljs-comment">// The LUT</span>
+<span class="hljs-type">RWTexture2D</span>&lt;<span class="hljs-type">float4</span>&gt; outputSwapchain : <span class="hljs-keyword">register</span>(u0);
+
+<span class="hljs-meta">[shader("compute")]</span>
+<span class="hljs-meta">[numthreads(16, 16, 1)]</span>
+<span class="hljs-keyword">void</span> computeMain(<span class="hljs-type">uint3</span> threadID : <span class="hljs-built_in">SV_DispatchThreadID</span>) {
+    <span class="hljs-comment">// 1. Sample the Warp Map to get the distorted coordinate</span>
+    <span class="hljs-type">float2</span> distortedUV = warpMap.SampleLevel(sampler, <span class="hljs-type">float2</span>(threadID.xy) / screenRes, <span class="hljs-number">0</span>);
+
+    <span class="hljs-comment">// 2. Sample the main scene render target</span>
+    <span class="hljs-type">float3</span> color = inputTexture.SampleLevel(sampler, distortedUV, <span class="hljs-number">0</span>);
+
+    <span class="hljs-comment">// 3. Apply Edge Blending (alpha ramp) if needed</span>
+    color *= calculateEdgeBlend(threadID.xy);
+
+    outputSwapchain<span class="hljs-meta">[threadID.xy]</span> = <span class="hljs-type">float4</span>(color, <span class="hljs-number">1.0</span>);
+}
+
+<span class="hljs-comment">// Edge Blending Helper: Multi-projector luminosity matching</span>
+<span class="hljs-type">float3</span> calculateEdgeBlend(<span class="hljs-type">uint2</span> pos) {
+    <span class="hljs-comment">// Simple 10% overlap ramp for the left-edge of a projector</span>
+    <span class="hljs-type">float</span> overlapWidth = screenRes.x * <span class="hljs-number">0.1f</span>;
+    <span class="hljs-type">float</span> alpha = <span class="hljs-built_in">clamp</span>(<span class="hljs-type">float</span>(pos.x) / overlapWidth, <span class="hljs-number">0.0</span>, <span class="hljs-number">1.0</span>);
+    <span class="hljs-keyword">return</span> <span class="hljs-type">float3</span>(alpha, alpha, alpha);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Proper warping and blending are what make a CAVE room feel like a unified environment. By handling distortion in the engine’s compute-based post-processing chain, we can support a wide variety of hardware—from curved screens to custom headsets—without changing our core rasterization logic. Because our engine already has a modular <code>Renderer</code>, adding this compute pass is a natural extension of our existing frame loop.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_post_process_warping.html" class="xref page">Previous</a> | <a href="../14_LightField_Theory/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

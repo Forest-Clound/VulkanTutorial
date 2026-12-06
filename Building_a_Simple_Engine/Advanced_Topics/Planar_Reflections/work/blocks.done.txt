@@ -1,0 +1,107 @@
+b001 h1       L10    | Planar Reflections in Our Engine
+b002 p        L12    | You’ve probably noticed shiny floors and windows in real‑world scenes. In games, we often fake that look. In this engine we chose a practical, reliable technique: planar reflections. This page explains what they are, why we use them, how they’re implemented, and when you might want something else.
+b003 h2       L14    | What are planar reflections?
+b004 p        L16    | Planar reflections render a mirror image of the scene across a single plane (e.g., a flat floor or a window). Think of it as a “mirror camera” that looks into the scene from the other side of the reflective surface. We render that mirrored view into a texture, then sample that texture when drawing glass (or any reflective planar surface).
+b005 p        L18    | Planar reflections work great for:
+b006 li       L20    | Flat mirrors, calm water, polished floors, glass panes.
+b007 li       L21    | Scenes where you need stable, high‑quality reflections without heavy noise or temporal instability.
+b008 p        L23    | They are not ideal for:
+b009 li       L25    | Curved/rough surfaces that need glossy, view‑dependent blurs everywhere.
+b010 li       L26    | Arbitrary reflection directions (e.g., metals with complex micro‑geometry).
+b011 h2       L28    | Why we chose planar reflections for the sample
+b012 p        L30    | We want a reflection method that is:
+b013 li       L32    | Easy to understand (one extra pass, one extra texture).
+b014 li       L33    | Deterministic and stable (no “sparkles” or temporal accumulation headaches).
+b015 li       L34    | Practical for a single dominant reflector (glass, floor) in a forward renderer.
+b016 p        L36    | Planar reflections deliver all three. They also scale well across GPUs without requiring ray tracing hardware.
+b017 h2       L38    | How it works in our engine
+b018 p        L40    | We add one small pass and one small blend in the main pass:
+b019 li       L42    | Mirror pass (off‑screen)
+b020 li       L43    | Compute a mirrored view matrix by reflecting the camera across a plane (e.g., Y=0 for a ground plane).
+b021 li       L44    | Render the opaque scene with face culling disabled (or adjusted) into a reflection color+depth target.
+b022 li       L45    | Synchronize the reflection image for sampling in the next pass.
+b023 li       L46    | Main pass (normal camera)
+b024 li       L47    | Draw opaque + transparent objects as usual.
+b025 li       L48    | When drawing glass, sample the reflection texture and blend it with glass shading using Fresnel + roughness + a user‑controlled “reflection intensity”.
+b026 p        L50    | That’s it. No special render graph magic, no ray queries, no temporal accumulation.
+b027 h2       L52    | Where to look in the code
+b028 li       L54    | Mirror camera math, reflection pass, and pass ordering:
+b029 li       L55    | `renderer_rendering.cpp`
+b030 li       L56    | Reflection render targets and pipeline setup:
+b031 li       L57    | `renderer_pipelines.cpp`
+b032 li       L58    | Reflection sampling + glass shading:
+b033 li       L59    | `shaders/pbr.slang`
+b034 li       L60    | `shaders/pbr_utils.slang`
+b035 li       L61    | Reflection binding and per-frame safe-point updates:
+b036 li       L62    | `renderer_rendering.cpp` (reflection descriptor refresh)
+b037 h2       L64    | The mirror math (short and sweet)
+b038 p        L66    | You define a plane in world space: `ax + by + cz + d = 0`.
+b039 p        L68    | From that plane you build a reflection matrix `R`. Apply `R` to the regular camera view to get the mirrored view. In practice you’ll also flip culling or set `cullMode = none` for the mirrored pass because the winding order changes under reflection.
+b040 p        L70    | We also pass the plane to shaders for optional clipping:
+b041 li       L72    | A simple dot(product) with world position lets us discard fragments “behind” the plane in the mirror pass.
+b042 h2       L74    | The rendering steps in detail
+b043 p        L76    | Mirror pass:
+b044 li       L78    | Create a reflection color image (format matches your main pass needs; we pick a color format that the composite/glass pass can sample easily) and a reflection depth image.
+b045 li       L79    | Before rendering: transition the reflection color image from `SHADER_READ_ONLY_OPTIMAL` to `COLOR_ATTACHMENT_OPTIMAL` using Synchronization 2 (`vkCmdPipelineBarrier2`). Do the same for depth to `DEPTH_ATTACHMENT_OPTIMAL`.
+b046 li       L80    | Begin dynamic rendering, bind the PBR pipeline for opaque objects, and disable culling (or flip front faces).
+b047 li       L81    | Render opaque meshes. You can add a clip test against the plane if needed.
+b048 li       L82    | End rendering. Transition the reflection color image to `SHADER_READ_ONLY_OPTIMAL` for sampling in the main pass.
+b049 p        L84    | Main pass:
+b050 li       L86    | Render opaque as usual (we use an off‑screen buffer to do tone‑mapped composite later).
+b051 li       L87    | Transparent pass: when drawing glass, sample the reflection texture and blend:
+b052 li       L88    | Use Fresnel (stronger at grazing angles) and reduce with roughness.
+b053 li       L89    | Multiply by a small “reflection intensity” you can tune in the UI.
+b054 h2       L91    | Synchronization and barriers (what matters)
+b055 p        L93    | We keep it simple with Vulkan Synchronization 2:
+b056 li       L95    | Do not change image layouts inside an active dynamic render pass. End it first.
+b057 li       L96    | Use `vkCmdPipelineBarrier2` with: correct source/destination stage masks, access masks, and old/new layouts.
+b058 li       L97    | Reflection color: `SHADER_READ_ONLY_OPTIMAL → COLOR_ATTACHMENT_OPTIMAL` before mirror pass; back to `SHADER_READ_ONLY_OPTIMAL` after.
+b059 li       L98    | Swapchain image: transition to `COLOR_ATTACHMENT_OPTIMAL` for composite/transparent; transition to `PRESENT_SRC_KHR` only after ending the last rendering pass.
+b060 h2       L100   | Descriptors: where is the reflection bound?
+b061 li       L102   | We reserve binding 10 in the PBR set for the reflection sampler.
+b062 li       L103   | At the per‑frame “safe point” (when previous frame’s work is done), we refresh binding 10 for the current frame to point to the reflection image from the previous frame.
+b063 li       L104   | The glass shader checks a UBO flag (`reflectionEnabled`) and samples only when a valid reflection image exists.
+b064 h2       L106   | Glass blending: an approachable model
+b065 p        L108   | Glass is mostly transmission, but we want vivid, plausible reflections. We use:
+b066 li       L110   | Fresnel term (Schlick): stronger reflections at grazing angles.
+b067 li       L111   | Roughness factor: more roughness → weaker, blurrier reflections (we keep it simple here and just dim the strength).
+b068 li       L112   | Reflection intensity slider: exposed in the UI so you can tune visibility in seconds.
+b069 p        L114   | This is not a full physical spectral model, and that’s fine. It’s readable and produces convincing results.
+b070 h2       L116   | Alternatives and when to choose them
+b071 p        L118   | **Screen‑space reflections (SSR)**
+b072 li       L120   | Works without extra passes; uses existing color/depth from your frame.
+b073 li       L121   | Great for puddles and local effects, but can miss off‑screen objects and suffers from temporal instability.
+b074 li       L122   | Choose SSR if you want quick reflections everywhere and can accept occasional artifacts.
+b075 p        L124   | **Environment maps / cube maps / reflection probes**
+b076 li       L126   | Very fast; precomputed.
+b077 li       L127   | Not view‑accurate for nearby objects; best for distant glossy reflections.
+b078 li       L128   | Choose probes for general ambient reflections or when the surface isn’t a perfect mirror.
+b079 p        L130   | **Ray tracing (hardware) / hybrid approaches**
+b080 li       L132   | Very accurate; supports complex reflections.
+b081 li       L133   | Requires hardware and advanced denoising; more code and performance cost.
+b082 li       L134   | Choose RT if you target high‑end GPUs and want “it just looks right” reflections everywhere.
+b083 p        L136   | **Planar reflections (this sample)**
+b084 li       L138   | A single extra pass, deterministic and stable.
+b085 li       L139   | Perfect for one or a few large planar reflectors (floor, windows, calm water).
+b086 li       L140   | Choose this when you want high‑quality mirrors for specific surfaces without adopting ray tracing.
+b087 h2       L142   | Performance tips
+b088 li       L144   | Render the mirror pass at a lower resolution (we provide a resolution scale slider).
+b089 li       L145   | Cull aggressively (our CPU frustum culling works for both camera and mirrored camera).
+b090 li       L146   | Disable the mirror pass when the reflective surface isn’t visible.
+b091 li       L147   | Consider blurring the reflection sample for rough surfaces if you want softer looks.
+b092 h2       L149   | Troubleshooting
+b093 p        L151   | **“Reflections appear too weak”**
+b094 li       L153   | Increase the Reflection intensity slider and/or reduce roughness.
+b095 h2       L155   | Future work ideas
+b096 p        L157   | If you want to push planar reflections further:
+b097 li       L159   | Add a roughness-aware blur of the reflection texture (mip chain or separable blur).
+b098 li       L160   | Add multiple reflection planes (useful for multi-floor scenes).
+b099 li       L161   | Add a screen-space fallback (SSR) and blend with planar where valid.
+b100 li       L162   | Add selective ray query reflections for non-planar surfaces (hybrid approach).
+b101 h2       L164   | What to read next
+b102 p        L166   | If you’re curious about the rest of this sample:
+b103 li       L168   | [Synchronization and Streaming](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Synchronization_and_Streaming.html)
+b104 li       L169   | [Forward+ Rendering](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/ForwardPlus_Rendering.html)
+b105 li       L170   | [Descriptor Indexing and Stable Descriptor Updates](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Descriptor_Indexing_UpdateAfterBind.html)
+b106 li       L171   | [Rendering Pipeline Overview](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Rendering_Pipeline_Overview.html)
+b107 p        L173   | Enjoy experimenting. This approach is intentionally straightforward so you can focus on learning Vulkan’s moving parts without getting lost in a maze of techniques.

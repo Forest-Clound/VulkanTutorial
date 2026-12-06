@@ -1,0 +1,77 @@
+b001 h1       L10    | Descriptor pool and sets
+b002 h2       L12    | Introduction
+b003 p        L14    | The descriptor set layout from the previous chapter describes the type of descriptors that can be bound. In this chapter we’re going to create a descriptor set for each `vk::raii::Buffer` resource to bind it to the uniform buffer descriptor.
+b004 h2       L16    | Descriptor pool
+b005 p        L18    | Descriptor sets can’t be created directly, they must be allocated from a pool like command buffers. The equivalent for descriptor sets is unsurprisingly called a *descriptor pool*. We’ll write a new function `createDescriptorPool` to set it up.
+b006 code cpp      L21    (13 lines, kept as is)
+b007 p        L36    | We first need to describe which descriptor types our descriptor sets are going to contain and how many of them, using `vk::DescriptorPoolSize` structures.
+b008 code cpp      L39    (1 lines, kept as is)
+b009 p        L42    | We will allocate one of these descriptors for every frame. This pool size structure is referenced by the main `vk::DescriptorPoolCreateInfo`:
+b010 code cpp      L45    (1 lines, kept as is)
+b011 p        L48    | Aside from the maximum number of individual descriptors that are available, we also need to specify the maximum number of descriptor sets that may be allocated.
+b012 p        L50    | The structure has an optional flag similar to command pools that determines if individual descriptor sets can be freed or not. As the `vk::raii::DescriptorSets` destroy the underlying `vk::DescriptorSet` on destruction we need to set it to `vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet` to allow that.
+b013 code cpp      L53    (5 lines, kept as is)
+b014 p        L60    | Add a new class member to store the handle of the descriptor pool and call the `vk::raii::DescriptorPool` constructor to create it.
+b015 h2       L62    | Descriptor set
+b016 p        L64    | We can now allocate the descriptor sets themselves. Add a `createDescriptorSets` function for that purpose:
+b017 code cpp      L67    (13 lines, kept as is)
+b018 p        L82    | A descriptor set allocation is described with a `vk::DescriptorSetAllocateInfo` struct. You need to specify the descriptor pool to allocate from, the number of descriptor sets to allocate, and the descriptor set layout to base them on:
+b019 code cpp      L85    (4 lines, kept as is)
+b020 p        L91    | In our case, we will create one descriptor set for each frame in flight, all with the same layout. Unfortunately, we do need all the copies of the layout because the next function expects an array matching the number of sets.
+b021 p        L93    | Add a class member to hold the descriptor set handles and allocate them with `vk::raii::Device::allocateDescriptorSets`:
+b022 code cpp      L96    (6 lines, kept as is)
+b023 p        L104   | The descriptor sets have been allocated now, but the descriptors within still need to be configured. We’ll now add a loop to populate every descriptor:
+b024 code cpp      L107   (3 lines, kept as is)
+b025 p        L112   | Descriptors that refer to buffers, like our uniform buffer descriptor, are configured with a `vk::DescriptorBufferInfo` struct. This structure specifies the buffer and the region within it that contains the data for the descriptor.
+b026 code cpp      L115   (4 lines, kept as is)
+b027 p        L121   | If you’re overwriting the whole buffer, like we are in this case, then it is also possible to use the `vk::WholeSize` value for the range. The configuration of descriptors is updated using the `vk::raii::Device::updateDescriptorSets` function, which takes an array of `vk::WriteDescriptorSet` structs as parameter.
+b028 code cpp      L124   (7 lines, kept as is)
+b029 p        L133   | The first two fields specify the descriptor set to update and the binding. We gave our uniform buffer binding index `0`. Remember that descriptors can be arrays, so we also need to specify the first index in the array that we want to update. We’re not using an array, so the index is simply `0`.
+b030 p        L135   | We need to specify the type of descriptor again. It’s possible to update multiple descriptors at once in an array, starting at index `dstArrayElement`. The `descriptorCount` field specifies how many array elements you want to update.
+b031 p        L137   | The last field references an array with `descriptorCount` structs that actually configure the descriptors. It depends on the type of descriptor which one of the three you actually need to use. The `pBufferInfo` field is used for descriptors that refer to buffer data. There are additional elements in this struct, that are not used in this sample: `pImageInfo` is used for descriptors that refer to image data, and `pTexelBufferView` is used for descriptors that refer to buffer views. Our descriptor is based on buffers, so we’re just using `pBufferInfo`.
+b032 code cpp      L140   (1 lines, kept as is)
+b033 p        L143   | The updates are applied using `vk::raii::Device::updateDescriptorSets`. It accepts two arrays as parameters: an array of `vk::WriteDescriptorSet` and an array of `vk::CopyDescriptorSet`. The latter can be used to copy descriptors to each other, as its name implies.
+b034 h2       L145   | Using descriptor sets
+b035 p        L147   | We now need to update the `recordCommandBuffer` function to actually bind the right descriptor set for each frame to the descriptors in the shader with `vk::raii::CommandBuffer::bindDescriptorSets`. This needs to be done before the `vk::raii::CommandBuffer::drawIndexed` call:
+b036 code cpp      L150   (2 lines, kept as is)
+b037 p        L154   | Unlike vertex and index buffers, descriptor sets are not unique to graphics pipelines. Therefore, we need to specify if we want to bind descriptor sets to the graphics or compute pipeline. The next parameter is the layout that the descriptors are based on. The next two parameters specify the index of the first descriptor set, and the array of sets to bind. We’ll get back to this in a moment. The last parameter specifies an array of offsets that are used for dynamic descriptors. We’ll look at these in a future chapter.
+b038 p        L156   | If you run your program now, then you’ll notice that unfortunately nothing is visible. The problem is that because of the Y-flip we did in the projection matrix, the vertices are now being drawn in counter-clockwise order instead of clockwise order. This causes backface culling to kick in and prevents any geometry from being drawn. Go to the `createGraphicsPipeline` function and modify the `frontFace` in `vk::PipelineRasterizationStateCreateInfo` to correct this:
+b039 code cpp      L159   (7 lines, kept as is)
+b040 p        L168   | Run your program again, and you should now see the following:
+b041 figure   L170   | spinning quad
+b042 p        L172   | The rectangle has changed into a square because the projection matrix now corrects for aspect ratio. The `updateUniformBuffer` takes care of screen resizing, so we don’t need to recreate the descriptor set in `recreateSwapChain`.
+b043 h2       L174   | Alignment requirements
+b044 p        L176   | One thing we’ve glossed over so far is how exactly the data in the C++ structure should match with the uniform definition in the shader. It seems obvious enough to simply use the same types in both:
+b045 code cpp      L179   (14 lines, kept as is)
+b046 p        L195   | However, that’s not all there is to it. For example, try modifying the struct and shader to look like this:
+b047 code cpp      L198   (15 lines, kept as is)
+b048 p        L215   | Recompile your shader and your program and run it, and you’ll find that the colorful square you worked so far has disappeared! That’s because we haven’t taken into account the *alignment requirements*.
+b049 p        L217   | Vulkan expects the data in your structure to be aligned in memory in a specific way, for example:
+b050 li       L219   | Scalars have to be aligned by N (= 4 bytes given 32-bit floats).
+b051 li       L220   | A `float2` must be aligned by 2N (= 8 bytes)
+b052 li       L221   | A `float3` or `float4` must be aligned by 4N (= 16 bytes)
+b053 li       L222   | A nested structure must be aligned by the base alignment of its members rounded up to a multiple of 16.
+b054 li       L223   | A `float4x4` matrix must have the same alignment as a `float4`.
+b055 p        L225   | You can find the full list of alignment requirements in [the specification](https://docs.vulkan.org/spec/latest/chapters/interfaces.html#interfaces-resources-layout).
+b056 p        L227   | Our original shader with just three `mat4` fields already met the alignment requirements. As each `mat4` is 4 x 4 x 4 = 64 bytes in size, `model` has an offset of `0`, `view` has an offset of 64 and `proj` has an offset of 128. All of these are multiples of 16 and that’s why it worked fine.
+b057 p        L229   | The new structure starts with a `vec2` which is only 8 bytes in size and therefore throws off all of the offsets. Now `model` has an offset of `8`, `view` an offset of `72` and `proj` an offset of `136`, none of which are multiples of 16. To fix this problem we can use the [`alignas`](https://en.cppreference.com/w/cpp/language/alignas) specifier introduced in C++11:
+b058 code cpp      L232   (7 lines, kept as is)
+b059 p        L241   | If you now compile and run your program again, you should see that the shader correctly receives its matrix values once again.
+b060 p        L243   | Luckily there is a way to not have to think about these alignment requirements *most* of the time. We can define `GLM_FORCE_DEFAULT_ALIGNED_GENTYPES` right before including GLM:
+b061 code cpp      L246   (2 lines, kept as is)
+b062 p        L250   | This will force GLM to use a version of `vec2` and `mat4` that has the alignment requirements already specified for us. If you add this definition then you can remove the `alignas` specifier and your program should still work.
+b063 p        L252   | Unfortunately, this method can break down if you start using nested structures. Consider the following definition in the C++ code:
+b064 code cpp      L255   (10 lines, kept as is)
+b065 p        L267   | And the following shader definition:
+b066 code cpp      L270   (11 lines, kept as is)
+b067 p        L283   | In this case `f2` will have an offset of `8` whereas it should have an offset of `16` since it is a nested structure. In this case, you must specify the alignment yourself:
+b068 code cpp      L286   (5 lines, kept as is)
+b069 p        L293   | These gotchas are a good reason to always be explicit about alignment. That way you won’t be caught off guard by the strange symptoms of alignment errors.
+b070 code cpp      L296   (6 lines, kept as is)
+b071 p        L304   | Remember to recompile your shader after removing the `foo` field.
+b072 h2       L306   | Multiple descriptor sets
+b073 p        L308   | As some of the structures and function calls hinted at, it is actually possible to bind multiple descriptor sets simultaneously. You need to specify a descriptor set layout for each descriptor set when creating the pipeline layout. Shaders can then reference specific descriptor sets like this:
+b074 code cpp      L311   (4 lines, kept as is)
+b075 p        L317   | You can use this feature to put descriptors that vary per-object and descriptors that are shared into separate descriptor sets. In that case, you avoid rebinding most of the descriptors across draw calls which are potentially more efficient.
+b076 p        L319   | In the [next chapters](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/00_Images.html) we’ll build upon what we just learned and add textures to our scene.
+b077 p        L321   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/23_descriptor_sets.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

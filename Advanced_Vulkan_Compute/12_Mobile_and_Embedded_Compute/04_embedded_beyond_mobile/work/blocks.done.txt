@@ -1,0 +1,142 @@
+b001 h1       L10    | Beyond Mobile: Embedded and Headless Compute
+b002 h2       L12    | The Long Tail of Vulkan Devices
+b003 p        L14    | Mobile phones get the headlines, but Vulkan compute runs on a much wider universe of **embedded** hardware. These devices borrow mobile’s constraints — limited power, shared memory, tile-based GPUs, tight thermal envelopes — and add their own: no display, real-time deadlines, safety certification, and product lifetimes measured in years or decades. This section surveys that landscape, its tooling, and the development environment you need to target it effectively.
+b004 h2       L16    | Where Embedded Vulkan Compute Lives
+b005 li       L18    | **Single-board computers (SBCs).** The Raspberry Pi 4/5 expose a conformant Vulkan 1.2+ driver (`v3dv`) on the VideoCore GPU, and countless Arm SBCs ship Mali or Adreno parts. These are popular for hobbyist and edge-compute experiments.
+b006 li       L19    | **Edge AI modules.** NVIDIA Jetson, Qualcomm robotics platforms, and similar modules pair a capable GPU with an embedded CPU specifically to run on-device inference and computer vision.
+b007 li       L20    | **Automotive.** Infotainment, digital instrument clusters, and driver-assistance systems increasingly standardize on Vulkan, often through the **safety-critical** profile **Vulkan SC** (a derivative API for certifiable systems).
+b008 li       L21    | **Industrial and robotics.** Machine-vision cameras, lidar processing units, and robotics controllers use Vulkan compute for low-latency sensor processing close to the sensor.
+b009 li       L22    | **Digital signage and set-top boxes.** Long-lived, fanless devices that run video and image processing pipelines continuously.
+b010 h2       L24    | Setting Up a Development Environment for Embedded Targets
+b011 p        L26    | The single biggest difference between mobile and general embedded development is the toolchain: you typically **cross-compile** on a powerful x86 host machine and then deploy the resulting ARM binary to the target device. Choosing the right IDE and cross-compilation setup is what determines whether your iteration loop is minutes or days.
+b012 h3       L28    | CLion for Embedded and Cross-Platform Development
+b013 p        L30    | [**CLion**](https://www.jetbrains.com/clion/) ([https://www.jetbrains.com/clion/](https://www.jetbrains.com/clion/)) from JetBrains is the most capable C++ IDE for embedded and cross-platform Vulkan work. It is commercial, but a 30-day trial is available and students can get a free educational license at [jetbrains.com/community/education](https://www.jetbrains.com/community/education/).
+b014 p        L32    | Two CLion features make it especially valuable for embedded work:
+b015 h4       L34    | Remote Development (SSH)
+b016 p        L36    | CLion’s **Remote Development** mode (introduced in CLion 2022.3) lets you open a project **on the target device** (Raspberry Pi, Jetson, etc.) over SSH while the full IDE UI runs locally. All editing, code completion, and debugging use the native compiler and libraries **on the device**, so cross-compilation toolchain mismatches become irrelevant. To enable it:
+b017 li       L38    | In CLion, choose **File → Remote Development → SSH**.
+b018 li       L39    | Add a connection entry pointing at the target device’s IP address, SSH port (default 22), and your username.
+b019 li       L40    | CLion uploads a small server backend to the device the first time it connects, then opens the remote project in the full editor.
+b020 p        L42    | The device must have at least a few hundred megabytes of free storage and run a 64-bit ARM Linux. Raspberry Pi 5 and Jetson modules are comfortable with this; Raspberry Pi 4 with the full Raspberry Pi OS (64-bit) also works.
+b021 h4       L44    | Cross-Compilation via CMake Toolchain Files
+b022 p        L46    | If the target device is too resource-constrained for remote development — or if you are building for a bare-metal embedded OS — CLion also supports **CMake cross-compilation** with a toolchain file. You install the cross-compiler on your host and point CLion at a `CMakeToolchain-arm64.cmake` file:
+b023 code cmake    L49    (16 lines, kept as is)
+b024 p        L67    | In CLion, add a **CMake profile** (**Settings → Build, Execution, Deployment → CMake → +**), set the **CMake options** to `-DCMAKE_TOOLCHAIN_FILE=/path/to/CMakeToolchain-aarch64-linux.cmake`, and select that profile when building for the target. You can keep a separate profile for your native x86 build to iterate on the host.
+b025 p        L69    | For 32-bit ARM targets (older SBCs, some automotive SoCs) replace `aarch64-linux-gnu` with `arm-linux-gnueabihf`.
+b026 h2       L71    | Raspberry Pi: Vulkan Compute Setup
+b027 p        L73    | The Raspberry Pi 4 and 5 run the **v3dv** Vulkan driver, which is part of the Mesa open-source graphics stack. As of Raspberry Pi OS (Bookworm, 64-bit), a recent-enough Mesa is installed by default. Confirm the driver is present:
+b028 code bash     L76    (6 lines, kept as is)
+b029 p        L84    | Install Vulkan development headers and the Validation Layers:
+b030 code bash     L87    (5 lines, kept as is)
+b031 p        L94    | For `slangc`, download a pre-built Linux AArch64 release from [github.com/shader-slang/slang/releases](https://github.com/shader-slang/slang/releases) and place it on your `PATH`.
+b032 h3       L96    | Vulkan Limits on the Raspberry Pi
+b033 p        L98    | The VideoCore VI GPU (Pi 4, Mesa 23.3+) supports Vulkan 1.2; the VideoCore VII (Pi 5, Mesa 24.0+) reaches Vulkan 1.3. Both have the tight limits typical of tile-based hardware:
+b034 li       L100   | `maxComputeWorkGroupInvocations`: **256** (Pi 4) / **256** (Pi 5)
+b035 li       L101   | `maxComputeSharedMemorySize`: **16 384 bytes** (16 KB)
+b036 li       L102   | Subgroup size: **16** (Pi 4 — query it; don’t hard-code)
+b037 li       L103   | No `shaderInt64` on Pi 4; Pi 5 may vary by firmware version
+b038 p        L105   | Apply all of the defensive querying and workgroup-clamping practices from the Android section. They are equally important here.
+b039 h3       L107   | Building a Compute App for the Raspberry Pi (Remote Development)
+b040 p        L109   | With CLion’s Remote Development connected to the Pi, the workflow is ordinary CMake development:
+b041 code bash     L112   (5 lines, kept as is)
+b042 p        L119   | CLion’s native debugger (LLDB or GDB, whichever is installed on the Pi) works over the same SSH tunnel — set breakpoints, inspect `VkResult` values, and step through command-buffer recording code exactly as on the desktop.
+b043 h3       L121   | Raspberry Pi Resources
+b044 li       L123   | [Mesa v3dv driver documentation](https://docs.mesa3d.org/drivers/v3dv.html) — feature matrix, known limitations, and kernel version requirements.
+b045 li       L124   | [Raspberry Pi hardware documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html) — GPU specifications and `start_x.elf` firmware notes.
+b046 li       L125   | [v3dv source](https://github.com/Igalia/v3dv) — the open-source driver; useful to read when you hit a missing feature.
+b047 h2       L127   | NVIDIA Jetson: Vulkan Compute Setup
+b048 p        L129   | NVIDIA Jetson modules (Jetson Orin, Jetson AGX Xavier, Jetson Nano) run a proprietary NVIDIA Vulkan driver as part of the **JetPack SDK** — the same underlying GPU IP as NVIDIA’s mobile parts, exposed through a full Vulkan implementation.
+b049 h3       L131   | JetPack SDK Installation
+b050 p        L133   | Download **JetPack** from [developer.nvidia.com/embedded/jetpack](https://developer.nvidia.com/embedded/jetpack). JetPack is a comprehensive SDK that includes:
+b051 li       L135   | **L4T (Linux for Tegra)** — the Jetson-specific Ubuntu-based OS image.
+b052 li       L136   | **CUDA** — NVIDIA’s GPGPU compute API (runs alongside Vulkan on the same hardware).
+b053 li       L137   | **cuDNN** — deep-learning primitives.
+b054 li       L138   | **TensorRT** — inference optimizer.
+b055 li       L139   | **Vulkan headers and loader** — included in L4T from JetPack 5.x onward.
+b056 p        L141   | Flash the target module with the SDK Manager tool (Windows/Linux host) or by following the Jetson-specific flashing instructions in the JetPack documentation. After flashing, confirm Vulkan:
+b057 code bash     L144   (3 lines, kept as is)
+b058 p        L149   | Install development headers:
+b059 code bash     L152   (1 lines, kept as is)
+b060 h3       L155   | Cross-Compiling for Jetson from an x86 Host
+b061 p        L157   | Jetson is 64-bit ARM (aarch64). You can use the same `CMakeToolchain-aarch64-linux.cmake` from the Raspberry Pi section, but with the Jetson L4T sysroot instead of the Raspberry Pi OS sysroot. NVIDIA provides a Docker-based cross-compilation environment called **Jetson Linux Developer Guide** that packages the full L4T rootfs and toolchain together — consult [docs.nvidia.com/jetson](https://docs.nvidia.com/jetson/archives/l4t-archived/) for the version matching your JetPack release.
+b062 p        L159   | Alternatively, CLion’s Remote Development over SSH works excellently on Jetson, because the modules are fast enough (Cortex-A78AE on Orin) to run the CLion server backend comfortably.
+b063 h3       L161   | CUDA and Vulkan Interop on Jetson
+b064 p        L163   | Jetson is one of the few embedded targets where **CUDA–Vulkan interop** (`VK_KHR_external_memory`, `VK_KHR_external_semaphore`) is genuinely useful: you can run a CUDA kernel and a Vulkan compute kernel on the same data, in the same hardware engine, by sharing `VkDeviceMemory` with a CUDA `cudaExternalMemory_t`. This allows incremental migration: rewrite one stage to Vulkan compute while the rest of the pipeline stays in CUDA. NVIDIA documents this in the [CUDA Interoperability Guide](https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#interoperability-with-vulkan).
+b065 h3       L165   | Jetson Resources
+b066 li       L167   | [JetPack SDK](https://developer.nvidia.com/embedded/jetpack) — download, flashing instructions, and release notes.
+b067 li       L168   | [Jetson AI Projects](https://developer.nvidia.com/embedded/community/jetson-projects) — community samples, many of which use Vulkan compute alongside TensorRT.
+b068 li       L169   | [L4T Developer Guide](https://docs.nvidia.com/jetson/archives/l4t-archived/) — full Linux-level documentation including Vulkan layer paths and driver notes.
+b069 h2       L171   | Headless Compute: No Window, No Surface
+b070 p        L173   | A defining feature of many embedded systems is that they have **no display at all**. The good news is that Vulkan compute does not need one. Everything in this tutorial series — pipelines, descriptors, dispatches — works without ever creating a `VkSurfaceKHR` or a swapchain.
+b071 p        L175   | To run headless, simply **omit** the surface and presentation machinery:
+b072 li       L177   | Do **not** enable `VK_KHR_surface`, `VK_KHR_swapchain`, or any platform `*_surface` extension.
+b073 li       L178   | Select a queue family that reports `VK_QUEUE_COMPUTE_BIT`; you do not need presentation support, so skip the `vkGetPhysicalDeviceSurfaceSupportKHR` check entirely.
+b074 li       L179   | Submit dispatches and read results back through buffers, exactly as in the Android read-back example from the earlier section.
+b075 code cpp      L182   (11 lines, kept as is)
+b076 p        L195   | The `findQueueFamily` helper above is worth spelling out, because on embedded parts you often want a **dedicated** compute queue (one that does not also advertise graphics) so your dispatches do not contend with any display work:
+b077 code cpp      L198   (18 lines, kept as is)
+b078 p        L218   | This same headless path is what you would use for a server-side compute node, a CI runner that validates kernels, or a robotics controller with no screen.
+b079 h2       L220   | Drivers and Conformance Vary More Than on Desktop
+b080 p        L222   | On embedded parts you cannot assume the latest Vulkan version or a fully optional feature set:
+b081 li       L224   | Always gate optional features behind feature queries. Virtually all shipping embedded hardware (Raspberry Pi 4/5, NVIDIA Jetson JetPack ≥ 5.1, Android API 33+) supports Vulkan 1.3. You may encounter Vulkan 1.1 or 1.2 on older or highly specialized industrial devices, but 1.3 is a reasonable baseline for any new project.
+b082 li       L225   | Some embedded drivers omit optional capabilities you took for granted, such as `shaderInt64`, certain subgroup operations, or **Buffer Device Address**. Provide a fallback path or fail gracefully with a clear message.
+b083 li       L226   | Mesa drivers (`v3dv`, `lavapipe` for software fallback) are common here; `lavapipe` in particular is a useful CPU-based conformant Vulkan implementation for testing compute on machines with no GPU at all.
+b084 p        L228   | Because `lavapipe` runs entirely on the CPU, it is ideal for a CI gate that verifies your kernels even on a build machine that has no GPU. You select it through the standard Vulkan loader by pointing `VK_ICD_FILENAMES` at the Mesa software ICD before launching your headless app:
+b085 code bash     L231   (3 lines, kept as is)
+b086 p        L236   | This lets the **same binary** that ships on the embedded device be smoke-tested in CI, which is invaluable when the real hardware is scarce.
+b087 h2       L238   | Portability Through clvk and OpenCL
+b088 p        L240   | Embedded vendors frequently ship an OpenCL stack rather than a hand-written Vulkan compute path, especially in vision and ML toolchains. `clvk` provides a conformant OpenCL 3.0 runtime layered on top of Vulkan. This is a powerful portability story for embedded:
+b089 li       L242   | A robotics or vision codebase written against OpenCL can run on any embedded device with a Vulkan-only driver by linking against `clvk` — no kernel or host-code rewrite required.
+b090 li       L243   | Conversely, if you target Vulkan directly, `clspv` lets you reuse existing OpenCL C kernels as SPIR-V on these same devices.
+b091 p        L245   | For embedded teams, this often determines whether an existing algorithm library can be deployed at all on a Vulkan-only SoC.
+b092 h3       L247   | Building clvk for Embedded Linux
+b093 p        L249   | Cross-compile `clvk` on your x86 host using the same aarch64 toolchain from the cross-compilation section above, then deploy the resulting library to the device:
+b094 code bash     L252   (14 lines, kept as is)
+b095 p        L268   | If building **natively** on the device (practical on Jetson, slow but possible on Pi), omit the `-DCMAKE_TOOLCHAIN_FILE` argument:
+b096 code bash     L271   (6 lines, kept as is)
+b097 h3       L279   | Verifying clvk with clinfo
+b098 p        L281   | The `clinfo` utility reports every OpenCL platform and device visible on the system. After deploying `libOpenCL.so`, test it:
+b099 code bash     L284   (4 lines, kept as is)
+b100 p        L290   | Successful output shows a platform named something like `clvk` or `Vulkan-backed OpenCL` with a GPU device entry. If you see "No platforms found", double-check that `libOpenCL.so` is on the linker search path (`ldconfig -p | grep OpenCL`) and that a Vulkan-capable driver is installed (`vulkaninfo --summary` must succeed first).
+b101 h3       L292   | Integrating clvk into a CMake Project on Embedded Linux
+b102 p        L294   | Once `libOpenCL.so` is deployed, consuming it from a CMake project is straightforward:
+b103 code cmake    L297   (3 lines, kept as is)
+b104 p        L302   | At runtime, `LD_LIBRARY_PATH` or `ldconfig` must resolve `libOpenCL.so` to the `clvk` library rather than any vendor-supplied OpenCL runtime that might also be present. On Jetson, where NVIDIA ships its own CUDA-backed OpenCL, be intentional about which library is loaded:
+b105 code bash     L305   (2 lines, kept as is)
+b106 h3       L309   | Running OpenCL Kernels on Raspberry Pi via clvk — A Complete Example
+b107 p        L311   | The following end-to-end example runs an OpenCL vector-scale kernel on a Raspberry Pi 5 through `clvk` backed by the `v3dv` Vulkan driver. The kernel is the same one from Chapter 5; nothing about it is Pi-specific.
+b108 p        L313   | **Step 1: Compile the kernel on the host with `clspv`.**
+b109 code bash     L316   (3 lines, kept as is)
+b110 p        L321   | **Step 2: Run the host application on the Pi.**
+b111 code bash     L324   (3 lines, kept as is)
+b112 p        L329   | **Step 3: Confirm Vulkan is doing the work.**
+b113 p        L331   | Enable the Vulkan Validation Layer before your run to verify that `clvk` is routing calls through the `v3dv` driver:
+b114 code bash     L334   (2 lines, kept as is)
+b115 h2       L338   | Real-Time and Safety Considerations
+b116 p        L340   | Many embedded workloads have hard deadlines (a lidar frame must be processed before the next arrives) or safety obligations (an instrument cluster must never freeze):
+b117 li       L342   | Prefer **predictable** dispatch sizes and avoid data-dependent loops with unbounded iteration counts inside kernels.
+b118 li       L343   | Use **timeline semaphores** (Chapter 8) to build deterministic, deadline-aware pipelines rather than relying on `vkQueueWaitIdle`.
+b119 li       L344   | Where certification is required, target **Vulkan SC**, which removes nondeterministic behavior and runtime error reporting in favor of an offline-validated, deterministic execution model. The Vulkan SC specification is published at [khronos.org/vulkansc](https://www.khronos.org/vulkansc/).
+b120 li       L345   | Account for long device lifetimes: pin to a known driver version and re-validate kernels against it, since field updates may be rare or impossible.
+b121 h2       L347   | Additional Tools and References
+b122 p        L349   | The table below collects the third-party tools referenced throughout this chapter in one place:
+b123 row      L351   | Tool | Purpose | Link
+b124 row      L353   | Android Studio | Android IDE with NDK and native debugger | [developer.android.com/studio](https://developer.android.com/studio)
+b125 row      L354   | Android NDK | Native Development Kit (C++ for Android) | [developer.android.com/ndk](https://developer.android.com/ndk)
+b126 row      L355   | Android GPU Inspector (AGI) | Vendor-neutral Vulkan frame profiler for Android | [gpuinspector.dev](https://gpuinspector.dev/)
+b127 row      L356   | Arm Performance Studio | Mali/Immortalis profiling + offline shader analysis | [developer.arm.com](https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio)
+b128 row      L357   | Qualcomm Snapdragon Profiler | Adreno GPU profiler and counter capture | [developer.qualcomm.com](https://developer.qualcomm.com/software/snapdragon-profiler)
+b129 row      L358   | PVRTune / PowerVR SDK | Imagination GPU profiling and tools | [developer.imaginationtech.com](https://developer.imaginationtech.com/pvrtune/)
+b130 row      L359   | CLion | C++ IDE with SSH remote development | [jetbrains.com/clion](https://www.jetbrains.com/clion/)
+b131 row      L360   | JetPack SDK | NVIDIA Jetson OS + Vulkan + CUDA | [developer.nvidia.com/embedded/jetpack](https://developer.nvidia.com/embedded/jetpack)
+b132 row      L361   | Raspberry Pi OS | Vulkan-capable OS with Mesa v3dv | [raspberrypi.com/software](https://www.raspberrypi.com/software/)
+b133 row      L362   | Mesa v3dv | Open-source Vulkan driver for Raspberry Pi | [docs.mesa3d.org/drivers/v3dv.html](https://docs.mesa3d.org/drivers/v3dv.html)
+b134 row      L363   | lavapipe (Mesa) | CPU-based conformant Vulkan for headless CI | [docs.mesa3d.org/drivers/llvmpipe.html](https://docs.mesa3d.org/drivers/llvmpipe.html)
+b135 row      L364   | clvk | OpenCL 3.0 runtime on Vulkan | [github.com/kpet/clvk](https://github.com/kpet/clvk)
+b136 row      L365   | clspv | OpenCL C to SPIR-V compiler | [github.com/google/clspv](https://github.com/google/clspv)
+b137 row      L366   | OpenCL-ICD-Loader | Platform-agnostic OpenCL entry-point loader | [github.com/KhronosGroup/OpenCL-ICD-Loader](https://github.com/KhronosGroup/OpenCL-ICD-Loader)
+b138 row      L367   | Slang (slangc) | Primary shader language for this tutorial | [github.com/shader-slang/slang/releases](https://github.com/shader-slang/slang/releases)
+b139 row      L368   | Vulkan SC | Safety-critical Vulkan profile for automotive/medical | [khronos.org/vulkansc](https://www.khronos.org/vulkansc/)
+b140 h2       L370   | Summary
+b141 p        L372   | Embedded Vulkan compute extends the mobile mindset to a world without screens: SBCs, edge-AI modules, automotive clusters, and robotics controllers. For Android, the full development environment centers on **Android Studio** with NDK and CMake, `clvk` as a `jniLibs` shared library, and `clspv` compiling kernels offline. For embedded Linux targets like Raspberry Pi and Jetson, use **CLion Remote Development** over SSH for a native-feeling IDE loop, or set up an aarch64 cross-compilation toolchain for resource-constrained devices. Build and deploy `clvk` to port any OpenCL codebase onto a Vulkan-only driver with no kernel rewrites. Run **headless** by simply omitting the surface and swapchain, query capabilities defensively because driver coverage varies, and respect real-time and safety constraints with deterministic, deadline-aware pipelines. The compute techniques from the rest of this series apply unchanged — they just have to live within an even tighter, longer-lived envelope.
+b142 p        L374   | [Previous: Optimizing for Mobile GPUs](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization.html) \| [Next: Series Conclusion](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/conclusion.html)

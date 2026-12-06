@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stereo Viewport & Scissor Management :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Stereo Viewport &amp; Scissor Management</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_architecture_of_the_eye_asymmetric_projections">The Architecture of the Eye: Asymmetric Projections</a></li><li data-level="1"><a href="#_single_texture_vs_array_texture_swapchains">Single-Texture vs. Array-Texture Swapchains</a></li><li data-level="1"><a href="#_advanced_variable_rate_shading_and_stencil_masking">Advanced: Variable Rate Shading and Stencil Masking</a></li><li data-level="1"><a href="#_optimal_view_management_the_pacing_pattern">Optimal View Management: The Pacing Pattern</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>When rendering for XR, we aren’t just drawing to a single screen. We are drawing to multiple <strong>Views</strong>, each with its own perspective and projection. To manage this in a dynamic rendering context, we must master <strong>Viewports</strong> and <strong>Scissors</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Managing multiple viewports is a standard requirement for spatial views. You must use Vulkan’s dynamic state to align your rendering with the specific optical parameters provided by the runtime for each eye.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_architecture_of_the_eye_asymmetric_projections"><a class="anchor" href="#_the_architecture_of_the_eye_asymmetric_projections"></a>The Architecture of the Eye: Asymmetric Projections</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand why viewport and scissor management is so critical in XR, we must look at the lens optics. Unlike standard displays, XR lenses are often offset, leading to <strong>Asymmetric Projections</strong>.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Lens Distortion Correction</strong>: The runtime knows the physical curvature of the lenses. It provides a viewport that is typically <strong>larger</strong> than the physical display panel resolution (often 1.4x) to account for the detail lost during the "barrel distortion" warping process.</p>
+</li>
+<li>
+<p><strong>Optimal Pixel Density</strong>: The runtime ensures that the "sweet spot" of the lens (the optical center) receives the highest concentration of rendered pixels.</p>
+</li>
+<li>
+<p><strong>Frustum Alignment</strong>: The asymmetric FOV values are designed to perfectly align with the physical limits of the headset’s housing, ensuring you don’t waste GPU cycles rendering pixels physically obscured by the device.</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Configure the viewport for a specific eye view using designated initializers</span>
+vk::Viewport eyeViewport{
+    .x = <span class="hljs-number">0.0f</span>,
+    .y = <span class="hljs-number">0.0f</span>,
+    .width = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(viewWidth),
+    .height = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(viewHeight),
+    .minDepth = <span class="hljs-number">0.0f</span>,
+    .maxDepth = <span class="hljs-number">1.0f</span>
+};
+
+<span class="hljs-comment">// Configure the scissor to match</span>
+vk::Rect2D eyeScissor{
+    .offset = {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>},
+    .extent = {viewWidth, viewHeight}
+};
+
+<span class="hljs-comment">// Dynamic state update in our command buffer</span>
+commandBuffer.setViewport(<span class="hljs-number">0</span>, eyeViewport);
+commandBuffer.setScissor(<span class="hljs-number">0</span>, eyeScissor);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_single_texture_vs_array_texture_swapchains"><a class="anchor" href="#_single_texture_vs_array_texture_swapchains"></a>Single-Texture vs. Array-Texture Swapchains</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The swapchain’s layout isn’t handed to us by the runtime as a surprise — <strong>we</strong> choose it up front via <code>arraySize</code> in <code>XrSwapchainCreateInfo</code> (see <a href="../03_Runtime_Owned_Swapchains/02_external_image_negotiation.html" class="xref page">Runtime-Owned Swapchains</a>). In practice that leaves two real options:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Array Textures</strong> (<code>arraySize = viewCount</code>): Both eyes live in one <code>XrSwapchain</code> as separate array layers. We keep the viewport at <code>(0,0)</code> and select the eye by changing the <code>imageView</code> (or <code>baseArrayLayer</code>) in our <code>vk::RenderingAttachmentInfo</code>. This is what virtually every modern OpenXR runtime expects, and it’s the layout required for <strong>Native Multiview</strong> (<code>VK_KHR_multiview</code>), covered in <a href="../08_Slang_Spatial_Shaders/02_native_multiview.html" class="xref page">Native Multiview</a> — where both eyes render in a single draw call instead of a per-eye loop.</p>
+</li>
+<li>
+<p><strong>Single-Texture Atlasing</strong>: An older technique, predating OpenXR, where an application manually composites both eyes side-by-side into one double-wide texture using viewport <code>x</code>/<code>y</code> offsets. It isn’t something a runtime provides for you, and it’s incompatible with multiview rendering, so it’s a legacy fallback rather than something to design around today.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Because dynamic rendering lets us adjust the attachment and viewport per-draw without touching the pipeline object, moving from a naive per-eye loop to array-texture (and eventually multiview) rendering is a matter of changing which layer we bind, not restructuring the render loop.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_variable_rate_shading_and_stencil_masking"><a class="anchor" href="#_advanced_variable_rate_shading_and_stencil_masking"></a>Advanced: Variable Rate Shading and Stencil Masking</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to go beyond the standard rectangular viewport provided by OpenXR:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Variable Rate Shading (VRS)</strong>: You can use Vulkan’s VRS to decouple the shading rate from the viewport resolution. This allows you to use a high-resolution viewport to satisfy lens distortion requirements while using a shading rate image to reduce the GPU load in the periphery.</p>
+</li>
+<li>
+<p><strong>Non-Rectangular Clipping</strong>: OpenXR scissors are strictly rectangular. By using Vulkan <strong>Stencil Buffers</strong>, you can define "hidden area masks" that match the lens’s visible aperture, ensuring you never render a single pixel that will be obscured by the headset’s housing.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_optimal_view_management_the_pacing_pattern"><a class="anchor" href="#_optimal_view_management_the_pacing_pattern"></a>Optimal View Management: The Pacing Pattern</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To minimize state transitions and optimize performance, our engine follows a specific pattern for each eye view:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Acquire the Index</strong>: Get the swapchain index from OpenXR for the current frame.</p>
+</li>
+<li>
+<p><strong>Bind the View</strong>: Point the <code>vk::RenderingAttachmentInfo</code> to the correct eye layer or atlas region.</p>
+</li>
+<li>
+<p><strong>Apply Viewport/Scissor</strong>: Tell the GPU the exact bounds of the current eye’s frustum.</p>
+</li>
+<li>
+<p><strong>Issue Draw Calls</strong>: Render the scene using the predicted view and projection matrices.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By treating viewports and scissors as dynamic state, we avoid the heavy "Pipeline Stall" that would occur if we had to switch entire pipeline objects between eyes.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on viewport and scissor state, check out the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#pipelines-dynamic-state">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_rendering_to_spatial_swapchains.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

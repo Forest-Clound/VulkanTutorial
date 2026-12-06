@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tooling: Crash Handling and GPU Crash Dumps :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Tooling: Crash Handling and GPU Crash Dumps</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_crash_handling_in_vulkan_applications">Crash Handling in Vulkan Applications</a><ul><li data-level="2"><a href="#_understanding_crashes_in_vulkan_applications">Understanding Crashes in Vulkan Applications</a></li><li data-level="2"><a href="#_implementing_basic_crash_handling">Implementing Basic Crash Handling</a></li><li data-level="2"><a href="#_gpu_crash_diagnostics_vulkan">GPU Crash Diagnostics (Vulkan)</a></li><li data-level="2"><a href="#_generating_minidumps">Generating Minidumps</a></li><li data-level="2"><a href="#_analyzing_minidumps">Analyzing Minidumps</a></li><li data-level="2"><a href="#_vulkan_specific_crash_information">Vulkan-Specific Crash Information</a></li><li data-level="2"><a href="#_integrating_with_telemetry_systems">Integrating with Telemetry Systems</a></li><li data-level="2"><a href="#_best_practices_for_crash_handling_vulkangpu_focused">Best Practices for Crash Handling (Vulkan/GPU-focused)</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_crash_handling_in_vulkan_applications"><a class="anchor" href="#_crash_handling_in_vulkan_applications"></a>Crash Handling in Vulkan Applications</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Even with thorough testing and debugging, crashes can still occur in production environments. When they do, having robust crash handling mechanisms can help you diagnose and fix issues quickly. This chapter focuses on practical GPU crash diagnostics (e.g., NVIDIA Nsight Aftermath, AMD Radeon GPU Detective) and clarifies the role and limitations of OS process minidumps, which usually lack GPU state and are rarely sufficient to root-cause graphics/device-lost issues on their own.</p>
+</div>
+<div class="sect2">
+<h3 id="_understanding_crashes_in_vulkan_applications"><a class="anchor" href="#_understanding_crashes_in_vulkan_applications"></a>Understanding Crashes in Vulkan Applications</h3>
+<div class="paragraph">
+<p>Vulkan applications can crash for various reasons:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>API Usage Errors</strong>: Incorrect use of the Vulkan API that validation layers would catch in debug builds</p>
+</li>
+<li>
+<p><strong>Driver Bugs</strong>: Issues in the GPU driver that may only manifest with specific hardware or workloads</p>
+</li>
+<li>
+<p><strong>Resource Management Issues</strong>: Memory leaks, double frees, or accessing destroyed resources</p>
+</li>
+<li>
+<p><strong>Shader Errors</strong>: Runtime errors in shaders that cause the GPU to hang</p>
+</li>
+<li>
+<p><strong>System-Level Issues</strong>: Out of memory conditions, system instability, etc.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s explore how to handle these crashes and gather diagnostic information.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_basic_crash_handling"><a class="anchor" href="#_implementing_basic_crash_handling"></a>Implementing Basic Crash Handling</h3>
+<div class="paragraph">
+<p>First, let’s implement a basic crash handler that can catch unhandled exceptions and segmentation faults:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-comment">// Global state for crash handling</span>
+<span class="hljs-keyword">namespace</span> crash_handler {
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> app_name;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> crash_log_path;
+    <span class="hljs-keyword">bool</span> initialized = <span class="hljs-literal">false</span>;
+
+    <span class="hljs-comment">// Log basic system information</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">log_system_info</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::ofstream&amp; <span class="hljs-built_in">log</span>)</span> </span>{
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Application: "</span> &lt;&lt; app_name &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Timestamp: "</span> &lt;&lt; <span class="hljs-built_in">std</span>::chrono::system_clock::now() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+        <span class="hljs-comment">// Log OS information</span>
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(_WIN32)</span>
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"OS: Windows"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__linux__)</span>
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"OS: Linux"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__APPLE__)</span>
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"OS: macOS"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"OS: Unknown"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+        <span class="hljs-comment">// Log CPU information</span>
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"CPU Cores: "</span> &lt;&lt; <span class="hljs-built_in">std</span>::thread::hardware_concurrency() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+        <span class="hljs-comment">// Log memory information</span>
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(_WIN32)</span>
+        MEMORYSTATUSEX mem_info;
+        mem_info.dwLength = <span class="hljs-keyword">sizeof</span>(MEMORYSTATUSEX);
+        GlobalMemoryStatusEx(&amp;mem_info);
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Total Physical Memory: "</span> &lt;&lt; mem_info.ullTotalPhys / (<span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>) &lt;&lt; <span class="hljs-string">" MB"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Available Memory: "</span> &lt;&lt; mem_info.ullAvailPhys / (<span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>) &lt;&lt; <span class="hljs-string">" MB"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__linux__)</span>
+        <span class="hljs-comment">// Linux-specific memory info code</span>
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__APPLE__)</span>
+        <span class="hljs-comment">// macOS-specific memory info code</span>
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+    }
+
+    <span class="hljs-comment">// Log Vulkan-specific information</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">log_vulkan_info</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::ofstream&amp; <span class="hljs-built_in">log</span>, vk::raii::PhysicalDevice* physical_device = <span class="hljs-literal">nullptr</span>)</span> </span>{
+        <span class="hljs-keyword">if</span> (physical_device) {
+            <span class="hljs-keyword">auto</span> properties = physical_device-&gt;getProperties();
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"GPU: "</span> &lt;&lt; properties.deviceName &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Driver Version: "</span> &lt;&lt; properties.driverVersion &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Vulkan API Version: "</span>
+                &lt;&lt; VK_VERSION_MAJOR(properties.apiVersion) &lt;&lt; <span class="hljs-string">"."</span>
+                &lt;&lt; VK_VERSION_MINOR(properties.apiVersion) &lt;&lt; <span class="hljs-string">"."</span>
+                &lt;&lt; VK_VERSION_PATCH(properties.apiVersion) &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"No Vulkan physical device information available"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        }
+    }
+
+    <span class="hljs-comment">// Handler for unhandled exceptions</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">handle_exception</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e, vk::raii::PhysicalDevice* physical_device = <span class="hljs-literal">nullptr</span>)</span> </span>{
+        <span class="hljs-keyword">try</span> {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::ofstream <span class="hljs-title">log</span><span class="hljs-params">(crash_log_path, <span class="hljs-built_in">std</span>::ios::app)</span></span>;
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"==== Crash Report ===="</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            log_system_info(<span class="hljs-built_in">log</span>);
+            log_vulkan_info(<span class="hljs-built_in">log</span>, physical_device);
+
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Exception: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"==== End of Crash Report ===="</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+            <span class="hljs-built_in">log</span>.close();
+        } <span class="hljs-keyword">catch</span> (...) {
+            <span class="hljs-comment">// Last resort if we can't even write to the log</span>
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to write crash log"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        }
+    }
+
+    <span class="hljs-comment">// Signal handler for segfaults, etc.</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">signal_handler</span><span class="hljs-params">(<span class="hljs-keyword">int</span> signal)</span> </span>{
+        <span class="hljs-keyword">try</span> {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::ofstream <span class="hljs-title">log</span><span class="hljs-params">(crash_log_path, <span class="hljs-built_in">std</span>::ios::app)</span></span>;
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"==== Crash Report ===="</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            log_system_info(<span class="hljs-built_in">log</span>);
+
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Signal: "</span> &lt;&lt; signal &lt;&lt; <span class="hljs-string">" ("</span>;
+            <span class="hljs-keyword">switch</span> (signal) {
+                <span class="hljs-keyword">case</span> SIGSEGV: <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"SIGSEGV - Segmentation fault"</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> SIGILL: <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"SIGILL - Illegal instruction"</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> SIGFPE: <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"SIGFPE - Floating point exception"</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> SIGABRT: <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"SIGABRT - Abort"</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">default</span>: <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Unknown signal"</span>; <span class="hljs-keyword">break</span>;
+            }
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">")"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"==== End of Crash Report ===="</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+            <span class="hljs-built_in">log</span>.close();
+        } <span class="hljs-keyword">catch</span> (...) {
+            <span class="hljs-comment">// Last resort if we can't even write to the log</span>
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to write crash log"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        }
+
+        <span class="hljs-comment">// Re-raise the signal for the default handler</span>
+        signal(signal, SIG_DFL);
+        raise(signal);
+    }
+
+    <span class="hljs-comment">// Initialize the crash handler</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initialize</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; application_name, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; log_path)</span> </span>{
+        <span class="hljs-keyword">if</span> (initialized) <span class="hljs-keyword">return</span>;
+
+        app_name = application_name;
+        crash_log_path = log_path;
+
+        <span class="hljs-comment">// Set up signal handlers</span>
+        signal(SIGSEGV, signal_handler);
+        signal(SIGILL, signal_handler);
+        signal(SIGFPE, signal_handler);
+        signal(SIGABRT, signal_handler);
+
+        initialized = <span class="hljs-literal">true</span>;
+    }
+}
+
+<span class="hljs-comment">// Example usage in main application</span>
+<span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-comment">// Initialize crash handler</span>
+        crash_handler::initialize(<span class="hljs-string">"MyVulkanApp"</span>, <span class="hljs-string">"crash_log.txt"</span>);
+
+        <span class="hljs-comment">// Initialize Vulkan</span>
+        vk::raii::Context context;
+        <span class="hljs-keyword">auto</span> instance = create_instance(context);
+        <span class="hljs-keyword">auto</span> physical_device = select_physical_device(instance);
+        <span class="hljs-keyword">auto</span> device = create_device(physical_device);
+
+        <span class="hljs-comment">// Main application loop</span>
+        <span class="hljs-keyword">while</span> (<span class="hljs-literal">true</span>) {
+            <span class="hljs-keyword">try</span> {
+                <span class="hljs-comment">// Render frame</span>
+                render_frame(device);
+            } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> vk::SystemError&amp; e) {
+                <span class="hljs-comment">// Handle Vulkan errors that we can recover from</span>
+                <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Vulkan error: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            }
+        }
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        <span class="hljs-comment">// Handle unrecoverable exceptions</span>
+        crash_handler::handle_exception(e);
+        <span class="hljs-keyword">return</span> <span class="hljs-number">1</span>;
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_gpu_crash_diagnostics_vulkan"><a class="anchor" href="#_gpu_crash_diagnostics_vulkan"></a>GPU Crash Diagnostics (Vulkan)</h3>
+<div class="paragraph">
+<p>While OS process minidumps capture CPU-side state, GPU crashes (device lost, TDRs, hangs) require GPU-specific crash dumps to be actionable. In practice, you’ll want to integrate vendor tooling that can record GPU execution state around the fault.</p>
+</div>
+<div class="sect3">
+<h4 id="_nvidia_nsight_aftermath_vulkan"><a class="anchor" href="#_nvidia_nsight_aftermath_vulkan"></a>NVIDIA: Nsight Aftermath (Vulkan)</h4>
+<div class="paragraph">
+<p>Overview:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Collects GPU crash dumps with information about the last executed draw/dispatch, bound pipeline/shaders, markers, and resource identifiers.</p>
+</li>
+<li>
+<p>Works alongside your Vulkan app; you analyze dumps with NVIDIA tools to pinpoint the failing work and shader.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Practical steps:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Enable object names and labels</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Use VK_EXT_debug_utils to name pipelines, shaders, images, buffers, and to insert command buffer labels for major passes and draw/dispatch groups. These names surface in crash reports and greatly aid triage.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Add frame/work markers</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Insert meaningful labels before/after critical rendering phases. If available on your target, also use vendor checkpoint/marker extensions (e.g., VK_NV_device_diagnostic_checkpoints) to provide fine-grained breadcrumbs.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Build shaders with unique IDs and optional debug info</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Ensure each pipeline/shader can be correlated (e.g., include a stable hash/UUID in your pipeline cache and application logs). Keep the mapping from IDs to source for analysis.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Initialize and enable GPU crash dumps</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Integrate the Nsight Aftermath Vulkan SDK per NVIDIA’s documentation. Register a callback to receive crash dump data, write it to disk, and include your marker string table for symbolication.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Handle device loss</p>
+<div class="ulist">
+<ul>
+<li>
+<p>On VK_ERROR_DEVICE_LOST (or Windows TDR), flush any in-memory marker logs, persist the crash dump, and then terminate cleanly. Attempting to continue rendering is undefined.</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>References: NVIDIA Nsight Aftermath SDK and documentation.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_amd_radeon_gpu_detective_rgd"><a class="anchor" href="#_amd_radeon_gpu_detective_rgd"></a>AMD: Radeon GPU Detective (RGD)</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>AMD provides tools to capture and analyze GPU crash information on RDNA hardware. Similar principles apply: enable object names, label command buffers, and preserve pipeline/shader identifiers so RGD can point back to your content.</p>
+</li>
+<li>
+<p>See AMD Radeon GPU Detective and related documentation for Vulkan integration and analysis workflows.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_vendor_agnostic_groundwork_that_helps_all_tools"><a class="anchor" href="#_vendor_agnostic_groundwork_that_helps_all_tools"></a>Vendor-agnostic groundwork that helps all tools</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Name everything via VK_EXT_debug_utils.</p>
+</li>
+<li>
+<p>Insert command buffer labels at meaningful boundaries (frame, pass, material batch, etc.).</p>
+</li>
+<li>
+<p>Persist build/version, driver, Vulkan API/UUID, and pipeline cache UUID in your logs and crash artifacts.</p>
+</li>
+<li>
+<p>Implement robust device lost handling: stop submitting, free/teardown safely, write artifacts, exit.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_generating_minidumps"><a class="anchor" href="#_generating_minidumps"></a>Generating Minidumps</h3>
+<div class="paragraph">
+<p>Use OS process minidumps to capture CPU-side call stacks, threads, and memory snapshots at the time of a crash. For graphics issues and device loss, they rarely contain the GPU execution state you need—treat minidumps as a complement to GPU crash dumps, not a replacement.</p>
+</div>
+<div class="paragraph">
+<p>Below is a brief outline for generating minidumps with platform APIs (useful for correlating CPU context with a GPU crash):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-keyword">namespace</span> crash_handler {
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> app_name;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> dump_path;
+    <span class="hljs-keyword">bool</span> initialized = <span class="hljs-literal">false</span>;
+
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(_WIN32)</span>
+    <span class="hljs-comment">// Windows implementation using Windows Error Reporting (WER)</span>
+    <span class="hljs-function">LONG WINAPI <span class="hljs-title">windows_exception_handler</span><span class="hljs-params">(EXCEPTION_POINTERS* exception_pointers)</span> </span>{
+        <span class="hljs-comment">// Create a unique filename for the minidump</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> filename = dump_path + <span class="hljs-string">"\\"</span> + app_name + <span class="hljs-string">"_"</span> +
+            <span class="hljs-built_in">std</span>::to_string(<span class="hljs-built_in">std</span>::chrono::system_clock::now().time_since_epoch().count()) + <span class="hljs-string">".dmp"</span>;
+
+        <span class="hljs-comment">// Create the minidump file</span>
+        HANDLE file = CreateFileA(
+            filename.c_str(),
+            GENERIC_WRITE,
+            <span class="hljs-number">0</span>,
+            <span class="hljs-literal">nullptr</span>,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            <span class="hljs-literal">nullptr</span>
+        );
+
+        <span class="hljs-keyword">if</span> (file != INVALID_HANDLE_VALUE) {
+            <span class="hljs-comment">// Initialize minidump info</span>
+            MINIDUMP_EXCEPTION_INFORMATION exception_info;
+            exception_info.ThreadId = GetCurrentThreadId();
+            exception_info.ExceptionPointers = exception_pointers;
+            exception_info.ClientPointers = FALSE;
+
+            <span class="hljs-comment">// Write the minidump</span>
+            MiniDumpWriteDump(
+                GetCurrentProcess(),
+                GetCurrentProcessId(),
+                file,
+                MiniDumpWithFullMemory,  <span class="hljs-comment">// Dump type</span>
+                &amp;exception_info,
+                <span class="hljs-literal">nullptr</span>,
+                <span class="hljs-literal">nullptr</span>
+            );
+
+            CloseHandle(file);
+
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Minidump written to: "</span> &lt;&lt; filename &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to create minidump file"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        }
+
+        <span class="hljs-comment">// Continue with normal exception handling</span>
+        <span class="hljs-keyword">return</span> EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initialize</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; application_name, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; minidump_path)</span> </span>{
+        <span class="hljs-keyword">if</span> (initialized) <span class="hljs-keyword">return</span>;
+
+        app_name = application_name;
+        dump_path = minidump_path;
+
+        <span class="hljs-comment">// Create the dump directory if it doesn't exist</span>
+        CreateDirectoryA(dump_path.c_str(), <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Set up the exception handler</span>
+        SetUnhandledExceptionFilter(windows_exception_handler);
+
+        initialized = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__linux__)</span>
+    <span class="hljs-comment">// Linux implementation using Google Breakpad</span>
+    <span class="hljs-comment">// Note: This requires linking against the Google Breakpad library</span>
+
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"client/linux/handler/exception_handler.h"</span></span>
+
+    <span class="hljs-comment">// Callback for when a minidump is generated</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">minidump_callback</span><span class="hljs-params">(<span class="hljs-keyword">const</span> google_breakpad::MinidumpDescriptor&amp; descriptor,
+                                 <span class="hljs-keyword">void</span>* context, <span class="hljs-keyword">bool</span> succeeded)</span> </span>{
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Minidump generated: "</span> &lt;&lt; descriptor.path() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> succeeded;
+    }
+
+    google_breakpad::ExceptionHandler* exception_handler = <span class="hljs-literal">nullptr</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initialize</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; application_name, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; minidump_path)</span> </span>{
+        <span class="hljs-keyword">if</span> (initialized) <span class="hljs-keyword">return</span>;
+
+        app_name = application_name;
+        dump_path = minidump_path;
+
+        <span class="hljs-comment">// Create the dump directory if it doesn't exist</span>
+        <span class="hljs-built_in">std</span>::filesystem::create_directories(dump_path);
+
+        <span class="hljs-comment">// Set up the exception handler</span>
+        <span class="hljs-function">google_breakpad::MinidumpDescriptor <span class="hljs-title">descriptor</span><span class="hljs-params">(dump_path)</span></span>;
+        exception_handler = <span class="hljs-keyword">new</span> google_breakpad::ExceptionHandler(
+            descriptor,
+            <span class="hljs-literal">nullptr</span>,
+            minidump_callback,
+            <span class="hljs-literal">nullptr</span>,
+            <span class="hljs-literal">true</span>,
+            <span class="hljs-number">-1</span>
+        );
+
+        initialized = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">elif</span> defined(__APPLE__)</span>
+    <span class="hljs-comment">// macOS implementation using Google Breakpad</span>
+    <span class="hljs-comment">// Similar to Linux implementation</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_analyzing_minidumps"><a class="anchor" href="#_analyzing_minidumps"></a>Analyzing Minidumps</h3>
+<div class="paragraph">
+<p>Minidumps are best used to understand CPU-side state around a crash (e.g., which thread faulted, call stacks leading to vkQueueSubmit/vkQueuePresent, allocator misuse) and to correlate with a GPU crash dump from vendor tools. Here’s a brief workflow on different platforms:</p>
+</div>
+<div class="sect3">
+<h4 id="_windows"><a class="anchor" href="#_windows"></a>Windows</h4>
+<div class="paragraph">
+<p>On Windows, you can use Visual Studio or WinDbg to analyze minidumps:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Visual Studio</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Open Visual Studio</p>
+</li>
+<li>
+<p>Go to File &gt; Open &gt; File and select the .dmp file</p>
+</li>
+<li>
+<p>Visual Studio will load the minidump and show the call stack at the time of the crash</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>WinDbg</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Open WinDbg</p>
+</li>
+<li>
+<p>Open the minidump file</p>
+</li>
+<li>
+<p>Use commands like <code>.ecxr</code> to examine the exception context record</p>
+</li>
+<li>
+<p>Use <code>k</code> to view the call stack</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_linux_and_macos"><a class="anchor" href="#_linux_and_macos"></a>Linux and macOS</h4>
+<div class="paragraph">
+<p>On Linux and macOS, you can use tools like GDB or LLDB to analyze minidumps generated by Google Breakpad:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Using minidump_stackwalk</strong> (part of Google Breakpad):
+<code>`
+minidump_stackwalk minidump_file.dmp /path/to/symbols &gt; stacktrace.txt
+</code>`</p>
+</li>
+<li>
+<p><strong>Using GDB</strong>:
+<code>`
+gdb /path/to/executable
+(gdb) core-file /path/to/minidump
+(gdb) bt
+</code>`</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vulkan_specific_crash_information"><a class="anchor" href="#_vulkan_specific_crash_information"></a>Vulkan-Specific Crash Information</h3>
+<div class="paragraph">
+<p>For Vulkan applications, it’s helpful to include additional information in your crash reports:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">log_vulkan_detailed_info</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::ofstream&amp; <span class="hljs-built_in">log</span>, vk::raii::PhysicalDevice&amp; physical_device,
+                             vk::raii::Device&amp; device)</span> </span>{
+    <span class="hljs-comment">// Log physical device properties</span>
+    <span class="hljs-keyword">auto</span> properties = physical_device.getProperties();
+    <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"GPU: "</span> &lt;&lt; properties.deviceName &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Driver Version: "</span> &lt;&lt; properties.driverVersion &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Vulkan API Version: "</span>
+        &lt;&lt; VK_VERSION_MAJOR(properties.apiVersion) &lt;&lt; <span class="hljs-string">"."</span>
+        &lt;&lt; VK_VERSION_MINOR(properties.apiVersion) &lt;&lt; <span class="hljs-string">"."</span>
+        &lt;&lt; VK_VERSION_PATCH(properties.apiVersion) &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+    <span class="hljs-comment">// Log memory usage</span>
+    <span class="hljs-keyword">auto</span> memory_properties = physical_device.getMemoryProperties();
+    <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Memory Heaps:"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; memory_properties.memoryHeapCount; i++) {
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"  Heap "</span> &lt;&lt; i &lt;&lt; <span class="hljs-string">": "</span>
+            &lt;&lt; (memory_properties.memoryHeaps[i].size / (<span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>)) &lt;&lt; <span class="hljs-string">" MB"</span>;
+        <span class="hljs-keyword">if</span> (memory_properties.memoryHeaps[i].flags &amp; vk::MemoryHeapFlagBits::eDeviceLocal) {
+            <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">" (Device Local)"</span>;
+        }
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+
+    <span class="hljs-comment">// Log enabled extensions</span>
+    <span class="hljs-keyword">auto</span> extensions = device.enumerateDeviceExtensionProperties();
+    <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Enabled Extensions:"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; ext : extensions) {
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"  "</span> &lt;&lt; ext.extensionName &lt;&lt; <span class="hljs-string">" (version "</span> &lt;&lt; ext.specVersion &lt;&lt; <span class="hljs-string">")"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+
+    <span class="hljs-comment">// Log current pipeline cache state</span>
+    <span class="hljs-comment">// This can be useful for diagnosing shader-related crashes</span>
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-keyword">auto</span> pipeline_cache_data = device.getPipelineCacheData();
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Pipeline Cache Size: "</span> &lt;&lt; pipeline_cache_data.size() &lt;&lt; <span class="hljs-string">" bytes"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> vk::SystemError&amp; e) {
+        <span class="hljs-built_in">log</span> &lt;&lt; <span class="hljs-string">"Failed to get pipeline cache data: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integrating_with_telemetry_systems"><a class="anchor" href="#_integrating_with_telemetry_systems"></a>Integrating with Telemetry Systems</h3>
+<div class="paragraph">
+<p>For production applications, you might want to automatically upload crash reports to a telemetry system for analysis:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;curl/curl.h&gt;</span></span>
+
+<span class="hljs-keyword">namespace</span> crash_handler {
+    <span class="hljs-comment">// ... existing code ...</span>
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> telemetry_url;
+    <span class="hljs-keyword">bool</span> telemetry_enabled = <span class="hljs-literal">false</span>;
+
+    <span class="hljs-comment">// Upload a minidump to the telemetry server</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">upload_minidump</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; minidump_path)</span> </span>{
+        <span class="hljs-keyword">if</span> (!telemetry_enabled || telemetry_url.empty()) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+
+        CURL* curl = curl_easy_init();
+        <span class="hljs-keyword">if</span> (!curl) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to initialize curl"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+
+        <span class="hljs-comment">// Set up the form data</span>
+        curl_mime* form = curl_mime_init(curl);
+
+        <span class="hljs-comment">// Add the minidump file</span>
+        curl_mimepart* field = curl_mime_addpart(form);
+        curl_mime_name(field, <span class="hljs-string">"minidump"</span>);
+        curl_mime_filedata(field, minidump_path.c_str());
+
+        <span class="hljs-comment">// Add application information</span>
+        field = curl_mime_addpart(form);
+        curl_mime_name(field, <span class="hljs-string">"product"</span>);
+        curl_mime_data(field, app_name.c_str(), CURL_ZERO_TERMINATED);
+
+        <span class="hljs-comment">// Add version information</span>
+        field = curl_mime_addpart(form);
+        curl_mime_name(field, <span class="hljs-string">"version"</span>);
+        curl_mime_data(field, <span class="hljs-string">"1.0.0"</span>, CURL_ZERO_TERMINATED);  <span class="hljs-comment">// Replace with your version</span>
+
+        <span class="hljs-comment">// Set up the request</span>
+        curl_easy_setopt(curl, CURLOPT_URL, telemetry_url.c_str());
+        curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+
+        <span class="hljs-comment">// Perform the request</span>
+        CURLcode res = curl_easy_perform(curl);
+
+        <span class="hljs-comment">// Clean up</span>
+        curl_mime_free(form);
+        curl_easy_cleanup(curl);
+
+        <span class="hljs-keyword">if</span> (res != CURLE_OK) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to upload minidump: "</span> &lt;&lt; curl_easy_strerror(res) &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-comment">// Enable telemetry</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">enable_telemetry</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; url)</span> </span>{
+        telemetry_url = url;
+        telemetry_enabled = <span class="hljs-literal">true</span>;
+
+        <span class="hljs-comment">// Initialize curl</span>
+        curl_global_init(CURL_GLOBAL_ALL);
+    }
+
+    <span class="hljs-comment">// Disable telemetry</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">disable_telemetry</span><span class="hljs-params">()</span> </span>{
+        telemetry_enabled = <span class="hljs-literal">false</span>;
+
+        <span class="hljs-comment">// Clean up curl</span>
+        curl_global_cleanup();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_best_practices_for_crash_handling_vulkangpu_focused"><a class="anchor" href="#_best_practices_for_crash_handling_vulkangpu_focused"></a>Best Practices for Crash Handling (Vulkan/GPU-focused)</h3>
+<div class="paragraph">
+<p>To make crash data actionable for graphics issues, prefer these concrete steps:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Name and label aggressively</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Use VK_EXT_debug_utils to name all objects and insert command buffer labels at pass/material boundaries and before large draw/dispatch batches. Persist a small in-memory ring buffer of recent labels for inclusion in crash artifacts.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Prepare for device loss</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Implement a central handler for VK_ERROR_DEVICE_LOST. Stop submitting work, flush logs/markers, request vendor GPU crash dump data, and exit. Avoid attempting recovery in the same process unless you have a robust reinitialization path.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Capture GPU crash dumps on supported hardware</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Integrate NVIDIA Nsight Aftermath and/or AMD RGD depending on your target audience. Ship with crash dumps enabled in development/beta builds; provide a toggle for users.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Make builds symbol-friendly</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Keep a mapping from pipeline/shader hashes to source/IR/SPIR-V and build IDs. Enable shader debug info where feasible for diagnosis builds.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Record environment info</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Log driver version, Vulkan version, GPU name/PCI ID, pipeline cache UUID, app build/version, and relevant feature toggles. Include this alongside minidumps and GPU crash dumps.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Reproduce deterministically</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Provide a way to disable background variability (e.g., async streaming) and to replay a captured sequence of commands/scenes to reproduce the crash locally.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Respect privacy and distribution concerns</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Clearly document what crash data is collected (minidumps, GPU crash dumps, logs) and require opt‑in for uploads. Strip user-identifiable data.</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>Robust crash handling is essential for maintaining a high-quality Vulkan application. Combine vendor GPU crash dumps (Aftermath, RGD, etc.) with CPU-side minidumps and thorough logging to quickly diagnose and fix issues in production. Treat minidumps as complementary context; the actionable details for graphics faults typically come from GPU crash dump tooling.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore Vulkan extensions for robustness, which can reduce undefined behavior and help prevent crashes in the first place.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_debugging_and_renderdoc.html" class="xref page">Previous: Debugging with VK_KHR_debug_utils and RenderDoc</a> | <a href="05_extensions.html" class="xref page">Next: Vulkan Extensions for Robustness</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

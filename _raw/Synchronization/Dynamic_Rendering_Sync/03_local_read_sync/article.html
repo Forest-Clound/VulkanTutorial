@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local Read Sync: On-Tile Efficiency with Dynamic Rendering :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Local Read Sync: On-Tile Efficiency with Dynamic Rendering</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_best_of_both_worlds">The Best of Both Worlds</a></li><li data-level="1"><a href="#_implementing_the_local_read">Implementing the Local Read</a></li><li data-level="1"><a href="#_slang_integration">Slang Integration</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_best_of_both_worlds"><a class="anchor" href="#_the_best_of_both_worlds"></a>The Best of Both Worlds</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the legacy render pass system, we used subpasses to perform efficient on-tile read operations. This allowed the GPU to read from a color or depth attachment directly from its on-chip memory (the tile cache), avoiding expensive trips to main memory. This was a critical optimization for mobile and tiled-rendering GPUs.</p>
+</div>
+<div class="paragraph">
+<p>With the introduction of <strong>Vulkan 1.4</strong>, this same efficiency is now available in <strong>Dynamic Rendering</strong> through the <code>VK_KHR_dynamic_rendering_local_read</code> feature. This gives us the simplicity of a "pass-less" world with the performance of a subpass-based world.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_local_read"><a class="anchor" href="#_implementing_the_local_read"></a>Implementing the Local Read</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The implementation involves two parts: a specialized barrier and a specific rendering setup. When you use a local read, you tell the GPU: "I want to read from an attachment, but I promise the read will only occur at the same pixel (x, y) location as the current write." This allows the hardware to keep the data on-tile.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Define the Dependency</span>
+<span class="hljs-keyword">auto</span> localReadBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eInputAttachmentRead,
+    .oldLayout = vk::ImageLayout::eRenderingLocalRead,
+    .newLayout = vk::ImageLayout::eRenderingLocalRead,
+    .image = gBufferAttachment.image(),
+    .subresourceRange = subresourceRange
+};
+
+commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;localReadBarrier});
+
+<span class="hljs-comment">// 2. Perform the Rendering</span>
+<span class="hljs-comment">// You must include the local read information in your RenderingInfo</span>
+<span class="hljs-keyword">auto</span> localReadInfo = vk::RenderingInputAttachmentIndexInfo{
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachmentInputIndices = &amp;colorIndex
+};
+
+<span class="hljs-keyword">auto</span> renderingInfo = vk::RenderingInfo{
+    .pNext = &amp;localReadInfo,
+    <span class="hljs-comment">// ...</span>
+};
+
+commandBuffer.beginRendering(renderingInfo);
+<span class="hljs-comment">// ... record your on-tile reads in your Slang shader ...</span>
+commandBuffer.endRendering();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_slang_integration"><a class="anchor" href="#_slang_integration"></a>Slang Integration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In your Slang shader, you use the standard input attachment syntax. The Slang compiler will correctly target the SPIR-V instructions required for local read access. This ensures that your shader code remains clean and portable across different hardware.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Slang snippet</span>
+[[vk::input_attachment_index(<span class="hljs-number">0</span>)]]
+InputAttachment&lt;float4&gt; gBufferInput;
+
+<span class="hljs-function">float4 <span class="hljs-title">main</span><span class="hljs-params">(float2 uv : TEXCOORD0)</span> : SV_Target </span>{
+    float4 data = gBufferInput.SubpassLoad();
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By mastering local read synchronization, you can build a modern deferred renderer that is every bit as efficient as a legacy subpass-based renderer, but with the flexibility and clarity of modern Vulkan. In the next chapter, we’ll see how these principles apply to the direct CPU-to-GPU data movements in <strong>Host Image Copies</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_subpass_replacement.html" class="xref page">Subpass Replacement</a> | Next: <a href="../Host_Image_Copies_Memory_Sync/01_introduction.html" class="xref page">Host Image Copies &amp; Memory Mapped Sync</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

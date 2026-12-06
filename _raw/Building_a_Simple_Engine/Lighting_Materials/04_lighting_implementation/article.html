@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PBR Lighting Implementation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">PBR Lighting Implementation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_implementing_the_pbr_shader">Implementing the PBR Shader</a><ul><li data-level="2"><a href="#_section_1_shader_setup_code_cpu_gpu_communication">Section 1: Shader Setup Code - CPU-GPU Communication</a></li><li data-level="2"><a href="#_section_2_helper_functions_pbr_mathematics">Section 2: Helper Functions - PBR Mathematics</a></li><li data-level="2"><a href="#_section_3_vertex_and_fragment_shader_main_bodies">Section 3: Vertex and Fragment Shader Main Bodies</a></li></ul></li><li data-level="1"><a href="#_understanding_the_why_behind_the_shader">Understanding the "Why" behind the shader</a><ul><li data-level="2"><a href="#_why_these_brdf_terms_d_g_f">Why these BRDF terms (D, G, F)</a></li><li data-level="2"><a href="#_why_the_metallic_roughness">Why the metallic-roughness</a></li><li data-level="2"><a href="#_why_normal_occlusion_and_emissive_maps">Why normal, occlusion, and emissive maps</a></li><li data-level="2"><a href="#_why_hdr_exposure_and_tone_mapping">Why HDR, exposure, and tone mapping</a></li><li data-level="2"><a href="#_practical_tuning_checklist">Practical tuning checklist</a></li></ul></li><li data-level="1"><a href="#_extending_the_renderer">Extending the Renderer</a><ul><li data-level="2"><a href="#_shader_module_creation_and_stage_setup">Shader Module Creation and Stage Setup</a></li><li data-level="2"><a href="#_vertex_input_configuration">Vertex Input Configuration</a></li><li data-level="2"><a href="#_input_assembly_and_primitive_processing">Input Assembly and Primitive Processing</a></li><li data-level="2"><a href="#_viewport_and_dynamic_state_configuration">Viewport and Dynamic State Configuration</a></li><li data-level="2"><a href="#_rasterization_configuration">Rasterization Configuration</a></li><li data-level="2"><a href="#_multisampling_and_anti_aliasing">Multisampling and Anti-Aliasing</a></li><li data-level="2"><a href="#_phase_7_depth_testing_and_z_buffer_configuration">Phase 7: Depth Testing and Z-Buffer Configuration</a></li><li data-level="2"><a href="#_phase_8_color_blending_and_transparency">Phase 8: Color Blending and Transparency</a></li><li data-level="2"><a href="#_phase_9_pipeline_layout_and_resource_binding">Phase 9: Pipeline Layout and Resource Binding</a></li><li data-level="2"><a href="#_phase_10_final_pipeline_creation_and_dynamic_rendering_setup">Phase 10: Final Pipeline Creation and Dynamic Rendering Setup</a></li></ul></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ll implement a Physically Based Rendering (PBR) shader based on the concepts we’ve explored in the previous sections. This shader will use the metallic-roughness workflow that’s compatible with glTF models and push constants for material properties. We’ll examine the shader implementation and then discuss how to integrate it with our engine.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_pbr_shader"><a class="anchor" href="#_implementing_the_pbr_shader"></a>Implementing the PBR Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s create a PBR shader, which we’ll name <code>pbr.slang</code>. This shader implements the metallic-roughness workflow that we’ve discussed, making it compatible with glTF models. It uses push constants for material properties and uniform buffers for transformation matrices and light information.</p>
+</div>
+<div class="paragraph">
+<p>We’ll break this shader into three distinct sections to better understand its architecture:</p>
+</div>
+<div class="sect2">
+<h3 id="_section_1_shader_setup_code_cpu_gpu_communication"><a class="anchor" href="#_section_1_shader_setup_code_cpu_gpu_communication"></a>Section 1: Shader Setup Code - CPU-GPU Communication</h3>
+<div class="paragraph">
+<p>This section establishes the communication interface between the CPU application and GPU shader. It defines the data structures and bindings that allow the CPU to pass information to the GPU efficiently.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Combined vertex and fragment shader for PBR rendering</span>
+
+<span class="hljs-comment">// Input from vertex buffer - Data sent per vertex from CPU</span>
+<span class="hljs-keyword">struct</span> VSInput {
+    <span class="hljs-type">float3</span> Position : <span class="hljs-built_in">POSITION</span>;     <span class="hljs-comment">// 3D position in model space</span>
+    <span class="hljs-type">float3</span> Normal : <span class="hljs-built_in">NORMAL</span>;         <span class="hljs-comment">// Surface normal for lighting calculations</span>
+    <span class="hljs-type">float2</span> UV : <span class="hljs-built_in">TEXCOORD0</span>;          <span class="hljs-comment">// Texture coordinates for material sampling</span>
+    <span class="hljs-type">float4</span> Tangent : <span class="hljs-built_in">TANGENT</span>;       <span class="hljs-comment">// Tangent vector for normal mapping (w component = handedness)</span>
+};
+
+<span class="hljs-comment">// Output from vertex shader / Input to fragment shader - Interpolated data</span>
+<span class="hljs-keyword">struct</span> VSOutput {
+    <span class="hljs-type">float4</span> Position : <span class="hljs-built_in">SV_POSITION</span>; <span class="hljs-comment">// Required clip space position for rasterization</span>
+    <span class="hljs-type">float3</span> WorldPos : <span class="hljs-built_in">POSITION</span>;    <span class="hljs-comment">// World space position for lighting calculations</span>
+    <span class="hljs-type">float3</span> Normal : <span class="hljs-built_in">NORMAL</span>;        <span class="hljs-comment">// World space normal (interpolated)</span>
+    <span class="hljs-type">float2</span> UV : <span class="hljs-built_in">TEXCOORD0</span>;         <span class="hljs-comment">// Texture coordinates (interpolated)</span>
+    <span class="hljs-type">float4</span> Tangent : <span class="hljs-built_in">TANGENT</span>;      <span class="hljs-comment">// World space tangent (interpolated)</span>
+};
+
+<span class="hljs-comment">// Uniform buffer - Global data shared across all vertices/fragments</span>
+<span class="hljs-keyword">struct</span> UniformBufferObject {
+    <span class="hljs-type">float4x4</span> model;                     <span class="hljs-comment">// Model-to-world transformation matrix</span>
+    <span class="hljs-type">float4x4</span> view;                      <span class="hljs-comment">// World-to-camera transformation matrix</span>
+    <span class="hljs-type">float4x4</span> proj;                      <span class="hljs-comment">// Camera-to-clip space projection matrix</span>
+    <span class="hljs-type">float4</span> lightPositions<span class="hljs-meta">[4]</span>;           <span class="hljs-comment">// Light positions in world space</span>
+    <span class="hljs-type">float4</span> lightColors<span class="hljs-meta">[4]</span>;              <span class="hljs-comment">// Light intensities and colors</span>
+    <span class="hljs-type">float4</span> camPos;                      <span class="hljs-comment">// Camera position for view-dependent effects</span>
+    <span class="hljs-type">float</span> exposure;                     <span class="hljs-comment">// HDR exposure control</span>
+    <span class="hljs-type">float</span> gamma;                        <span class="hljs-comment">// Gamma correction value (typically 2.2)</span>
+    <span class="hljs-type">float</span> prefilteredCubeMipLevels;     <span class="hljs-comment">// IBL prefiltered environment map mip levels</span>
+    <span class="hljs-type">float</span> scaleIBLAmbient;              <span class="hljs-comment">// IBL ambient contribution scale</span>
+};
+
+<span class="hljs-comment">// Push constants - Fast, small data updated frequently per material/object</span>
+<span class="hljs-keyword">struct</span> PushConstants {
+    <span class="hljs-type">float4</span> baseColorFactor;             <span class="hljs-comment">// Base color tint/multiplier</span>
+    <span class="hljs-type">float</span> metallicFactor;               <span class="hljs-comment">// Metallic property multiplier</span>
+    <span class="hljs-type">float</span> roughnessFactor;              <span class="hljs-comment">// Surface roughness multiplier</span>
+    <span class="hljs-type">int</span> baseColorTextureSet;            <span class="hljs-comment">// Texture binding index for base color (-1 = none)</span>
+    <span class="hljs-type">int</span> physicalDescriptorTextureSet;   <span class="hljs-comment">// Texture binding for metallic/roughness</span>
+    <span class="hljs-type">int</span> normalTextureSet;               <span class="hljs-comment">// Texture binding for normal maps</span>
+    <span class="hljs-type">int</span> occlusionTextureSet;            <span class="hljs-comment">// Texture binding for ambient occlusion</span>
+    <span class="hljs-type">int</span> emissiveTextureSet;             <span class="hljs-comment">// Texture binding for emissive maps</span>
+    <span class="hljs-type">float</span> alphaMask;                    <span class="hljs-comment">// Alpha masking enable flag</span>
+    <span class="hljs-type">float</span> alphaMaskCutoff;              <span class="hljs-comment">// Alpha cutoff threshold</span>
+};
+
+<span class="hljs-comment">// Mathematical constants</span>
+<span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-type">float</span> PI = <span class="hljs-number">3.14159265359</span>;
+
+<span class="hljs-comment">// Resource bindings - Connect CPU resources to GPU shader registers</span>
+<span class="hljs-meta">[[vk::binding(0, 0)]</span>] ConstantBuffer&lt;UniformBufferObject&gt; ubo;
+<span class="hljs-meta">[[vk::binding(1, 0)]</span>] <span class="hljs-type">Texture2D</span> baseColorMap;
+<span class="hljs-meta">[[vk::binding(1, 0)]</span>] <span class="hljs-type">SamplerState</span> baseColorSampler;
+<span class="hljs-meta">[[vk::binding(2, 0)]</span>] <span class="hljs-type">Texture2D</span> metallicRoughnessMap;
+<span class="hljs-meta">[[vk::binding(2, 0)]</span>] <span class="hljs-type">SamplerState</span> metallicRoughnessSampler;
+<span class="hljs-meta">[[vk::binding(3, 0)]</span>] <span class="hljs-type">Texture2D</span> normalMap;
+<span class="hljs-meta">[[vk::binding(3, 0)]</span>] <span class="hljs-type">SamplerState</span> normalSampler;
+<span class="hljs-meta">[[vk::binding(4, 0)]</span>] <span class="hljs-type">Texture2D</span> occlusionMap;
+<span class="hljs-meta">[[vk::binding(4, 0)]</span>] <span class="hljs-type">SamplerState</span> occlusionSampler;
+<span class="hljs-meta">[[vk::binding(5, 0)]</span>] <span class="hljs-type">Texture2D</span> emissiveMap;
+<span class="hljs-meta">[[vk::binding(5, 0)]</span>] <span class="hljs-type">SamplerState</span> emissiveSampler;
+
+<span class="hljs-meta">[[vk::push_constant]</span>] PushConstants material;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Key Concepts Explained:</strong></p>
+</div>
+<div class="paragraph">
+<p>The vertex input layout defines how vertex data is structured in GPU memory, with semantic annotations like POSITION and NORMAL telling the GPU how to interpret each data component. This structured approach allows the graphics pipeline to efficiently process vertex attributes and pass them through the rendering stages.</p>
+</div>
+<div class="paragraph">
+<p>When it comes to data management, we use two primary mechanisms: uniform buffers and push constants. Uniform buffers are larger, read-only memory blocks that efficiently store data shared across many draw calls, making them perfect for transformation matrices and lighting information that remain constant across multiple objects. Push constants, on the other hand, are smaller (typically limited to 128 bytes or less) but much faster for frequently changing per-object data like material properties, making them ideal for our material system.</p>
+</div>
+<div class="paragraph">
+<p>The resource binding syntax using <code>[[vk::binding(x, y)]]</code> creates the essential link between CPU resources and GPU shader registers. The first number represents the binding index, while the second specifies the descriptor set, allowing us to organize and efficiently access textures, samplers, and other resources from within our shaders.</p>
+</div>
+<div class="paragraph">
+<p>Finally, the interpolation system works seamlessly in the background, where data in our <code>VSOutput</code> structure gets automatically interpolated across triangle surfaces by the GPU’s rasterization hardware, ensuring smooth transitions of attributes like normals and texture coordinates across the rendered surface.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_section_2_helper_functions_pbr_mathematics"><a class="anchor" href="#_section_2_helper_functions_pbr_mathematics"></a>Section 2: Helper Functions - PBR Mathematics</h3>
+<div class="paragraph">
+<p>This section contains the mathematical foundation of Physically Based Rendering. These functions implement the Cook-Torrance microfacet BRDF model, which approximates how light interacts with real-world materials at a microscopic level.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Normal Distribution Function (D) - GGX/Trowbridge-Reitz Distribution</span>
+<span class="hljs-comment">// Describes the statistical distribution of microfacet orientations</span>
+<span class="hljs-type">float</span> DistributionGGX(<span class="hljs-type">float</span> NdotH, <span class="hljs-type">float</span> roughness) {
+    <span class="hljs-type">float</span> a = roughness * roughness;        <span class="hljs-comment">// Remapping for more perceptual linearity</span>
+    <span class="hljs-type">float</span> a2 = a * a;
+    <span class="hljs-type">float</span> NdotH2 = NdotH * NdotH;
+
+    <span class="hljs-type">float</span> nom = a2;                         <span class="hljs-comment">// Numerator: concentration factor</span>
+    <span class="hljs-type">float</span> denom = (NdotH2 * (a2 - <span class="hljs-number">1.0</span>) + <span class="hljs-number">1.0</span>);
+    denom = PI * denom * denom;             <span class="hljs-comment">// Normalization factor</span>
+
+    <span class="hljs-keyword">return</span> nom / denom;                     <span class="hljs-comment">// Normalized distribution</span>
+}
+
+<span class="hljs-comment">// Geometry Function (G) - Smith's method with Schlick-GGX approximation</span>
+<span class="hljs-comment">// Models self-shadowing and masking between microfacets</span>
+<span class="hljs-type">float</span> GeometrySmith(<span class="hljs-type">float</span> NdotV, <span class="hljs-type">float</span> NdotL, <span class="hljs-type">float</span> roughness) {
+    <span class="hljs-type">float</span> r = roughness + <span class="hljs-number">1.0</span>;
+    <span class="hljs-type">float</span> k = (r * r) / <span class="hljs-number">8.0</span>;               <span class="hljs-comment">// Direct lighting remapping</span>
+
+    <span class="hljs-comment">// Geometry obstruction from view direction (masking)</span>
+    <span class="hljs-type">float</span> ggx1 = NdotV / (NdotV * (<span class="hljs-number">1.0</span> - k) + k);
+    <span class="hljs-comment">// Geometry obstruction from light direction (shadowing)</span>
+    <span class="hljs-type">float</span> ggx2 = NdotL / (NdotL * (<span class="hljs-number">1.0</span> - k) + k);
+
+    <span class="hljs-keyword">return</span> ggx1 * ggx2;                     <span class="hljs-comment">// Combined masking-shadowing</span>
+}
+
+<span class="hljs-comment">// Fresnel Reflectance (F) - Schlick's approximation</span>
+<span class="hljs-comment">// Models how reflectance changes with viewing angle</span>
+<span class="hljs-type">float3</span> FresnelSchlick(<span class="hljs-type">float</span> cosTheta, <span class="hljs-type">float3</span> F0) {
+    <span class="hljs-keyword">return</span> F0 + (<span class="hljs-number">1.0</span> - F0) * <span class="hljs-built_in">pow</span>(<span class="hljs-number">1.0</span> - cosTheta, <span class="hljs-number">5.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Mathematical Concepts &amp; References:</strong></p>
+</div>
+<div class="paragraph">
+<p>The foundation of our PBR implementation rests on microfacet theory, which recognizes that real surfaces consist of countless microscopic facets with varying orientations. Rather than trying to model each individual facet, the BRDF statistically represents their collective behavior, allowing us to achieve realistic lighting without the computational complexity of simulating every surface detail. This approach was thoroughly explored in Walter et al.'s seminal 2007 paper "Microfacet Models for Refraction through Rough Surfaces," which you can find at <a href="https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf">their comprehensive BSDF documentation</a>.</p>
+</div>
+<div class="paragraph">
+<p>Our choice of the GGX distribution function, also known as Trowbridge-Reitz, stems from its ability to produce realistic highlight shapes with longer tails compared to older models like Blinn-Phong. This distribution function has become the standard in modern real-time rendering because it closely matches measured material data and provides the natural falloff that we observe in real-world materials. Eric Heitz’s 2014 work "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs" provides deep insights into why this distribution works so well in practice.</p>
+</div>
+<div class="paragraph">
+<p>The Smith geometry function plays a crucial role by accounting for the statistical correlation between masking (when the viewer can’t see a microfacet) and shadowing (when light can’t reach a microfacet). This might seem like a technical detail, but it prevents energy gain at grazing angles where naive models become unrealistically bright, ensuring our materials look believable under all viewing conditions.</p>
+</div>
+<div class="paragraph">
+<p>The Fresnel effect captures a phenomenon we see every day: materials become more reflective at grazing angles, like water appearing mirror-like when viewed from the side. Schlick’s approximation gives us this essential behavior while trading some accuracy for the performance we need in real-time applications. The F0 parameter represents reflectance at normal incidence (0° viewing angle), allowing us to control how reflective different materials appear when viewed head-on.</p>
+</div>
+<div class="paragraph">
+<p>Finally, energy conservation ensures that the sum of reflected and transmitted light never exceeds the incident light, maintaining physical plausibility. This principle guides how we balance diffuse and specular components, ensuring our materials look consistent and believable under varying lighting conditions.</p>
+</div>
+<div class="paragraph">
+<p><strong>Further Reading:</strong></p>
+</div>
+<div class="paragraph">
+<p>For deeper exploration of these concepts, "Real-Time Rendering, 4th Edition" Chapter 9 on Physically Based Shading provides comprehensive coverage of the theory and practice. The online "PBR Book" by Pharr, Jakob, and Humphreys at <a href="https://pbr-book.org/" class="bare">https://pbr-book.org/</a> offers an exhaustive mathematical treatment of physically based rendering. For practical implementation insights, Epic Games' "Real Shading in Unreal Engine 4" presentation from the <a href="https://blog.selfshadow.com/publications/s2013-shading-course/">2013 Shading Course</a> demonstrates how these concepts translate into production-ready code.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_section_3_vertex_and_fragment_shader_main_bodies"><a class="anchor" href="#_section_3_vertex_and_fragment_shader_main_bodies"></a>Section 3: Vertex and Fragment Shader Main Bodies</h3>
+<div class="paragraph">
+<p>This section contains the actual shader entry points that execute for each vertex and fragment (pixel). The vertex shader transforms geometry, while the fragment shader implements the full PBR lighting model.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Vertex shader entry point - Executes once per vertex</span>
+<span class="hljs-meta">[[shader("vertex")]</span>]
+VSOutput VSMain(VSInput input)
+{
+    VSOutput output;
+
+    <span class="hljs-comment">// Transform vertex position through the rendering pipeline</span>
+    <span class="hljs-comment">// Model -&gt; World -&gt; Camera -&gt; Clip space transformation chain</span>
+    <span class="hljs-type">float4</span> worldPos = <span class="hljs-built_in">mul</span>(ubo.model, <span class="hljs-type">float4</span>(input.Position, <span class="hljs-number">1.0</span>));
+    output.Position = <span class="hljs-built_in">mul</span>(ubo.proj, <span class="hljs-built_in">mul</span>(ubo.view, worldPos));
+
+    <span class="hljs-comment">// Pass world position for fragment lighting calculations</span>
+    <span class="hljs-comment">// Fragment shader needs world space position to calculate light vectors</span>
+    output.WorldPos = worldPos.xyz;
+
+    <span class="hljs-comment">// Transform normal from model space to world space</span>
+    <span class="hljs-comment">// Use only rotation/scale part of model matrix (upper-left 3x3)</span>
+    <span class="hljs-comment">// Normalize to ensure unit length after transformation</span>
+    output.Normal = <span class="hljs-built_in">normalize</span>(<span class="hljs-built_in">mul</span>((<span class="hljs-type">float3x3</span>)ubo.model, input.Normal));
+
+    <span class="hljs-comment">// Pass through texture coordinates unchanged</span>
+    <span class="hljs-comment">// UV coordinates are typically in [0,1] range and don't need transformation</span>
+    output.UV = input.UV;
+
+    <span class="hljs-comment">// Pass tangent vector for normal mapping</span>
+    <span class="hljs-comment">// Will be used in fragment shader to construct tangent-space basis</span>
+    output.Tangent = input.Tangent;
+
+    <span class="hljs-keyword">return</span> output;
+}
+
+<span class="hljs-comment">// Fragment shader entry point - Executes once per pixel</span>
+<span class="hljs-meta">[[shader("fragment")]</span>]
+<span class="hljs-type">float4</span> PSMain(VSOutput input) : <span class="hljs-built_in">SV_TARGET</span>
+{
+    <span class="hljs-comment">// === MATERIAL PROPERTY SAMPLING ===</span>
+    <span class="hljs-comment">// Sample base color texture and apply material color factor</span>
+    <span class="hljs-type">float4</span> baseColor = baseColorMap.Sample(baseColorSampler, input.UV) * material.baseColorFactor;
+
+    <span class="hljs-comment">// Sample metallic-roughness texture (metallic=B channel, roughness=G channel)</span>
+    <span class="hljs-comment">// glTF standard: metallic stored in blue, roughness in green</span>
+    <span class="hljs-type">float2</span> metallicRoughness = metallicRoughnessMap.Sample(metallicRoughnessSampler, input.UV).bg;
+    <span class="hljs-type">float</span> metallic = metallicRoughness.x * material.metallicFactor;
+    <span class="hljs-type">float</span> roughness = metallicRoughness.y * material.roughnessFactor;
+
+    <span class="hljs-comment">// Sample ambient occlusion (typically stored in red channel)</span>
+    <span class="hljs-type">float</span> ao = occlusionMap.Sample(occlusionSampler, input.UV).r;
+
+    <span class="hljs-comment">// Sample emissive texture for self-illuminating materials</span>
+    <span class="hljs-type">float3</span> emissive = emissiveMap.Sample(emissiveSampler, input.UV).rgb;
+
+    <span class="hljs-comment">// === NORMAL CALCULATION ===</span>
+    <span class="hljs-comment">// Start with interpolated surface normal</span>
+    <span class="hljs-type">float3</span> N = <span class="hljs-built_in">normalize</span>(input.Normal);
+
+    <span class="hljs-comment">// Apply normal mapping if texture is available</span>
+    <span class="hljs-keyword">if</span> (material.normalTextureSet &gt;= <span class="hljs-number">0</span>) {
+        <span class="hljs-comment">// Sample normal map and convert from [0,1] to [-1,1] range</span>
+        <span class="hljs-type">float3</span> tangentNormal = normalMap.Sample(normalSampler, input.UV).xyz * <span class="hljs-number">2.0</span> - <span class="hljs-number">1.0</span>;
+
+        <span class="hljs-comment">// Construct tangent-space to world-space transformation matrix (TBN)</span>
+        <span class="hljs-type">float3</span> T = <span class="hljs-built_in">normalize</span>(input.Tangent.xyz);              <span class="hljs-comment">// Tangent</span>
+        <span class="hljs-type">float3</span> B = <span class="hljs-built_in">normalize</span>(<span class="hljs-built_in">cross</span>(N, T)) * input.Tangent.w;  <span class="hljs-comment">// Bitangent (w = handedness)</span>
+        <span class="hljs-type">float3x3</span> TBN = <span class="hljs-type">float3x3</span>(T, B, N);                     <span class="hljs-comment">// Tangent-Bitangent-Normal matrix</span>
+
+        <span class="hljs-comment">// Transform normal from tangent space to world space</span>
+        N = <span class="hljs-built_in">normalize</span>(<span class="hljs-built_in">mul</span>(tangentNormal, TBN));
+    }
+
+    <span class="hljs-comment">// === LIGHTING SETUP ===</span>
+    <span class="hljs-comment">// Calculate view direction (fragment to camera)</span>
+    <span class="hljs-type">float3</span> V = <span class="hljs-built_in">normalize</span>(ubo.camPos.xyz - input.WorldPos);
+
+    <span class="hljs-comment">// Calculate reflection vector for environment mapping</span>
+    <span class="hljs-type">float3</span> R = <span class="hljs-built_in">reflect</span>(-V, N);
+
+    <span class="hljs-comment">// === PBR MATERIAL SETUP ===</span>
+    <span class="hljs-comment">// Calculate F0 (reflectance at normal incidence)</span>
+    <span class="hljs-comment">// Non-metals: low reflectance (~0.04), Metals: colored reflectance from base color</span>
+    <span class="hljs-type">float3</span> F0 = <span class="hljs-type">float3</span>(<span class="hljs-number">0.04</span>, <span class="hljs-number">0.04</span>, <span class="hljs-number">0.04</span>);  <span class="hljs-comment">// Dielectric default</span>
+    F0 = <span class="hljs-built_in">lerp</span>(F0, baseColor.rgb, metallic); <span class="hljs-comment">// Lerp to metallic behavior</span>
+
+    <span class="hljs-comment">// Initialize outgoing radiance accumulator</span>
+    <span class="hljs-type">float3</span> Lo = <span class="hljs-type">float3</span>(<span class="hljs-number">0.0</span>, <span class="hljs-number">0.0</span>, <span class="hljs-number">0.0</span>);
+
+    <span class="hljs-comment">// === DIRECT LIGHTING LOOP ===</span>
+    <span class="hljs-comment">// Calculate contribution from each light source</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">4</span>; i++) {
+        <span class="hljs-type">float3</span> lightPos = ubo.lightPositions<span class="hljs-meta">[i]</span>.xyz;
+        <span class="hljs-type">float3</span> lightColor = ubo.lightColors<span class="hljs-meta">[i]</span>.rgb;
+
+        <span class="hljs-comment">// Calculate light direction and attenuation</span>
+        <span class="hljs-type">float3</span> L = <span class="hljs-built_in">normalize</span>(lightPos - input.WorldPos);      <span class="hljs-comment">// Light direction</span>
+        <span class="hljs-type">float</span> <span class="hljs-built_in">distance</span> = <span class="hljs-built_in">length</span>(lightPos - input.WorldPos);   <span class="hljs-comment">// Distance for falloff</span>
+        <span class="hljs-type">float</span> attenuation = <span class="hljs-number">1.0</span> / (<span class="hljs-built_in">distance</span> * <span class="hljs-built_in">distance</span>);     <span class="hljs-comment">// Inverse square falloff</span>
+        <span class="hljs-type">float3</span> radiance = lightColor * attenuation;           <span class="hljs-comment">// Attenuated light color</span>
+
+        <span class="hljs-comment">// Calculate half vector (between view and light directions)</span>
+        <span class="hljs-type">float3</span> H = <span class="hljs-built_in">normalize</span>(V + L);
+
+        <span class="hljs-comment">// === BRDF EVALUATION ===</span>
+        <span class="hljs-comment">// Calculate all necessary dot products for BRDF terms</span>
+        <span class="hljs-type">float</span> NdotL = <span class="hljs-built_in">max</span>(<span class="hljs-built_in">dot</span>(N, L), <span class="hljs-number">0.0</span>);  <span class="hljs-comment">// Lambertian falloff</span>
+        <span class="hljs-type">float</span> NdotV = <span class="hljs-built_in">max</span>(<span class="hljs-built_in">dot</span>(N, V), <span class="hljs-number">0.0</span>);  <span class="hljs-comment">// View angle</span>
+        <span class="hljs-type">float</span> NdotH = <span class="hljs-built_in">max</span>(<span class="hljs-built_in">dot</span>(N, H), <span class="hljs-number">0.0</span>);  <span class="hljs-comment">// Half vector for specular</span>
+        <span class="hljs-type">float</span> HdotV = <span class="hljs-built_in">max</span>(<span class="hljs-built_in">dot</span>(H, V), <span class="hljs-number">0.0</span>);  <span class="hljs-comment">// For Fresnel calculation</span>
+
+        <span class="hljs-comment">// Evaluate Cook-Torrance BRDF components</span>
+        <span class="hljs-type">float</span> D = DistributionGGX(NdotH, roughness);    <span class="hljs-comment">// Normal distribution</span>
+        <span class="hljs-type">float</span> G = GeometrySmith(NdotV, NdotL, roughness); <span class="hljs-comment">// Geometry function</span>
+        <span class="hljs-type">float3</span> F = FresnelSchlick(HdotV, F0);           <span class="hljs-comment">// Fresnel reflectance</span>
+
+        <span class="hljs-comment">// Calculate specular BRDF</span>
+        <span class="hljs-type">float3</span> numerator = D * G * F;
+        <span class="hljs-type">float</span> denominator = <span class="hljs-number">4.0</span> * NdotV * NdotL + <span class="hljs-number">0.0001</span>; <span class="hljs-comment">// Prevent division by zero</span>
+        <span class="hljs-type">float3</span> specular = numerator / denominator;
+
+        <span class="hljs-comment">// === ENERGY CONSERVATION ===</span>
+        <span class="hljs-comment">// Fresnel term represents specular reflection ratio</span>
+        <span class="hljs-type">float3</span> kS = F;                          <span class="hljs-comment">// Specular contribution</span>
+        <span class="hljs-type">float3</span> kD = <span class="hljs-type">float3</span>(<span class="hljs-number">1.0</span>, <span class="hljs-number">1.0</span>, <span class="hljs-number">1.0</span>) - kS; <span class="hljs-comment">// Diffuse contribution (energy conservation)</span>
+        kD *= <span class="hljs-number">1.0</span> - metallic;                   <span class="hljs-comment">// Metals have no diffuse reflection</span>
+
+        <span class="hljs-comment">// === RADIANCE ACCUMULATION ===</span>
+        <span class="hljs-comment">// Combine diffuse (Lambertian) and specular (Cook-Torrance) terms</span>
+        <span class="hljs-comment">// Multiply by incident radiance and cosine foreshortening</span>
+        Lo += (kD * baseColor.rgb / PI + specular) * radiance * NdotL;
+    }
+
+    <span class="hljs-comment">// === AMBIENT AND EMISSIVE ===</span>
+    <span class="hljs-comment">// Add simple ambient lighting (should be replaced with IBL in production)</span>
+    <span class="hljs-type">float3</span> ambient = <span class="hljs-type">float3</span>(<span class="hljs-number">0.03</span>, <span class="hljs-number">0.03</span>, <span class="hljs-number">0.03</span>) * baseColor.rgb * ao;
+
+    <span class="hljs-comment">// Combine all lighting contributions</span>
+    <span class="hljs-type">float3</span> color = ambient + Lo + emissive;
+
+    <span class="hljs-comment">// === HDR TONE MAPPING AND GAMMA CORRECTION ===</span>
+    <span class="hljs-comment">// Apply Reinhard tone mapping to compress HDR values to [0,1] range</span>
+    color = color / (color + <span class="hljs-type">float3</span>(<span class="hljs-number">1.0</span>, <span class="hljs-number">1.0</span>, <span class="hljs-number">1.0</span>));
+
+    <span class="hljs-comment">// Apply gamma correction for sRGB display (inverse gamma)</span>
+    color = <span class="hljs-built_in">pow</span>(color, <span class="hljs-type">float3</span>(<span class="hljs-number">1.0</span> / ubo.gamma, <span class="hljs-number">1.0</span> / ubo.gamma, <span class="hljs-number">1.0</span> / ubo.gamma));
+
+    <span class="hljs-comment">// Output final color with original alpha</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(color, baseColor.a);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Vertex Shader Objectives:</strong></p>
+</div>
+<div class="paragraph">
+<p>The vertex shader serves as the first stage of our rendering pipeline, with its primary responsibility being geometric transformation. It converts vertex positions through the standard MVP (Model-View-Projection) matrix pipeline, systematically transforming coordinates from model space to world space, then to camera space, and finally to clip space in preparation for rasterization. This transformation chain ensures that our 3D geometry appears correctly positioned and projected for the viewer.</p>
+</div>
+<div class="paragraph">
+<p>Beyond basic transformation, the vertex shader handles crucial attribute processing by transforming normals from model space to world space and passing through texture coordinates and tangent vectors that the fragment shader will need. This attribute processing ensures that lighting calculations in the fragment shader receive properly transformed surface information, while texture coordinates and tangent vectors maintain their relationships for accurate material sampling and normal mapping.</p>
+</div>
+<div class="paragraph">
+<p>The vertex shader also performs essential data preparation by setting up interpolated values that the fragment shader requires for lighting calculations. These interpolated values, such as world positions and transformed normals, get automatically interpolated across triangle surfaces by the GPU’s rasterization hardware, providing smooth transitions that enable realistic per-pixel lighting in the subsequent fragment stage.</p>
+</div>
+<div class="paragraph">
+<p><strong>Fragment Shader Objectives:</strong></p>
+</div>
+<div class="paragraph">
+<p>The fragment shader represents the heart of our PBR implementation, beginning with comprehensive material sampling that extracts surface properties like color, roughness, and metallic values from texture maps. This sampling process reads multiple texture channels according to the glTF standard, combining texture data with material parameters passed through push constants to determine the final surface characteristics for each pixel.</p>
+</div>
+<div class="paragraph">
+<p>Normal mapping reconstruction forms another critical objective, where the fragment shader takes encoded normal information from normal maps and reconstructs detailed surface normals that simulate fine geometric detail without requiring additional geometry. This process involves sampling the normal map, transforming the values from texture space to world space using the tangent-bitangent-normal matrix, and applying the resulting detailed normals to lighting calculations.</p>
+</div>
+<div class="paragraph">
+<p>The core PBR lighting implementation brings together all these elements using the Cook-Torrance microfacet model with proper energy conservation. This involves evaluating the distribution, geometry, and Fresnel terms of the BRDF, carefully balancing diffuse and specular contributions to ensure physically plausible results across all viewing angles and material types.</p>
+</div>
+<div class="paragraph">
+<p>Finally, post-processing operations convert the HDR linear lighting results into display-appropriate sRGB values through tone mapping and gamma correction. This final stage compresses the high dynamic range values generated by realistic lighting calculations into the limited range that displays can show, while maintaining visual fidelity and preventing the harsh clipping that would otherwise occur with bright highlights.</p>
+</div>
+<div class="paragraph">
+<p><strong>Key Implementation Details:</strong></p>
+</div>
+<div class="paragraph">
+<p>Our implementation carefully follows established conventions and best practices to ensure compatibility and visual quality. We adhere to the glTF texture channel convention where metallic information uses the blue channel and roughness uses the green channel, enabling seamless integration with standard 3D authoring tools and asset pipelines. This convention ensures that materials created in external tools will render correctly without requiring texture channel remapping or custom import procedures.</p>
+</div>
+<div class="paragraph">
+<p>Energy conservation remains paramount throughout our implementation, with careful attention paid to ensuring that diffuse plus specular contributions never exceed unity through the kS/kD relationship. This physical constraint prevents materials from appearing to emit more light than they receive, maintaining believable appearance across different lighting conditions and viewing angles while avoiding the artificial brightness that can plague non-physically-based approaches.</p>
+</div>
+<div class="paragraph">
+<p>Numerical stability considerations appear throughout the implementation, with small epsilon values added to prevent division by zero in BRDF calculations and careful handling of edge cases where mathematical operations might produce undefined results. These seemingly minor details prove crucial for robust rendering that handles extreme material parameters and unusual viewing angles without producing artifacts or rendering failures.</p>
+</div>
+<div class="paragraph">
+<p>The HDR pipeline architecture ensures that all lighting calculations occur in linear space, preserving the full dynamic range of realistic lighting throughout the computation stages and only applying gamma correction at the final output stage. This approach maintains maximum precision and accuracy in the lighting calculations while ensuring that the final image appears correct on standard sRGB displays.</p>
+</div>
+<div class="paragraph">
+<p>This shader implements the PBR lighting model with the metallic-roughness workflow, but the goal here is not just to show "what" the code does — it’s to explain "why" each piece exists.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_the_why_behind_the_shader"><a class="anchor" href="#_understanding_the_why_behind_the_shader"></a>Understanding the "Why" behind the shader</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_why_these_brdf_terms_d_g_f"><a class="anchor" href="#_why_these_brdf_terms_d_g_f"></a>Why these BRDF terms (D, G, F)</h3>
+<div class="paragraph">
+<p>The Normal Distribution Function (D) serves as the statistical heart of our microfacet model, determining how many surface microfacets are oriented to reflect light directly toward the viewer. This function explains why rough surfaces produce broader, dimmer highlights while smooth surfaces create tight, bright reflections. We chose the GGX distribution because it matches measured material data remarkably well and produces the natural long tails in highlights that we observe in real-world materials, avoiding the artificial cutoff that plagued older distribution functions like Blinn-Phong.</p>
+</div>
+<div class="paragraph">
+<p>The Geometry function (G) addresses a crucial physical reality: microfacets cast shadows on each other and can be hidden from view depending on the surface roughness and viewing angle. Without proper geometric consideration, highlights become unrealistically bright as roughness increases because we’d be ignoring the natural self-shadowing and masking that occurs on rough surfaces. Smith’s approach with our roughness-derived k parameter provides an efficient yet physically plausible solution that maintains energy conservation across all viewing conditions.</p>
+</div>
+<div class="paragraph">
+<p>Fresnel reflectance (F) captures one of the most fundamental optical phenomena we encounter daily: surfaces become more reflective at grazing angles, just as you can see your reflection clearly in water when looking across its surface but hardly at all when looking straight down. Schlick’s approximation gives us this essential angle-dependent behavior with minimal computational cost, while the F0 parameter allows us to control how reflective materials appear when viewed head-on, distinguishing between different material types.</p>
+</div>
+<div class="paragraph">
+<p>Energy conservation ties these components together by ensuring that the sum of reflected light never exceeds the incident light, maintaining physical plausibility. When more light reflects specularly (kS), correspondingly less can reflect diffusely (kD = 1 - kS), creating the natural balance that keeps materials looking believable across different lighting conditions and viewing angles while preventing the artificial brightness that can make rendered scenes look unrealistic.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_why_the_metallic_roughness"><a class="anchor" href="#_why_the_metallic_roughness"></a>Why the metallic-roughness</h3>
+<div class="paragraph">
+<p>The metallic-roughness workflow has become the industry standard primarily due to its adoption by the glTF specification, which standardizes this approach with metallic information stored in the blue channel and roughness in the green channel by convention. This standardization creates a seamless ecosystem where assets created in any glTF-compliant tool will render consistently across different engines and applications, eliminating the texture channel confusion that plagued earlier workflows and enabling true asset interoperability.</p>
+</div>
+<div class="paragraph">
+<p>From an artistic perspective, this workflow proves remarkably intuitive because it presents artists with just two conceptual dials to control: metalness (distinguishing between non-metals and metals) and roughness (controlling the surface finish from perfectly smooth to completely rough), plus the base color. This simplification allows artists to focus on the visual intent rather than getting lost in complex parameter interactions, while still providing the full range of material appearances found in the real world.</p>
+</div>
+<div class="paragraph">
+<p>The workflow also handles F0 behavior correctly by encoding the fundamental difference between metallic and non-metallic materials. Non-metals typically have low F0 values around 0.02 to 0.08 (we use 0.04 as a reasonable default), while metals derive their colored specular reflectance directly from the base color. Our lerp(F0, baseColor, metallic) operation elegantly encodes this physical distinction, automatically transitioning from the achromatic reflectance of dielectrics to the colored reflectance of conductors as the metallic parameter increases.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_why_normal_occlusion_and_emissive_maps"><a class="anchor" href="#_why_normal_occlusion_and_emissive_maps"></a>Why normal, occlusion, and emissive maps</h3>
+<div class="paragraph">
+<p>Normal mapping represents one of the most powerful techniques in modern real-time rendering, allowing us to add high-frequency surface detail without increasing geometric complexity. By storing surface perturbations as RGB values in a texture, we can simulate fine details like scratches, rivets, or fabric weaves that would be prohibitively expensive to model with actual geometry. The magic happens in tangent space, where we reconstruct the perturbed normal vector N from the tangent-bitangent-normal (TBN) matrix, ensuring that lighting calculations respond to these small-scale surface features as if they were real geometric details.
+- Ambient occlusion (AO): Dampens indirect light in crevices the global model doesn’t capture. We multiply the ambient/IBL term by AO to avoid overly flat shading.
+- Emissive: Lets materials glow independent of lighting (e.g., LEDs, screens) and contributes additively so it’s visible even in darkness.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_why_hdr_exposure_and_tone_mapping"><a class="anchor" href="#_why_hdr_exposure_and_tone_mapping"></a>Why HDR, exposure, and tone mapping</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Realistic light intensities create values far beyond [0,1] (e.g., sunlit surfaces, bright emitters). If we write those directly to an 8-bit display, they clip at 1.0, crushing detail and producing ugly, step-like highlights.</p>
+</li>
+<li>
+<p>Working in HDR (linear float) preserves detail through the lighting pipeline. Only at the end do we compress dynamic range using a tone mapper to fit the display.</p>
+</li>
+<li>
+<p>In this chapter we use simple Reinhard: color / (color + 1). It’s robust and artifact-free, good as a baseline. Alternatives you might adopt later:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>ACES (RRT/ODT): Filmic with good color preservation across extremes; widely used.</p>
+</li>
+<li>
+<p>Hable/Uncharted2 (“Filmic”): Nice highlight roll-off, tunable via curve parameters.</p>
+</li>
+<li>
+<p>Reinhard with exposure: Multiply color by an exposure before compressing to shift middle gray.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Exposure parameter (ubo.exposure): Conceptually shifts scene brightness so midtones sit well under your chosen tone mapper. Even if the snippet shows a fixed operator, you can pre-scale color by exposure to support dynamic auto-exposure.</p>
+</li>
+<li>
+<p>Gamma correction (ubo.gamma): Displays are non-linear (approx 2.2). Lighting must happen in linear space, then we apply pow(color, 1/gamma) right before writing to the sRGB framebuffer. Skipping this causes washed-out or too-dark images.</p>
+</li>
+<li>
+<p>Pipeline note: Prefer sRGB formats for color attachments when presenting. If writing to an sRGB swapchain image, do gamma in shader OR use sRGB formats so hardware handles it — not both. Do exactly one.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_practical_tuning_checklist"><a class="anchor" href="#_practical_tuning_checklist"></a>Practical tuning checklist</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>If highlights look “plasticky” everywhere, roughness may be too low or kD not reduced by metallic; verify kD *= (1 - metallic).</p>
+</li>
+<li>
+<p>If everything clips to white, add/adjust exposure and switch to ACES or Filmic tone mapping.</p>
+</li>
+<li>
+<p>If colors shift in highlights, check that tone mapping happens in linear space and gamma is applied only once.</p>
+</li>
+<li>
+<p>If normal maps look inverted or seams appear, verify tangent handedness (TBN), normal map channel order, and normal map space.</p>
+</li>
+<li>
+<p>If ambient looks flat, confirm AO is applied to ambient/IBL but not to direct specular.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_extending_the_renderer"><a class="anchor" href="#_extending_the_renderer"></a>Extending the Renderer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we have our PBR shader, we need to extend our renderer to support it. We’ll need to:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Add a new pipeline for our PBR shader</p>
+</li>
+<li>
+<p>Add support for push constants</p>
+</li>
+<li>
+<p>Update the uniform buffer to include light information</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s start by adding a new function to create the PBR pipeline. This process involves several distinct steps, each serving a specific purpose in configuring the Vulkan graphics pipeline for physically based rendering.</p>
+</div>
+<div class="sect2">
+<h3 id="_shader_module_creation_and_stage_setup"><a class="anchor" href="#_shader_module_creation_and_stage_setup"></a>Shader Module Creation and Stage Setup</h3>
+<div class="paragraph">
+<p>First, we load our compiled shader and set up the programmable stages of the graphics pipeline. Vulkan requires us to explicitly specify which shader stages we’ll use and their entry points.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createPBRPipeline</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-comment">// Load our compiled PBR shader from disk</span>
+        <span class="hljs-comment">// The .spv file contains both vertex and fragment shader code compiled by slangc</span>
+        <span class="hljs-keyword">auto</span> shaderCode = readFile(<span class="hljs-string">"shaders/pbr.spv"</span>);
+
+        <span class="hljs-comment">// Create a shader module - this is Vulkan's container for shader bytecode</span>
+        <span class="hljs-comment">// The shader module acts as a wrapper around the SPIR-V bytecode that GPU drivers understand</span>
+        vk::raii::ShaderModule shaderModule = createShaderModule(shaderCode);
+
+        <span class="hljs-comment">// Configure the vertex shader stage</span>
+        <span class="hljs-comment">// This tells Vulkan which shader stage this module serves and its entry point function</span>
+        vk::PipelineShaderStageCreateInfo vertShaderStageInfo;
+        vertShaderStageInfo.setStage(vk::ShaderStageFlagBits::eVertex)
+                          .setModule(*shaderModule)
+                          .setPName(<span class="hljs-string">"VSMain"</span>);  <span class="hljs-comment">// Must match the vertex shader function name</span>
+
+        <span class="hljs-comment">// Configure the fragment shader stage</span>
+        <span class="hljs-comment">// Same module, different entry point - this is how combined shaders work</span>
+        vk::PipelineShaderStageCreateInfo fragShaderStageInfo;
+        fragShaderStageInfo.setStage(vk::ShaderStageFlagBits::eFragment)
+                          .setModule(*shaderModule)
+                          .setPName(<span class="hljs-string">"PSMain"</span>);  <span class="hljs-comment">// Must match the fragment shader function name</span>
+
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::PipelineShaderStageCreateInfo, 2&gt; shaderStages = {vertShaderStageInfo, fragShaderStageInfo};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The entry point names ("VSMain" and "PSMain") must exactly match the function names in our shader code. This explicit binding system gives us fine-grained control over which functions serve which pipeline stages, and it’s particularly useful when working with shader libraries that contain multiple variations of vertex or fragment shaders.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vertex_input_configuration"><a class="anchor" href="#_vertex_input_configuration"></a>Vertex Input Configuration</h3>
+<div class="paragraph">
+<p>The vertex input state defines how vertex data flows from our vertex buffers into the vertex shader. This configuration must precisely match the vertex format expected by our PBR shader.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">        <span class="hljs-comment">// Configure how vertex data is structured and fed to the vertex shader</span>
+        vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
+
+        <span class="hljs-comment">// Define the vertex buffer binding - describes the overall vertex structure</span>
+        <span class="hljs-comment">// This tells Vulkan the total size of each vertex and how vertices are arranged</span>
+        vk::VertexInputBindingDescription bindingDescription;
+        bindingDescription.setBinding(<span class="hljs-number">0</span>)                        <span class="hljs-comment">// Binding point 0</span>
+                         .setStride(<span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">14</span>)         <span class="hljs-comment">// Total vertex size: pos(3) + normal(3) + uv(2) + tangent(4) + bitangent(2)</span>
+                         .setInputRate(vk::VertexInputRate::eVertex); <span class="hljs-comment">// Data advances per vertex (not per instance)</span>
+
+        <span class="hljs-comment">// Define individual vertex attributes - each corresponds to an input in our vertex shader</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::VertexInputAttributeDescription, 5&gt; attributeDescriptions;
+
+        <span class="hljs-comment">// Position attribute: 3D coordinates in model space</span>
+        attributeDescriptions[<span class="hljs-number">0</span>].setBinding(<span class="hljs-number">0</span>)                  <span class="hljs-comment">// From binding 0</span>
+                               .setLocation(<span class="hljs-number">0</span>)                  <span class="hljs-comment">// Shader input location 0</span>
+                               .setFormat(vk::Format::eR32G32B32Sfloat)  <span class="hljs-comment">// Three 32-bit floats (RGB)</span>
+                               .setOffset(<span class="hljs-number">0</span>);                   <span class="hljs-comment">// Start of vertex data</span>
+
+        <span class="hljs-comment">// Normal attribute: surface normal for lighting calculations</span>
+        attributeDescriptions[<span class="hljs-number">1</span>].setBinding(<span class="hljs-number">0</span>)
+                               .setLocation(<span class="hljs-number">1</span>)                  <span class="hljs-comment">// Shader input location 1</span>
+                               .setFormat(vk::Format::eR32G32B32Sfloat)
+                               .setOffset(<span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">3</span>);   <span class="hljs-comment">// After position</span>
+
+        <span class="hljs-comment">// Texture coordinate attribute: UV mapping coordinates</span>
+        attributeDescriptions[<span class="hljs-number">2</span>].setBinding(<span class="hljs-number">0</span>)
+                               .setLocation(<span class="hljs-number">2</span>)                  <span class="hljs-comment">// Shader input location 2</span>
+                               .setFormat(vk::Format::eR32G32Sfloat)     <span class="hljs-comment">// Two 32-bit floats (RG)</span>
+                               .setOffset(<span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">6</span>);   <span class="hljs-comment">// After position + normal</span>
+
+        <span class="hljs-comment">// Tangent attribute: tangent vector for normal mapping (includes handedness in W)</span>
+        attributeDescriptions[<span class="hljs-number">3</span>].setBinding(<span class="hljs-number">0</span>)
+                               .setLocation(<span class="hljs-number">3</span>)                  <span class="hljs-comment">// Shader input location 3</span>
+                               .setFormat(vk::Format::eR32G32B32A32Sfloat)   <span class="hljs-comment">// Four 32-bit floats (RGBA)</span>
+                               .setOffset(<span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">8</span>);   <span class="hljs-comment">// After position + normal + UV</span>
+
+        <span class="hljs-comment">// Bitangent attribute: completes the tangent space basis</span>
+        attributeDescriptions[<span class="hljs-number">4</span>].setBinding(<span class="hljs-number">0</span>)
+                               .setLocation(<span class="hljs-number">4</span>)                  <span class="hljs-comment">// Shader input location 4</span>
+                               .setFormat(vk::Format::eR32G32Sfloat)
+                               .setOffset(<span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">12</span>);  <span class="hljs-comment">// After all previous attributes</span>
+
+        <span class="hljs-comment">// Connect the binding and attribute descriptions to the vertex input state</span>
+        vertexInputInfo.setVertexBindingDescriptionCount(<span class="hljs-number">1</span>)
+                      .setPVertexBindingDescriptions(&amp;bindingDescription)
+                      .setVertexAttributeDescriptionCount(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(attributeDescriptions.size()))
+                      .setPVertexAttributeDescriptions(attributeDescriptions.data());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The vertex input configuration serves as a contract between our vertex buffer data and the vertex shader inputs. Each attribute description maps a specific piece of vertex data to a shader input location, with precise format and offset specifications. This explicit mapping system ensures that the GPU correctly interprets our vertex data regardless of how it’s packed in memory.</p>
+</div>
+<div class="paragraph">
+<p>The stride calculation (14 floats) reflects our comprehensive vertex format that supports full PBR rendering: position for geometry, normals for basic lighting, UV coordinates for texture sampling, and tangent vectors for normal mapping. The tangent vector includes a fourth component (W) that stores handedness information, which is crucial for correctly reconstructing the bitangent vector in cases where the tangent space might be flipped.</p>
+</div>
+<div class="paragraph">
+<p>The offset calculations ensure that each attribute starts at the correct byte position within each vertex. This precise alignment is for performance, as misaligned vertex data can cause significant performance penalties on some GPU architectures.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_input_assembly_and_primitive_processing"><a class="anchor" href="#_input_assembly_and_primitive_processing"></a>Input Assembly and Primitive Processing</h3>
+<div class="paragraph">
+<p>The input assembly stage determines how vertices are grouped into geometric primitives and how the GPU should interpret the vertex stream.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">        <span class="hljs-comment">// Configure input assembly - how vertices become triangles</span>
+        vk::PipelineInputAssemblyStateCreateInfo inputAssembly;
+        inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList)  <span class="hljs-comment">// Every 3 vertices form a triangle</span>
+                    .setPrimitiveRestartEnable(<span class="hljs-literal">false</span>);                    <span class="hljs-comment">// Don't use primitive restart indices</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Triangle lists represent the most straightforward and commonly used primitive topology for complex 3D models. In this mode, every group of three consecutive vertices defines a complete triangle, providing maximum flexibility for representing arbitrary geometry. While other topologies like triangle strips or fans can be more memory-efficient for certain geometric patterns, triangle lists avoid the complexity of degenerate triangles and vertex ordering constraints that can arise with more compact representations.</p>
+</div>
+<div class="paragraph">
+<p>Primitive restart functionality allows special index values to signal the end of one primitive and the beginning of another, but this feature adds complexity that’s unnecessary for most PBR rendering scenarios. By disabling it, we ensure predictable behavior and avoid potential performance penalties associated with index buffer scanning.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_viewport_and_dynamic_state_configuration"><a class="anchor" href="#_viewport_and_dynamic_state_configuration"></a>Viewport and Dynamic State Configuration</h3>
+<div class="paragraph">
+<p>The viewport state manages the transformation from normalized device coordinates to screen coordinates, while dynamic state configuration allows certain pipeline parameters to be changed without recreating the entire pipeline.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)">        <span class="hljs-comment">// Configure viewport and scissor state</span>
+        <span class="hljs-comment">// We'll set actual viewport and scissor rectangles dynamically at render time</span>
+        vk::PipelineViewportStateCreateInfo viewportState;
+        viewportState.setViewportCount(<span class="hljs-number">1</span>)       <span class="hljs-comment">// Single viewport (most common case)</span>
+                    .setScissorCount(<span class="hljs-number">1</span>);        <span class="hljs-comment">// Single scissor rectangle</span>
+
+        <span class="hljs-comment">// Define which pipeline state can be changed dynamically</span>
+        <span class="hljs-comment">// This improves performance by avoiding pipeline recreation for common changes</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::DynamicState&gt; dynamicStates = {
+            vk::DynamicState::eViewport,        <span class="hljs-comment">// Viewport can change (window resize, camera changes)</span>
+            vk::DynamicState::eScissor          <span class="hljs-comment">// Scissor rectangle can change (UI clipping, effects)</span>
+        };
+
+        vk::PipelineDynamicStateCreateInfo dynamicState;
+        dynamicState.setDynamicStateCount(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(dynamicStates.size()))
+                   .setPDynamicStates(dynamicStates.data());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Dynamic state configuration represents a key optimization in modern Vulkan applications. By marking viewport and scissor as dynamic, we avoid the expensive pipeline recreation that would otherwise be required for common operations like window resizing or camera adjustments. The GPU driver can efficiently update these parameters at command recording time rather than requiring a completely new pipeline state object.</p>
+</div>
+<div class="paragraph">
+<p>The single viewport approach covers the vast majority of rendering scenarios. Multi-viewport rendering is primarily used for specialized applications like VR stereo rendering or certain shadow mapping techniques, but single-viewport rendering provides optimal performance for standard PBR applications.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rasterization_configuration"><a class="anchor" href="#_rasterization_configuration"></a>Rasterization Configuration</h3>
+<div class="paragraph">
+<p>The rasterization stage converts geometric primitives into fragments (potential pixels) and applies various geometric processing options that affect how triangles are converted to pixels.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">        <span class="hljs-comment">// Configure rasterization - how triangles become pixels</span>
+        vk::PipelineRasterizationStateCreateInfo rasterizer;
+        rasterizer.setDepthClampEnable(<span class="hljs-literal">false</span>)                           <span class="hljs-comment">// Don't clamp depth values (standard behavior)</span>
+                 .setRasterizerDiscardEnable(<span class="hljs-literal">false</span>)                     <span class="hljs-comment">// Don't discard primitives before rasterization</span>
+                 .setPolygonMode(vk::PolygonMode::eFill)                <span class="hljs-comment">// Fill triangles (not wireframe or points)</span>
+                 .setLineWidth(<span class="hljs-number">1.0f</span>)                                    <span class="hljs-comment">// Line width (only relevant for wireframe)</span>
+                 .setCullMode(vk::CullModeFlagBits::eBack)              <span class="hljs-comment">// Cull back-facing triangles</span>
+                 .setFrontFace(vk::FrontFace::eCounterClockwise)        <span class="hljs-comment">// Counter-clockwise vertices = front-facing</span>
+                 .setDepthBiasEnable(<span class="hljs-literal">false</span>);                            <span class="hljs-comment">// No depth bias (used for shadow mapping)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The rasterization configuration directly impacts both rendering performance and visual quality. Back-face culling provides a significant performance boost by eliminating triangles that face away from the camera, effectively halving the fragment processing workload for typical closed meshes. The counter-clockwise winding order follows the standard convention used by most 3D modeling tools and asset pipelines.</p>
+</div>
+<div class="paragraph">
+<p>Fill mode produces solid triangles appropriate for PBR rendering, though wireframe mode can be useful for debugging geometry or creating special visual effects. The line width setting only affects wireframe rendering, but some graphics drivers require it to be specified even when using fill mode.</p>
+</div>
+<div class="paragraph">
+<p>Depth bias (also known as polygon offset) is commonly used in shadow mapping to prevent self-shadowing artifacts, but it’s unnecessary for standard forward rendering and can introduce its own artifacts if used inappropriately.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_multisampling_and_anti_aliasing"><a class="anchor" href="#_multisampling_and_anti_aliasing"></a>Multisampling and Anti-Aliasing</h3>
+<div class="paragraph">
+<p>The multisampling configuration determines how the GPU handles anti-aliasing to reduce visual artifacts from geometric edges.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">        <span class="hljs-comment">// Configure multisampling - anti-aliasing settings</span>
+        vk::PipelineMultisampleStateCreateInfo multisampling;
+        multisampling.setSampleShadingEnable(<span class="hljs-literal">false</span>)                     <span class="hljs-comment">// Disable per-sample shading</span>
+                    .setRasterizationSamples(vk::SampleCountFlagBits::e1); <span class="hljs-comment">// No multisampling (1 sample per pixel)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This configuration disables multisampling anti-aliasing (MSAA) for simplicity and performance. While MSAA can significantly improve visual quality by reducing aliasing artifacts on geometric edges, it also substantially increases memory bandwidth requirements and fragment processing costs. For learning purposes and initial implementations, single-sample rendering provides a good balance between performance and complexity.</p>
+</div>
+<div class="paragraph">
+<p>In production applications, you might enable MSAA by increasing the sample count to 4x or 8x, depending on performance requirements and target hardware capabilities. Per-sample shading, when enabled, runs the fragment shader once per sample rather than once per pixel, providing the highest quality anti-aliasing at the cost of proportionally increased fragment processing time.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_7_depth_testing_and_z_buffer_configuration"><a class="anchor" href="#_phase_7_depth_testing_and_z_buffer_configuration"></a>Phase 7: Depth Testing and Z-Buffer Configuration</h3>
+<div class="paragraph">
+<p>The depth and stencil state configuration controls how fragments interact with the depth buffer to achieve proper depth sorting and occlusion.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">        <span class="hljs-comment">// Configure depth and stencil testing</span>
+        vk::PipelineDepthStencilStateCreateInfo depthStencil;
+        depthStencil.setDepthTestEnable(<span class="hljs-literal">true</span>)                           <span class="hljs-comment">// Enable depth testing for proper occlusion</span>
+                   .setDepthWriteEnable(<span class="hljs-literal">true</span>)                           <span class="hljs-comment">// Write depth values to depth buffer</span>
+                   .setDepthCompareOp(vk::CompareOp::eLess)             <span class="hljs-comment">// Fragment passes if its depth is less (closer)</span>
+                   .setDepthBoundsTestEnable(<span class="hljs-literal">false</span>)                     <span class="hljs-comment">// Don't use depth bounds testing</span>
+                   .setStencilTestEnable(<span class="hljs-literal">false</span>);                        <span class="hljs-comment">// Don't use stencil testing</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Depth testing forms the foundation of proper 3D rendering by ensuring that closer objects occlude more distant ones. The "less than" comparison function works with the standard depth buffer convention where smaller depth values represent closer fragments. This configuration writes depth values for each rendered fragment, building up the depth buffer that subsequent draw calls can use for occlusion testing.</p>
+</div>
+<div class="paragraph">
+<p>Depth bounds testing and stencil testing are advanced features used for specific rendering techniques like light volume optimization or complex compositing operations. For standard PBR rendering, they add unnecessary complexity without providing benefits, so we disable them to maintain optimal performance.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_8_color_blending_and_transparency"><a class="anchor" href="#_phase_8_color_blending_and_transparency"></a>Phase 8: Color Blending and Transparency</h3>
+<div class="paragraph">
+<p>The color blend state determines how new fragments combine with existing color values in the framebuffer, enabling transparency and various compositing effects.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)">        <span class="hljs-comment">// Configure color blending - how new pixels combine with existing ones</span>
+        vk::PipelineColorBlendAttachmentState colorBlendAttachment;
+        colorBlendAttachment.setColorWriteMask(
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |     <span class="hljs-comment">// Write all color channels</span>
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA)
+                           .setBlendEnable(<span class="hljs-literal">true</span>)                                    <span class="hljs-comment">// Enable alpha blending</span>
+                           .setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha)      <span class="hljs-comment">// New fragment's alpha</span>
+                           .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)  <span class="hljs-comment">// One minus new fragment's alpha</span>
+                           .setColorBlendOp(vk::BlendOp::eAdd)                      <span class="hljs-comment">// Add source and destination</span>
+                           .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)           <span class="hljs-comment">// Preserve new alpha</span>
+                           .setDstAlphaBlendFactor(vk::BlendFactor::eZero)          <span class="hljs-comment">// Ignore old alpha</span>
+                           .setAlphaBlendOp(vk::BlendOp::eAdd);                     <span class="hljs-comment">// Add alpha values</span>
+
+        vk::PipelineColorBlendStateCreateInfo colorBlending;
+        colorBlending.setLogicOpEnable(<span class="hljs-literal">false</span>)                                     <span class="hljs-comment">// Don't use logical operations</span>
+                    .setAttachmentCount(<span class="hljs-number">1</span>)                                        <span class="hljs-comment">// Single color attachment</span>
+                    .setPAttachments(&amp;colorBlendAttachment);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This blend configuration implements standard alpha transparency using the classic "over" compositing operation. The formula <code>(srcAlpha * newColor) + ((1 - srcAlpha) * oldColor)</code> produces natural-looking transparency effects where fully opaque fragments (alpha = 1) completely replace the background, while partially transparent fragments blend proportionally.</p>
+</div>
+<div class="paragraph">
+<p>The separate alpha blending configuration preserves the alpha channel properly for potential multi-pass rendering or post-processing effects. By setting source alpha factor to one and destination alpha factor to zero, we ensure that the final alpha value comes entirely from the new fragment, which is typically the desired behavior for transparency effects.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_9_pipeline_layout_and_resource_binding"><a class="anchor" href="#_phase_9_pipeline_layout_and_resource_binding"></a>Phase 9: Pipeline Layout and Resource Binding</h3>
+<div class="paragraph">
+<p>The pipeline layout defines how resources like textures, uniform buffers, and push constants are organized and accessed by the shaders.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)">        <span class="hljs-comment">// Configure push constants for fast material property updates</span>
+        vk::PushConstantRange pushConstantRange;
+        pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eFragment)      <span class="hljs-comment">// Only fragment shader uses these</span>
+                        .setOffset(<span class="hljs-number">0</span>)                                             <span class="hljs-comment">// Start at beginning</span>
+                        .setSize(<span class="hljs-keyword">sizeof</span>(PushConstantBlock));                      <span class="hljs-comment">// Size of our material data</span>
+
+        <span class="hljs-comment">// Create the pipeline layout - defines resource organization</span>
+        vk::PipelineLayoutCreateInfo pipelineLayoutInfo;
+        pipelineLayoutInfo.setSetLayoutCount(<span class="hljs-number">1</span>)                                  <span class="hljs-comment">// Single descriptor set</span>
+                         .setPSetLayouts(&amp;*descriptorSetLayout)                  <span class="hljs-comment">// Our texture/uniform bindings</span>
+                         .setPushConstantRangeCount(<span class="hljs-number">1</span>)                           <span class="hljs-comment">// One push constant block</span>
+                         .setPPushConstantRanges(&amp;pushConstantRange);
+
+        <span class="hljs-comment">// Create the pipeline layout object</span>
+        pbrPipelineLayout = device.createPipelineLayout(pipelineLayoutInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline layout serves as a contract between the application and shaders regarding resource organization. Push constants provide the fastest path for updating small amounts of data (like material properties) between draw calls, as they bypass the memory hierarchy and are directly accessible to shader cores. The 128-byte limit on push constants in most implementations makes them perfect for per-material data but unsuitable for larger datasets.</p>
+</div>
+<div class="paragraph">
+<p>The descriptor set layout reference connects our pipeline to the texture and uniform buffer bindings we established earlier. This separation of concerns allows the same descriptor set layout to be used across multiple pipelines while maintaining clean resource organization.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_10_final_pipeline_creation_and_dynamic_rendering_setup"><a class="anchor" href="#_phase_10_final_pipeline_creation_and_dynamic_rendering_setup"></a>Phase 10: Final Pipeline Creation and Dynamic Rendering Setup</h3>
+<div class="paragraph">
+<p>The final phase assembles all configuration states into a complete graphics pipeline and sets up dynamic rendering compatibility for modern Vulkan applications.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">        <span class="hljs-comment">// Assemble the complete graphics pipeline</span>
+        vk::GraphicsPipelineCreateInfo pipelineInfo;
+        pipelineInfo.setStageCount(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(shaderStages.size()))   <span class="hljs-comment">// Number of shader stages</span>
+                   .setPStages(shaderStages.data())                               <span class="hljs-comment">// Shader stage configurations</span>
+                   .setPVertexInputState(&amp;vertexInputInfo)                        <span class="hljs-comment">// Vertex format</span>
+                   .setPInputAssemblyState(&amp;inputAssembly)                        <span class="hljs-comment">// Primitive topology</span>
+                   .setPViewportState(&amp;viewportState)                             <span class="hljs-comment">// Viewport configuration</span>
+                   .setPRasterizationState(&amp;rasterizer)                           <span class="hljs-comment">// Rasterization settings</span>
+                   .setPMultisampleState(&amp;multisampling)                          <span class="hljs-comment">// Anti-aliasing settings</span>
+                   .setPDepthStencilState(&amp;depthStencil)                          <span class="hljs-comment">// Depth/stencil testing</span>
+                   .setPColorBlendState(&amp;colorBlending)                           <span class="hljs-comment">// Blending configuration</span>
+                   .setPDynamicState(&amp;dynamicState)                               <span class="hljs-comment">// Dynamic state settings</span>
+                   .setLayout(*pbrPipelineLayout)                                 <span class="hljs-comment">// Resource layout</span>
+                   .setRenderPass(<span class="hljs-literal">nullptr</span>)                                        <span class="hljs-comment">// Using dynamic rendering</span>
+                   .setSubpass(<span class="hljs-number">0</span>)                                                 <span class="hljs-comment">// Subpass index</span>
+                   .setBasePipelineHandle(<span class="hljs-literal">nullptr</span>);                               <span class="hljs-comment">// No base pipeline</span>
+
+        <span class="hljs-comment">// Configure for dynamic rendering (modern Vulkan approach)</span>
+        vk::PipelineRenderingCreateInfo renderingInfo;
+        renderingInfo.setColorAttachmentCount(<span class="hljs-number">1</span>)                                 <span class="hljs-comment">// Single color target</span>
+                    .setPColorAttachmentFormats(&amp;swapChainImageFormat)           <span class="hljs-comment">// Match swapchain format</span>
+                    .setDepthAttachmentFormat(findDepthFormat());                <span class="hljs-comment">// Depth buffer format</span>
+        pipelineInfo.setPNext(&amp;renderingInfo);
+
+        <span class="hljs-comment">// Create the final graphics pipeline</span>
+        pbrPipeline = device.createGraphicsPipeline(<span class="hljs-literal">nullptr</span>, pipelineInfo);
+
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Error creating PBR pipeline: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline creation represents the culmination of all our configuration work, where Vulkan validates the entire pipeline specification and compiles it into an optimized form suitable for GPU execution. The dynamic rendering configuration replaces the traditional render pass system with a more flexible approach that allows render targets to be specified at command recording time rather than pipeline creation time.</p>
+</div>
+<div class="paragraph">
+<p>This flexibility proves particularly valuable for applications that need to render to different targets (like shadow maps, reflection textures, or post-processing buffers) using the same pipeline. The format specifications ensure that the pipeline generates output compatible with our target render surfaces.</p>
+</div>
+<div class="paragraph">
+<p>The exception handling provides essential feedback during development, as pipeline creation failures can result from subtle configuration mismatches or resource compatibility issues that are difficult to debug without proper error reporting.</p>
+</div>
+<div class="paragraph">
+<p>This function creates a new pipeline for our PBR shader, including support for push constants. We’ll also need to update our uniform buffer to include light information:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-comment">// Update uniform buffer</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::updateUniformBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> currentFrame, Entity* entity, CameraComponent* camera)</span> </span>{
+    <span class="hljs-comment">// Get the transform component from the entity</span>
+    <span class="hljs-keyword">auto</span> transform = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+    <span class="hljs-keyword">if</span> (!transform) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Entity does not have a transform component"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Create the uniform buffer object</span>
+    UniformBufferObject ubo{};
+
+    <span class="hljs-comment">// Set the model matrix from the entity's transform</span>
+    ubo.model = transform-&gt;GetModelMatrix();
+
+    <span class="hljs-comment">// Set the view and projection matrices from the camera</span>
+    <span class="hljs-keyword">if</span> (camera) {
+        ubo.view = camera-&gt;GetViewMatrix();
+        ubo.proj = camera-&gt;GetProjectionMatrix();
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Default view and projection matrices if no camera is provided</span>
+        ubo.view = glm::lookAt(glm::vec3(<span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+        ubo.proj = glm::perspective(glm::radians(<span class="hljs-number">45.0f</span>), swapChainExtent.width / (<span class="hljs-keyword">float</span>)swapChainExtent.height, <span class="hljs-number">0.1f</span>, <span class="hljs-number">100.0f</span>);
+        ubo.proj[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] *= <span class="hljs-number">-1</span>; <span class="hljs-comment">// Flip Y coordinate for Vulkan</span>
+    }
+
+    <span class="hljs-comment">// Set up lights</span>
+    <span class="hljs-comment">// Light 1: White light from above</span>
+    ubo.lightPositions[<span class="hljs-number">0</span>] = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">5.0f</span>, <span class="hljs-number">5.0f</span>, <span class="hljs-number">1.0f</span>);
+    ubo.lightColors[<span class="hljs-number">0</span>] = glm::vec4(<span class="hljs-number">300.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Light 2: Blue light from the left</span>
+    ubo.lightPositions[<span class="hljs-number">1</span>] = glm::vec4(<span class="hljs-number">-5.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    ubo.lightColors[<span class="hljs-number">1</span>] = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Light 3: Red light from the right</span>
+    ubo.lightPositions[<span class="hljs-number">2</span>] = glm::vec4(<span class="hljs-number">5.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    ubo.lightColors[<span class="hljs-number">2</span>] = glm::vec4(<span class="hljs-number">300.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Light 4: Green light from behind</span>
+    ubo.lightPositions[<span class="hljs-number">3</span>] = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-5.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    ubo.lightColors[<span class="hljs-number">3</span>] = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Set camera position for view-dependent effects</span>
+    ubo.camPos = glm::vec4(camera ? camera-&gt;GetPosition() : glm::vec3(<span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>), <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Set PBR parameters</span>
+    ubo.exposure = <span class="hljs-number">4.5f</span>;
+    ubo.gamma = <span class="hljs-number">2.2f</span>;
+    ubo.prefilteredCubeMipLevels = <span class="hljs-number">1.0f</span>;
+    ubo.scaleIBLAmbient = <span class="hljs-number">1.0f</span>;
+
+    <span class="hljs-comment">// Copy the uniform buffer object to the device memory using vk::raii</span>
+    <span class="hljs-comment">// With vk::raii, we can use the mapped memory directly</span>
+    <span class="hljs-built_in">memcpy</span>(uniformBuffers[currentFrame].mapped, &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, we need to add support for pushing material properties to the shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-comment">// Push material properties to shader</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::pushMaterialProperties</span><span class="hljs-params">(vk::CommandBuffer commandBuffer, <span class="hljs-keyword">const</span> Model* model, <span class="hljs-keyword">uint32_t</span> materialIndex)</span> </span>{
+    <span class="hljs-comment">// Get material from the model</span>
+    <span class="hljs-keyword">const</span> Material&amp; material = model-&gt;materials[materialIndex];
+
+    <span class="hljs-comment">// Define push constants</span>
+    PushConstantBlock pushConstants{};
+    pushConstants.baseColorFactor = material.baseColorFactor;
+    pushConstants.metallicFactor = material.metallicFactor;
+    pushConstants.roughnessFactor = material.roughnessFactor;
+    pushConstants.baseColorTextureSet = material.baseColorTextureIndex;
+    pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex;
+    pushConstants.normalTextureSet = material.normalTextureIndex;
+    pushConstants.occlusionTextureSet = material.occlusionTextureIndex;
+    pushConstants.emissiveTextureSet = material.emissiveTextureIndex;
+    pushConstants.alphaMask = material.alphaMode == AlphaMode::MASK ? <span class="hljs-number">1.0f</span> : <span class="hljs-number">0.0f</span>;
+    pushConstants.alphaMaskCutoff = material.alphaCutoff;
+
+    <span class="hljs-comment">// Push constants to shader using vk::raii</span>
+    commandBuffer.pushConstants(
+        *pbrPipelineLayout,
+        vk::ShaderStageFlagBits::eFragment,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-keyword">sizeof</span>(PushConstantBlock),
+        &amp;pushConstants
+    );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll integrate our lighting implementation with the rest of the Vulkan rendering pipeline.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_push_constants.html" class="xref page">Previous: Push Constants</a> | <a href="05_vulkan_integration.html" class="xref page">Next: Vulkan Integration</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

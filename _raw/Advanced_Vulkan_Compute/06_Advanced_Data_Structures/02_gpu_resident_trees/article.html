@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GPU-Resident Trees: BVH and Octrees :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">GPU-Resident Trees: BVH and Octrees</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_trees">Why Trees?</a></li><li data-level="1"><a href="#_bounding_volume_hierarchies_bvh">Bounding Volume Hierarchies (BVH)</a><ul><li data-level="2"><a href="#_the_anatomy_of_a_bvh_node">The Anatomy of a BVH Node</a></li><li data-level="2"><a href="#_building_the_hierarchy_morton_codes">Building the Hierarchy: Morton Codes</a></li></ul></li><li data-level="1"><a href="#_octrees">Octrees</a><ul><li data-level="2"><a href="#_the_anatomy_of_an_octree_node">The Anatomy of an Octree Node</a></li><li data-level="2"><a href="#_construction_strategies_top_down_vs_bottom_up">Construction Strategies: Top-Down vs. Bottom-Up</a></li></ul></li><li data-level="1"><a href="#_traversing_the_tree_stacks_and_bitfields">Traversing the Tree: Stacks and Bitfields</a></li><li data-level="1"><a href="#_implementation_challenges_the_memory_bottleneck">Implementation Challenges: The Memory Bottleneck</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_trees"><a class="anchor" href="#_why_trees"></a>Why Trees?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Trees are the fundamental structure for spatial partitioning. Whether you’re searching for which triangles are hit by a ray or which objects are near a particle, a linear search through every object is too slow.</p>
+</div>
+<div class="paragraph">
+<p>While trees are easy to build recursively on the CPU, they are notoriously difficult to build on the GPU because of the SIMD execution model and lack of a shared heap. However, with the right approach, a GPU can build a tree much faster than a CPU ever could.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_bounding_volume_hierarchies_bvh"><a class="anchor" href="#_bounding_volume_hierarchies_bvh"></a>Bounding Volume Hierarchies (BVH)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A BVH is a tree where each node represents a bounding box that contains all its children. This is the heart of every ray tracing engine.</p>
+</div>
+<div class="paragraph">
+<p>Traditionally, a BVH is "flattened" into a linear array where child links are represented as array indices. On modern hardware, we can build these trees using <strong>Radix Trees</strong> (a space-optimized tree) or <strong>Morton Codes</strong>.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_anatomy_of_a_bvh_node"><a class="anchor" href="#_the_anatomy_of_a_bvh_node"></a>The Anatomy of a BVH Node</h3>
+<div class="paragraph">
+<p>A typical <strong>Inner Node</strong> in a BVH must store its spatial boundaries and pointers to its children. A <strong>Leaf Node</strong> stores its boundaries and a list of primitives (like triangles) it contains.</p>
+</div>
+<div class="paragraph">
+<p>To save space and improve cache locality, these are often packed into a single structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">struct</span> BVHNode {
+    <span class="hljs-type">float3</span> <span class="hljs-built_in">min</span>;           <span class="hljs-comment">// AABB Min: The minimum corner of the bounding box</span>
+    <span class="hljs-type">uint</span>   childOrLeaf;   <span class="hljs-comment">// Index to children OR first triangle in leaf</span>
+    <span class="hljs-type">float3</span> <span class="hljs-built_in">max</span>;           <span class="hljs-comment">// AABB Max: The maximum corner of the bounding box</span>
+    <span class="hljs-type">uint</span>   count;         <span class="hljs-comment">// Number of children (if inner) OR triangles (if leaf)</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In this layout:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>AABB (Axis-Aligned Bounding Box)</strong>: Represented by two points (<code>min</code> and <code>max</code>). This is the most common volume because checking if a ray hits a box is extremely fast on the GPU.</p>
+</li>
+<li>
+<p><strong>childOrLeaf</strong>: A single 32-bit integer that points to the next level of the tree. If <code>count &gt; 0</code>, it’s a leaf node. If <code>count == 0</code>, it’s an inner node and <code>childOrLeaf</code> is the index of the first child in the <code>nodePool</code> buffer.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_building_the_hierarchy_morton_codes"><a class="anchor" href="#_building_the_hierarchy_morton_codes"></a>Building the Hierarchy: Morton Codes</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Morton Coding</strong>: We map 3D positions into a 1D <strong>space-filling curve</strong> (the <strong>Z-curve</strong>). This is done by <strong>interleaving the bits</strong> of the X, Y, and Z coordinates. For example, if X is <code>010</code> and Y is <code>101</code>, the Morton code would be <code>011001</code> (0 from X[0], 1 from Y[0], 1 from X[1], 0 from Y[1] etc). This mapping has the magical property that points that are close in 3D space will be close in 1D space, effectively "flattening" the 3D hierarchy into a sorted list.</p>
+</li>
+<li>
+<p><strong>Radix Sorting</strong>: Once we have the Morton codes, we use a high-performance GPU <strong>radix sort</strong>. Radix sort is a non-comparative sorting algorithm that sorts numbers bit-by-bit. Because it doesn’t require complex comparisons, it’s incredibly efficient on SIMD hardware. Sorting the Morton codes is what actually "groups" our objects spatially.</p>
+</li>
+<li>
+<p><strong>Hierarchy Construction</strong>: After sorting, each thread in a compute dispatch builds one part of the tree. By looking at the first bit where two adjacent Morton codes differ, a thread can determine where a node in the tree should be split. This is known as a <strong>Linear BVH</strong> (LBVH), and it allows the entire tree to be built in parallel without any global locks.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This process is "embarrassingly parallel" and can build a BVH for millions of triangles in just a few milliseconds.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_octrees"><a class="anchor" href="#_octrees"></a>Octrees</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>An Octree is a tree where each node has exactly eight children, partitioning space into <strong>octants</strong> (the eight natural divisions of 3D space, like the corners of a cube). This is the perfect structure for fluid simulations or <strong>voxel-based rendering</strong> where you need to quickly find which part of space is occupied.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_anatomy_of_an_octree_node"><a class="anchor" href="#_the_anatomy_of_an_octree_node"></a>The Anatomy of an Octree Node</h3>
+<div class="paragraph">
+<p>Unlike a BVH node which has a flexible number of children, a pure Octree node always represents a perfect cube that can be split into eight smaller cubes.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">struct</span> OctreeNode {
+    <span class="hljs-type">uint</span> childIndices<span class="hljs-meta">[8]</span>; <span class="hljs-comment">// Indices to the eight octants</span>
+    <span class="hljs-type">float3</span> center;        <span class="hljs-comment">// Center of the node's cube</span>
+    <span class="hljs-type">float</span>  extent;        <span class="hljs-comment">// Half-width of the node's cube</span>
+    <span class="hljs-type">uint</span>   payload;       <span class="hljs-comment">// User data (e.g., color, density, or material)</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>However, storing eight 32-bit indices (32 bytes) per node can be very memory-intensive. In practice, developers often use <strong>Pointer-Based Octrees</strong> where only a single <code>firstChildIndex</code> is stored, and the eight children are guaranteed to be contiguous in the <code>nodePool</code>. This reduces the node size to a single index and a few bits of metadata.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_construction_strategies_top_down_vs_bottom_up"><a class="anchor" href="#_construction_strategies_top_down_vs_bottom_up"></a>Construction Strategies: Top-Down vs. Bottom-Up</h3>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Bottom-Up</strong>: Start with every object as a leaf, and use <code>SubgroupMatch</code> (from Chapter 4) to find objects that should belong to the same parent node. This is fast but requires complex sorting.</p>
+</li>
+<li>
+<p><strong>Top-Down</strong>: Start with one root node and use global atomics to "subdivide" nodes as needed. This is more intuitive but can lead to high memory contention.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_traversing_the_tree_stacks_and_bitfields"><a class="anchor" href="#_traversing_the_tree_stacks_and_bitfields"></a>Traversing the Tree: Stacks and Bitfields</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once the tree is built, how do we use it? In C++, you’d use a recursive function. On the GPU, recursion is often forbidden or performs poorly because each thread has a limited amount of <strong>Private Memory</strong> (registers) for its call stack.</p>
+</div>
+<div class="paragraph">
+<p>Instead, we use <strong>Stack-Based Traversal</strong> or <strong>Stackless Traversal</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Stack-Based</strong>: Each thread maintains its own small array of "nodes to visit" in registers or local memory. This is fast but consumes precious registers, potentially lowering <strong>Occupancy</strong> (the number of active threads the hardware can run simultaneously).</p>
+</li>
+<li>
+<p><strong>Stackless (Threaded Trees)</strong>: Each node stores a "skip pointer" to the next node in a <strong>Depth-First Search (DFS)</strong> order. If a ray misses a node, it simply follows the skip pointer to bypass all that node’s children. This requires zero stack space but makes the tree-building process more complex.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_challenges_the_memory_bottleneck"><a class="anchor" href="#_implementation_challenges_the_memory_bottleneck"></a>Implementation Challenges: The Memory Bottleneck</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The biggest challenge when building trees on the GPU is <strong>Memory Management</strong>. In a traditional C++ application, you’d use <code>malloc</code> or <code>new</code> to create nodes as you need them. In a compute shader, these don’t exist.</p>
+</div>
+<div class="paragraph">
+<p>Why? Because traditional CPUs use a <strong>centralized heap manager</strong> for <code>malloc</code>, which relies on a global lock to prevent different threads from claiming the same memory. If 10,000 GPU threads all tried to call <code>malloc</code> at the same time, the hardware would spend all its time waiting for the lock, leading to a massive performance collapse.</p>
+</div>
+<div class="paragraph">
+<p>Instead, we have to pre-allocate a <strong>"node pool"</strong> (a large buffer) and use a single atomic counter to "allocate" nodes from this pool. Each thread that needs a node simply increments the counter and uses the result as its unique index into the pool.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Simple node allocation using atomics</span>
+<span class="hljs-keyword">struct</span> Node { ... };
+<span class="hljs-type">RWStructuredBuffer</span>&lt;Node&gt; nodePool;
+<span class="hljs-type">RWStructuredBuffer</span>&lt;<span class="hljs-type">uint</span>&gt; nodeCounter;
+
+<span class="hljs-type">uint</span> allocateNode() {
+    <span class="hljs-type">uint</span> index;
+    <span class="hljs-built_in">InterlockedAdd</span>(nodeCounter<span class="hljs-meta">[0]</span>, <span class="hljs-number">1</span>, index);
+    <span class="hljs-keyword">return</span> index;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>While this works, it can be slow if thousands of threads are all hitting the same counter. In the next section, we’ll look at how <strong>64-bit Atomics</strong> and <strong>Global Atomic Management</strong> can optimize this process for massive scale.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction to Advanced Data Structures</a> | <a href="03_global_atomic_management.html" class="xref page">Next: Global Atomic Management</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

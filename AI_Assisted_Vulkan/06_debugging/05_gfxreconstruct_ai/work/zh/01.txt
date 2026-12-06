@@ -1,0 +1,91 @@
+# AI_Assisted_Vulkan/06_debugging/05_gfxreconstruct_ai 译文 1/1（b001–b034）
+
+@@ b001
+AI 辅助的跟踪分析：GFXReconstruct
+
+@@ b002
+简介
+
+@@ b003
+RenderDoc 围绕单个冻结的帧构建，这意味着它会漏掉那些只在多帧之间才显现的 bug——比如同步冒险、资源生命周期问题，以及初始化期间特定于驱动程序的回归（regression）。
+
+@@ b004
+**GFXReconstruct** 能捕获并重放完整的 Vulkan API 调用流，从第一个 `vkCreateInstance` 到最后一个 `vkDestroyDevice`。把这个调用流喂给 AI 助手，一个几 GB 的跟踪文件就变成了你真正可以查询的东西，而不用手动翻阅。
+
+@@ b005
+为什么把 AI 和 GFXReconstruct 搭配使用
+
+@@ b006
+GFXReconstruct 给你原始的调用数据；AI 帮你在里面搜索。一个跟踪文件可能多达数百万个调用，助手可以在调用流里扫描这样的问题：
+
+@@ b007
+**初始化冒险。**你是否启用了目标硬件不支持的扩展？助手可以把 `gfxrecon-info` 的输出和你的 `vk.xml` Registry 上下文交叉对照。
+
+@@ b008
+**资源生命周期问题。**你是否在命令缓冲区里最后一次使用之前就销毁了缓冲区？助手可以解析转换成 JSON 的跟踪文件，找出对象失效的确切调用序列。
+
+@@ b009
+**驱动程序回归对比。**如果一个跟踪文件在某个驱动程序上正常、在另一个上不正常，助手可以去找那种恰好被一个驱动程序容忍、却被另一个拒绝的未定义行为。
+
+@@ b010
+跟踪审计工作流
+
+@@ b011
+要让 Goose 这样的智能体对 GFXReconstruct 跟踪文件做推理，先把二进制捕获转换成 JSON。
+
+@@ b012
+**捕获跟踪文件。**在启用 GFXReconstruct 层的情况下运行你的应用。
+
+@@ b014
+这会生成类似 `vulkan_capture_20260313_174700.gfxr` 的文件。
+
+@@ b015
+**转换成 JSON。**用 `gfxrecon-convert` 把二进制跟踪文件变成结构化文本。跟踪文件很长时，过滤出特定的帧范围，免得超出模型的上下文窗口。
+
+@@ b017
+**让智能体审计它。**在你的 Goose 会话里，让它检查 JSON 里有没有特定的隐患。
+
+@@ b019
+构建 GFXReconstruct MCP 服务器
+
+@@ b020
+如果你想让助手查询跟踪文件，而你不必每次都手动运行 CLI，可以把 GFXReconstruct CLI 包进一个小型 MCP 服务器。
+
+@@ b021
+下面是一个用 MCP SDK 写的最小 Python 实现：
+
+@@ b023
+把这个服务器注册进你的 `goose/config.yaml` 之后，你就可以这样问：**“Goose，分析 'crash.gfxr' 的硬件要求，告诉我它用到的扩展里有没有 M4 Max GPU 上缺失的。”**
+
+@@ b024
+示例：只在某个驱动程序上出现的布局隐患
+
+@@ b025
+假设你正在把引擎从 Windows（NVIDIA）移植到 Android（Qualcomm）。在 Windows 上一切正常，但在 Android 上你看到阴影贴图闪烁。
+
+@@ b026
+手动排查
+
+@@ b027
+你花了一天时间逐个检查屏障。一切看起来都对，你怀疑是驱动程序的差异，但还没有证据。
+
+@@ b028
+用上跟踪文件
+
+@@ b029
+你捕获一份跟踪文件，让智能体：**“分析这份跟踪文件，找出所有把 'VK_IMAGE_LAYOUT_UNDEFINED' 用作 'oldLayout'、而资源里已经含有有效数据的 'VkImageMemoryBarrier'。”**
+
+@@ b030
+扫描调用之后，它发现你的级联阴影贴图（cascaded shadow map）通道把第二个级联的布局重置成了 `UNDEFINED`——在这个过程中把第一个级联的数据也丢掉了。NVIDIA 的驱动程序恰好容忍这种未定义的转换；而 Qualcomm 的基于瓦片的渲染器（tile-based renderer）则按语义正确地把瓦片内存丢弃了，这就是 bug 只在那里显现的原因。
+
+@@ b031
+智能体指出了 `ShadowRenderer.cpp` 里确切的那一行，并提出修复方案：`oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`。
+
+@@ b032
+小结
+
+@@ b033
+GFXReconstruct 给你完整的时间线而不是单个帧，AI 助手则让这条时间线变得可搜索，而不是靠你手动翻阅。对于那些 RenderDoc 单独抓不到的跨驱动程序 bug 和多帧隐患，它是一件有用的工具。
+
+@@ b034
+下一页：[MCP 进阶工具与自动化](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/07_advanced_mcp/01_introduction.html)

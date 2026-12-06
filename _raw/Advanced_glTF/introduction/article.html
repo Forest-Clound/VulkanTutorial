@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Advanced glTF: High-Performance Character Pipelines :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Advanced glTF: High-Performance Character Pipelines</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_beyond_static_models">Beyond Static Models</a></li><li data-level="1"><a href="#_the_technical_roadmap">The Technical Roadmap</a><ul><li data-level="2"><a href="#_1_introduction">1. Introduction</a></li><li data-level="2"><a href="#_2_the_scene_graph_transform_hierarchy">2. The Scene Graph &amp; Transform Hierarchy</a></li><li data-level="2"><a href="#_3_advanced_skeletal_compute_skinning">3. Advanced Skeletal &amp; Compute Skinning</a></li><li data-level="2"><a href="#_4_physics_integration_colliders_ragdolls">4. Physics Integration: Colliders &amp; Ragdolls</a></li><li data-level="2"><a href="#_5_procedural_animation_ik">5. Procedural Animation &amp; IK</a></li><li data-level="2"><a href="#_6_morph_targets_facial_animation">6. Morph Targets &amp; Facial Animation</a></li><li data-level="2"><a href="#_7_tooling_production_pipeline">7. Tooling &amp; Production Pipeline</a></li><li data-level="2"><a href="#_8_debugging_visual_auditing">8. Debugging &amp; Visual Auditing</a></li></ul></li><li data-level="1"><a href="#_the_advanced_toolkit">The Advanced Toolkit</a></li><li data-level="1"><a href="#_setting_up_your_development_environment">Setting Up Your Development Environment</a><ul><li data-level="2"><a href="#_1_the_slang_shader_compiler">1. The Slang Shader Compiler</a></li><li data-level="2"><a href="#_2_jolt_physics">2. Jolt Physics</a></li><li data-level="2"><a href="#_3_khronos_gltf_validator">3. Khronos glTF-Validator</a></li></ul></li><li data-level="1"><a href="#_preparing_the_starter_project">Preparing the Starter Project</a></li></ul></div></aside><div class="sect1">
+<h2 id="_beyond_static_models"><a class="anchor" href="#_beyond_static_models"></a>Beyond Static Models</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The "Building a Simple Engine" series established a solid foundation for Vulkan rendering. It introduced the core mechanics of glTF loading via <code>tinygltf</code>, PBR material shaders, and a basic hierarchical scene graph within each <code>Model</code>. However, as our engine evolves from rendering static dioramas to complex, interactive worlds, we encounter the limitations of that initial architecture.</p>
+</div>
+<div class="paragraph">
+<p>In a production-ready engine, a character isn’t just a mesh; it’s a convergence of multiple high-performance systems. When a character’s foot touches uneven terrain, the inverse kinematics (IK) system must adjust the leg’s joint rotation. When that same character is struck by a projectile, the animation system must seamlessly hand control over to the physics engine for a ragdoll simulation. This interplay requires an architecture that is significantly more robust and optimized than a basic recursive traversal.</p>
+</div>
+<div class="paragraph">
+<p>In this tutorial series, we will evolve our engine to handle these advanced character pipelines. We aren’t just adding "features" like animation or physics; we are redesigning our core systems to handle the scale, performance, and complexity of modern 3D assets.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_technical_roadmap"><a class="anchor" href="#_the_technical_roadmap"></a>The Technical Roadmap</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_1_introduction"><a class="anchor" href="#_1_introduction"></a>1. Introduction</h3>
+<div class="paragraph">
+<p>This series is structured around the lifecycle of a modern character, from parsing the glTF file to simulating its physical interaction with the world. We begin with this introduction, establishing the prerequisites and setting up the development environment.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_the_scene_graph_transform_hierarchy"><a class="anchor" href="#_2_the_scene_graph_transform_hierarchy"></a>2. The Scene Graph &amp; Transform Hierarchy</h3>
+<div class="paragraph">
+<p>We begin by unifying our scene representation. While our previous engine used a hybrid approach—a flat list of entities containing hierarchical models—we will move to a <strong>unified, global scene graph</strong>. We will also replace the redundant frame-by-frame matrix multiplications with a <strong>Dirty Flag</strong> system and a more data-oriented layout (DOD). This ensures that we only update world-space transforms when absolutely necessary, a critical optimization as scene complexity grows. We’ll also explore automated collider setup by parsing <strong>"extras" metadata</strong> from our glTF files, ensuring our physics proxies are perfectly aligned with our visual meshes.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_3_advanced_skeletal_compute_skinning"><a class="anchor" href="#_3_advanced_skeletal_compute_skinning"></a>3. Advanced Skeletal &amp; Compute Skinning</h3>
+<div class="paragraph">
+<p>Skeletal animation is the heartbeat of character movement. We will implement high-performance <strong>Compute Skinning</strong>, moving the heavy lifting of vertex deformation from the vertex shader to specialized compute kernels. This approach allows us to "skin once, use everywhere"—storing the results in a shared buffer that can be accessed by the rasterizer, ray-tracing acceleration structures, and even physics queries.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_4_physics_integration_colliders_ragdolls"><a class="anchor" href="#_4_physics_integration_colliders_ragdolls"></a>4. Physics Integration: Colliders &amp; Ragdolls</h3>
+<div class="paragraph">
+<p>Physics and animation are often treated as separate entities, but in advanced pipelines, they are deeply intertwined. We’ll explore <strong>Bi-directional Syncing</strong>, where animation can drive physics (Kinematic) and physics can take over and drive the skeleton (Ragdoll).</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_5_procedural_animation_ik"><a class="anchor" href="#_5_procedural_animation_ik"></a>5. Procedural Animation &amp; IK</h3>
+<div class="paragraph">
+<p>Characters feel alive when they react to their environment. We’ll implement <strong>Inverse Kinematics (IK)</strong> using algorithms like CCD (Cyclic Coordinate Descent) or FABRIK to ensure feet align with terrain and heads track points of interest. This "procedural layer" sits atop our traditional animation clips, providing the final polish that makes a character feel grounded.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_6_morph_targets_facial_animation"><a class="anchor" href="#_6_morph_targets_facial_animation"></a>6. Morph Targets &amp; Facial Animation</h3>
+<div class="paragraph">
+<p>For expressive characters, we need more than just bones. We’ll implement support for <strong>Morph Targets</strong> (shape keys), allowing for complex facial expressions and localized mesh deformations. We’ll leverage modern Vulkan features like <strong>Descriptor Indexing</strong> to handle these displacement buffers without the overhead of per-draw descriptor swaps.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_7_tooling_production_pipeline"><a class="anchor" href="#_7_tooling_production_pipeline"></a>7. Tooling &amp; Production Pipeline</h3>
+<div class="paragraph">
+<p>Code is only half the battle. We’ll discuss the "Blender-to-Vulkan" workflow, establishing naming conventions and export settings that ensure our assets "just work" when they hit the engine. We’ll also integrate the <strong>Khronos glTF-Validator</strong> into our pipeline to catch asset corruption before it causes mysterious engine bugs.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_8_debugging_visual_auditing"><a class="anchor" href="#_8_debugging_visual_auditing"></a>8. Debugging &amp; Visual Auditing</h3>
+<div class="paragraph">
+<p>Even with a perfect pipeline, things go wrong. We’ll build specialized debugging tools to visualize the hidden state of our character systems. This includes deferred line drawers for skeletons and collision shapes, skinning weight heatmaps for identifying "pinched" geometry, and techniques for using RenderDoc to audit the compute skinning output.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_advanced_toolkit"><a class="anchor" href="#_the_advanced_toolkit"></a>The Advanced Toolkit</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Throughout this series, we will upgrade our development toolkit to reflect modern standards:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Slang Shaders</strong>: All of our new shader work—from compute skinning to PBR enhancements—will be written in <strong>Slang</strong>. Slang’s modularity and natural alignment features make it far more productive than raw GLSL for complex rendering pipelines.</p>
+</li>
+<li>
+<p><strong>Vulkan 1.3</strong>: We will utilize features like <strong>Dynamic Rendering</strong> and <strong>Descriptor Indexing</strong> to simplify our pipeline management and improve performance.</p>
+</li>
+<li>
+<p><strong>Jolt Physics</strong>: We have selected <a href="https://jrouwe.github.io/JoltPhysics/">Jolt Physics</a> (<a href="https://github.com/jrouwe/JoltPhysics">source on GitHub</a>) as our simulation engine. Its performance-first design and clean C++ API make it the ideal choice for real-time character dynamics and ragdolls.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_setting_up_your_development_environment"><a class="anchor" href="#_setting_up_your_development_environment"></a>Setting Up Your Development Environment</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before we dive into the code, you will need to prepare your development environment with several new tools and libraries.</p>
+</div>
+<div class="sect2">
+<h3 id="_1_the_slang_shader_compiler"><a class="anchor" href="#_1_the_slang_shader_compiler"></a>1. The Slang Shader Compiler</h3>
+<div class="paragraph">
+<p>We will use <strong>Slang</strong> for all compute and graphics shaders in this series.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Download</strong>: Grab the latest binary release from the <a href="https://github.com/shader-slang/slang/releases">Slang GitHub Releases</a>.</p>
+</li>
+<li>
+<p><strong>Setup</strong>: Ensure the <code>slangc</code> executable is in your system PATH.</p>
+</li>
+<li>
+<p><strong>Vulkan Integration</strong>: Slang will compile our <code>.slang</code> files directly to SPIR-V (<code>.spv</code>), which can then be loaded using your existing Vulkan shader loading code.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_jolt_physics"><a class="anchor" href="#_2_jolt_physics"></a>2. Jolt Physics</h3>
+<div class="paragraph">
+<p>Jolt is our recommended physics engine for this series.
+* <strong>Integration</strong>: We recommend using CMake’s <code>FetchContent</code> to integrate Jolt directly into your project:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake">include::FetchContent.cmake
+FetchContent_Declare(
+    Jolt
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG master
+)
+FetchContent_MakeAvailable(Jolt)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Initialization</strong>: Jolt requires a small amount of boilerplate code (memory management, job system, and layer interfaces) which we will cover in the Physics Integration chapter.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_3_khronos_gltf_validator"><a class="anchor" href="#_3_khronos_gltf_validator"></a>3. Khronos glTF-Validator</h3>
+<div class="paragraph">
+<p>To ensure our custom glTF assets are valid, we will use the official validator.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Installation</strong>: Follow the instructions on the <a href="https://github.com/KhronosGroup/glTF-Validator">glTF-Validator repository</a>. It is available as a standalone CLI tool or via NPM.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_preparing_the_starter_project"><a class="anchor" href="#_preparing_the_starter_project"></a>Preparing the Starter Project</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This series assumes you have a working engine from the "Building a Simple Engine" series. To transition to the Advanced glTF architecture, you should prepare a "Starter Project" that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Supports Vulkan 1.3</strong>: Ensure your instance and device creation request the 1.3 API version.</p>
+</li>
+<li>
+<p><strong>Enables Dynamic Rendering</strong>: Ensure <code>VK_KHR_dynamic_rendering</code> is enabled; this should already be active if you completed the Simple Engine series, which introduced dynamic rendering in its Advanced Topics chapter.</p>
+</li>
+<li>
+<p><strong>Integrates GLM</strong>: We will use GLM extensively for math operations, specifically for quaternion support in skeletal animation.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>If you are starting fresh, we recommend refactoring your Simple Engine core to support a global scene graph before proceeding to the next chapter.</p>
+</div>
+<div class="paragraph">
+<p><a href="../Building_a_Simple_Engine/introduction.html" class="xref page">Previous: Building a Simple Engine</a> | <a href="Scene_Graph_Hierarchy/01_introduction.html" class="xref page">Next: Scene Graph &amp; Transform Hierarchy</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

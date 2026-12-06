@@ -1,0 +1,125 @@
+@@ b001
+超越移动端：嵌入式与无头计算
+
+@@ b002
+Vulkan 设备的长尾
+
+@@ b003
+手机占据了新闻头条，但 Vulkan 计算运行在一个广阔得多的**嵌入式**硬件世界里。这些设备继承了移动端的种种约束——电力有限、共享内存、基于瓦片的 GPU、严苛的散热包络——还添上了自己的一批：没有显示器、实时性时限、安全认证，以及以年甚至十年计的产品寿命。本节将纵览这片版图、它的工具，以及要高效地以它为目标所需的开发环境。
+
+@@ b004
+嵌入式 Vulkan 计算用在哪里
+
+@@ b005
+**单板计算机（single-board computer，SBC）。** 树莓派 4/5 在 VideoCore GPU 上提供符合规范的 Vulkan 1.2+ 驱动（`v3dv`），还有无数 Arm 单板计算机搭载 Mali 或 Adreno 芯片。它们在爱好者和边缘计算实验圈子里非常流行。
+
+@@ b006
+**边缘 AI 模块。** NVIDIA Jetson、Qualcomm 机器人平台和类似的模块，把一块能力不俗的 GPU 与嵌入式 CPU 配在一起，专门用来在设备端运行推理和计算机视觉。
+
+@@ b007
+**汽车。** 车载信息娱乐、数字仪表盘和驾驶辅助系统越来越多地把 Vulkan 定为标准，而且常常是通过**安全关键**的 Profile **Vulkan SC**（一个面向可认证系统的衍生 API）来实现的。
+
+@@ b008
+**工业与机器人。** 机器视觉相机、激光雷达处理单元和机器人控制器，用 Vulkan 计算在紧挨传感器的地方做低延迟的传感器处理。
+
+@@ b009
+**数字标牌和机顶盒。** 寿命很长、无风扇的设备，常年连续运行视频和图像处理管线。
+
+@@ b010
+为嵌入式目标搭建开发环境
+
+@@ b011
+移动开发和一般嵌入式开发之间最大的差异在于工具链：你通常在一台强劲的 x86 主机上**交叉编译**，再把得到的 ARM 二进制部署到目标设备上。选对 IDE 和交叉编译配置，决定了你的迭代周期是几分钟还是几天。
+
+@@ b012
+用 CLion 做嵌入式与跨平台开发
+
+@@ b013
+JetBrains 出品的 [**CLion**](https://www.jetbrains.com/clion/)（[https://www.jetbrains.com/clion/](https://www.jetbrains.com/clion/)）是目前做嵌入式和跨平台 Vulkan 开发时最能干的 C++ IDE。它是商业软件，但有 30 天试用，学生可以在 [jetbrains.com/community/education](https://www.jetbrains.com/community/education/) 免费获得教育许可。
+
+@@ b014
+CLion 有两个特性，让它对嵌入式工作格外有价值：
+
+@@ b015
+远程开发（SSH）
+
+@@ b016
+CLion 的**远程开发**（Remote Development）模式（CLion 2022.3 引入）让你通过 SSH 直接打开**目标设备上**（树莓派、Jetson 等）的项目，而完整的 IDE 界面在本地运行。所有编辑、代码补全和调试用的都是**设备上**的原生编译器和库，交叉编译工具链不匹配的问题就变得无关紧要了。启用方法：
+
+@@ b017
+在 CLion 中选择 **File → Remote Development → SSH**。
+
+@@ b018
+添加一个连接条目，填上目标设备的 IP 地址、SSH 端口（默认 22）和你的用户名。
+
+@@ b019
+CLion 首次连接时会把一个小型服务器后端上传到设备，然后在完整编辑器中打开远程项目。
+
+@@ b020
+设备至少要有几百 MB 的空闲存储，并运行 64 位 ARM Linux。树莓派 5 和 Jetson 模块轻松满足；装着完整版 Raspberry Pi OS（64 位）的树莓派 4 也没问题。
+
+@@ b021
+通过 CMake 工具链文件交叉编译
+
+@@ b022
+如果目标设备的资源紧张到跑不动远程开发——或者你在给裸机嵌入式操作系统编译——CLion 也支持用工具链文件做 **CMake 交叉编译**。你在主机上装好交叉编译器，然后让 CLion 指向一个 `CMakeToolchain-arm64.cmake` 文件：
+
+@@ b024
+在 CLion 里添加一个 **CMake profile**（**Settings → Build, Execution, Deployment → CMake → +**），把 **CMake options** 设为 `-DCMAKE_TOOLCHAIN_FILE=/path/to/CMakeToolchain-aarch64-linux.cmake`，为目标构建时就选这个 profile。你可以给本机 x86 构建单独保留一个 profile，方便在主机上迭代。
+
+@@ b025
+对于 32 位 ARM 目标（较老的单板计算机、某些汽车 SoC），把 `aarch64-linux-gnu` 换成 `arm-linux-gnueabihf`。
+
+@@ b026
+树莓派：Vulkan 计算环境搭建
+
+@@ b027
+树莓派 4 和 5 运行 **v3dv** Vulkan 驱动，它属于 Mesa 开源图形栈。从 Raspberry Pi OS（Bookworm，64 位）开始，默认安装的 Mesa 已经足够新。确认一下驱动是否就位：
+
+@@ b029
+安装 Vulkan 开发头文件和验证层：
+
+@@ b031
+至于 `slangc`，从 [github.com/shader-slang/slang/releases](https://github.com/shader-slang/slang/releases) 下载预编译好的 Linux AArch64 版本，放到你的 `PATH` 里。
+
+@@ b032
+树莓派上的 Vulkan 限制
+
+@@ b033
+VideoCore VI GPU（树莓派 4，Mesa 23.3+）支持 Vulkan 1.2；VideoCore VII（树莓派 5，Mesa 24.0+）则达到 Vulkan 1.3。两者都有着基于瓦片的硬件所特有的严苛限制：
+
+@@ b034
+`maxComputeWorkGroupInvocations`：**256**（树莓派 4）/ **256**（树莓派 5）
+
+@@ b035
+`maxComputeSharedMemorySize`：**16 384 字节**（16 KB）
+
+@@ b036
+子组大小：**16**（树莓派 4——要查询，别硬编码）
+
+@@ b037
+树莓派 4 没有 `shaderInt64`；树莓派 5 则随固件版本而异
+
+@@ b038
+把 Android 一节里防御性的查询和钳制工作组大小的做法全部用上。它们在这里同样重要。
+
+@@ b039
+为树莓派构建计算应用（远程开发）
+
+@@ b040
+用 CLion 的远程开发连上树莓派之后，工作流就是普通的 CMake 开发：
+
+@@ b042
+CLion 的原生调试器（LLDB 或 GDB，取决于树莓派上装的是哪个）经由同一条 SSH 隧道工作——设断点、查看 `VkResult` 的值、单步执行命令缓冲区录制代码，和在桌面上完全一样。
+
+@@ b043
+树莓派相关资源
+
+@@ b044
+[Mesa v3dv 驱动文档](https://docs.mesa3d.org/drivers/v3dv.html)——特性矩阵、已知限制和内核版本要求。
+
+@@ b045
+[树莓派硬件文档](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html)——GPU 规格和 `start_x.elf` 固件说明。
+
+@@ b046
+[v3dv 源码](https://github.com/Igalia/v3dv)——开源驱动；碰到缺失的特性时读一读很有用。

@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Late Latching Implementation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Late Latching Implementation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_last_second_view_prediction">The "Last-Second" View Prediction</a></li><li data-level="1"><a href="#_persistent_mapping_the_efficiency_requirement">Persistent Mapping: The Efficiency Requirement</a></li><li data-level="1"><a href="#_the_coherency_question_vkflushmappedmemoryranges">The Coherency Question: vkFlushMappedMemoryRanges</a></li><li data-level="1"><a href="#_advanced_speculative_rendering_and_transfer_queues">Advanced: Speculative Rendering and Transfer Queues</a></li><li data-level="1"><a href="#_limitations_of_late_latching">Limitations of Late Latching</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The efficiency of late latching depends on the final moments before the CPU signals the GPU. In our engine, we use persistently mapped memory and timeline semaphores to ensure the lowest possible latency.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR provides the poses, the specific low-latency synchronization technique of "Late Latching" is implemented using Vulkan’s core synchronization features. This is a powerful optimization that you implement with Vulkan to achieve better results than a standard integration.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_last_second_view_prediction"><a class="anchor" href="#_the_last_second_view_prediction"></a>The "Last-Second" View Prediction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The magic of late latching happens in the final moments before the CPU gives the GPU the "go ahead." In our engine’s main loop, we call <code>xrLocateSpace</code> using the <code>predictedDisplayTime</code> to get the absolute latest head pose.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Get the absolute latest head pose from OpenXR</span>
+XrSpaceLocation spaceLocation{
+    .type = XR_TYPE_SPACE_LOCATION
+};
+xrLocateSpace(viewSpace, baseSpace, predictedDisplayTime, &amp;spaceLocation);
+
+<span class="hljs-keyword">if</span> (spaceLocation.locationFlags &amp; XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) {
+    <span class="hljs-comment">// 2. Convert to matrix and update persistently mapped memory</span>
+    <span class="hljs-keyword">auto</span> latestViewMatrix = convertXrPoseToMatrix(spaceLocation.pose);
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">memcpy</span>(mappedUboPointer, &amp;latestViewMatrix, <span class="hljs-keyword">sizeof</span>(latestViewMatrix));
+
+    <span class="hljs-comment">// 3. Flush if memory is not host-coherent using designated initializers</span>
+    vk::MappedMemoryRange flushRange{
+        .memory = *uboBufferMemory,
+        .offset = <span class="hljs-number">0</span>,
+        .size = <span class="hljs-keyword">sizeof</span>(latestViewMatrix)
+    };
+    device.flushMappedMemoryRanges(flushRange);
+}
+
+<span class="hljs-comment">// 4. Signal the timeline semaphore to unblock the GPU</span>
+vk::SemaphoreSignalInfo signalInfo{
+    .semaphore = *lateLatchingSemaphore,
+    .value = nextValue
+};
+device.signalSemaphore(signalInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_persistent_mapping_the_efficiency_requirement"><a class="anchor" href="#_persistent_mapping_the_efficiency_requirement"></a>Persistent Mapping: The Efficiency Requirement</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For late latching to work, we cannot afford the overhead of calling <code>vkMapMemory</code> and <code>vkUnmapMemory</code> every frame. We map the Vulkan buffer once during initialization and keep the CPU-side pointer available for the lifetime of the application. This allows us to use the raw performance of a direct <code>memcpy</code> during our time-critical update window.</p>
+</div>
+<div class="paragraph">
+<p>While you are updating the memory, the runtime is refreshing its internal sensor fusion model (sampling IMUs at 1000Hz or higher) to provide the most accurate extrapolation for the predicted display time.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_coherency_question_vkflushmappedmemoryranges"><a class="anchor" href="#_the_coherency_question_vkflushmappedmemoryranges"></a>The Coherency Question: <code>vkFlushMappedMemoryRanges</code></h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On some hardware (especially discrete desktop GPUs), the CPU and GPU have separate caches. Even if we <code>memcpy</code> the data, the GPU might still see the "stale" version in its cache.</p>
+</div>
+<div class="paragraph">
+<p>If our memory heap doesn’t have the <code>VK_MEMORY_PROPERTY_HOST_COHERENT_BIT</code> flag, we must call <code>vkFlushMappedMemoryRanges</code>. This forces the CPU cache to write the data out to physical VRAM where the GPU can see it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_speculative_rendering_and_transfer_queues"><a class="anchor" href="#_advanced_speculative_rendering_and_transfer_queues"></a>Advanced: Speculative Rendering and Transfer Queues</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to push the boundaries of late-stage updates:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Speculative Rendering</strong>: You can use Vulkan to record multiple small "potential" command buffers for different predicted poses and use a timeline semaphore to select the correct one at the last moment—ensuring zero-latency alignment even if the CPU update is slightly delayed.</p>
+</li>
+<li>
+<p><strong>Asynchronous Transfer Queues</strong>: Late latching is strictly for tiny data like transformation matrices. If you need to update larger datasets (like animation bone transforms), you can use Vulkan’s <strong>Asynchronous Transfer Queues</strong> to stream this data in parallel with your rendering work, bypassing the single-threaded bottlenecks of the OpenXR main loop.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_limitations_of_late_latching"><a class="anchor" href="#_limitations_of_late_latching"></a>Limitations of Late Latching</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This technique is most effective for "fast-moving" data like the head pose or hand tracking data.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Data Size</strong>: Keep your late-latched updates small (usually just a few matrices).</p>
+</li>
+<li>
+<p><strong>Timing</strong>: If the update takes too long, the GPU will idle while waiting for the semaphore, which can reduce your overall framerate.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on memory mapping and persistent buffers, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#memory-device-hostaccess">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_last_second_update.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

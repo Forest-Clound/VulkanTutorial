@@ -1,0 +1,158 @@
+b001 h1       L10    | Android: Taking Your Vulkan App Mobile
+b002 h2       L12    | Introduction
+b003 p        L14    | In the previous chapter, we explored how Vulkan profiles can simplify feature detection and make your code more maintainable. Now, let’s take our Vulkan knowledge a step further by bringing our application to the mobile world with Android.
+b004 p        L16    | While Vulkan was designed to be cross-platform from the ground up, deploying to Android introduces some new challenges and opportunities. The core Vulkan API remains the same, but the surrounding ecosystem - from window management to build systems - requires a different approach.
+b005 p        L18    | This chapter will guide you through adapting your Vulkan application for Android, reusing as much code as possible while addressing platform-specific requirements. You’ll see that with the right setup, you can maintain a single codebase that works across desktop and mobile platforms.
+b006 h2       L20    | Android-specific Considerations
+b007 p        L22    | Before diving into implementation details, let’s understand the key differences when developing Vulkan applications for Android compared to desktop:
+b008 li       L24    | **Window System Integration**: Instead of GLFW, we use Android’s native window system and activity lifecycle.
+b009 li       L25    | **Application Lifecycle**: Android apps can be paused, resumed, or terminated by the system at any time, requiring careful resource management.
+b010 li       L26    | **Asset Loading**: Resources are packaged in APK files and accessed through Android’s asset manager.
+b011 li       L27    | **Build System**: We use Gradle and CMake together to build Android applications.
+b012 li       L28    | **Input Handling**: Touch input replaces mouse and keyboard, requiring different event handling.
+b013 p        L30    | These differences might seem daunting at first, but with the right approach, we can address them while maintaining a clean, maintainable codebase.
+b014 h2       L32    | Project Setup
+b015 p        L34    | Now that we understand the key differences, let’s set up our Android project. Our goal is to reuse as much code as possible from our desktop implementation while addressing Android-specific requirements.
+b016 h3       L36    | Prerequisites
+b017 p        L38    | Before we begin, make sure you have the following tools installed:
+b018 li       L40    | **[Android Studio](https://developer.android.com/studio[Android%20Studio])**: The official IDE for Android development
+b019 li       L41    | **Android NDK (Native Development Kit)**: Enables native C++ development on Android
+b020 li       L42    | **Android SDK**: With a recent API level (24+, which corresponds to Android 7.0 or higher) for Vulkan support
+b021 li       L43    | **CMake and Ninja build tools**: For building native code (these can be installed through Android Studio)
+b022 li       L44    | **Vulkan SDK**: For shader compilation tools and validation layers
+b023 p*       L47    | Unlike the desktop environment, Vulkan HPP (the C++ bindings for Vulkan) is NOT included by default in the Android NDK. You’ll need to download it separately from the [Vulkan-Hpp GitHub repository](https://github.com/KhronosGroup/Vulkan-Hpp) or use the version included in the Vulkan SDK.
+b024 h3       L50    | Project Structure
+b025 p        L52    | Let’s start by understanding the structure of our Android project. We’ll follow the standard Android application structure, but with some modifications to efficiently reuse code from our main project:
+b026 code none     L55    (19 lines, kept as is)
+b027 h2       L76    | Setting Up the Android Project
+b028 p        L78    | With our project structure in place, let’s dive into the key components of our Android Vulkan application. We’ll start with the essential configuration files and then move on to the native code implementation.
+b029 h3       L80    | The Manifest File
+b030 p        L82    | Every Android application requires a manifest file that declares important information about the app. For our Vulkan application, the AndroidManifest.xml file is particularly important as it specifies the Vulkan version requirements:
+b031 code xml      L85    (31 lines, kept as is)
+b032 p        L118   | Key points:
+b033 li       L120   | We specify a minimum SDK version of 24 (Android 7.0), which is required for Vulkan support.
+b034 li       L121   | We declare that our app uses Vulkan with specific version requirements.
+b035 li       L122   | We set up our main activity (VulkanActivity) as the entry point for our application.
+b036 h3       L124   | Java Activity
+b037 p        L126   | After configuring the manifest, we need to create the Java side of our application. While most of our Vulkan code will run in native C++, we still need a Java activity to serve as the entry point for our application.
+b038 p        L128   | For our Vulkan application, we’ll use the GameActivity from the Android Game SDK instead of the traditional NativeActivity. This modern approach offers better performance and features specifically designed for games and graphics-intensive applications:
+b039 code java     L131   (20 lines, kept as is)
+b040 p        L153   | Key points:
+b041 li       L155   | We extend GameActivity from the Android Game SDK, which provides a more optimized bridge between Java and native code.
+b042 li       L156   | GameActivity offers better performance for games and graphics-intensive applications compared to NativeActivity.
+b043 li       L157   | We load our native library ("vulkan_tutorial_android") which contains our Vulkan implementation.
+b044 h3       L159   | Build Configuration
+b045 p        L161   | With our Java activity in place, we need to configure the build process. Android uses Gradle as its build system, which we’ll configure to work with our native Vulkan code and assets.
+b046 p        L163   | The build configuration is split across multiple files, with different responsibilities:
+b047 p        L165   | Project-level build.gradle:
+b048 code groovy   L168   (20 lines, kept as is)
+b049 p        L190   | App-level build.gradle:
+b050 code groovy   L193   (64 lines, kept as is)
+b051 p        L259   | Key points:
+b052 li       L261   | We specify the minimum SDK version as 24 (Android 7.0) for Vulkan support.
+b053 li       L262   | We configure CMake to build our native code.
+b054 li       L263   | We include the game-activity dependency for better performance.
+b055 li       L264   | We set up asset directories to reference the main project’s assets and locally compiled shaders.
+b056 li       L265   | This approach avoids duplicating assets and ensures we’re using the latest versions.
+b057 h3       L267   | CMake Configuration
+b058 p        L269   | While Gradle handles the overall Android build process, we use CMake to build our native C++ code. This is where we’ll set up our Vulkan environment, compile shaders, and link against the necessary libraries.
+b059 p        L271   | Let’s examine our CMakeLists.txt file, which is the heart of our native code configuration:
+b060 code cmake    L274   (113 lines, kept as is)
+b061 p        L389   | Key points:
+b062 li       L391   | We find the Vulkan package and include the game-activity library instead of native_app_glue.
+b063 li       L392   | We set up shader compilation tools and define a function to compile shaders.
+b064 li       L393   | We set the C++ standard to C++20 and optionally create a Vulkan C++ module (recommended) when modules are enabled.
+b065 li       L394   | We set up shader compilation for the 34_android chapter, copying shader source files from the main project.
+b066 li       L395   | We add the main native library, which uses the 34_android.cpp file from the main project and a bridge file to connect with GameActivity.
+b067 li       L396   | We link against the necessary libraries, including game-activity.
+b068 h2       L398   | Native Implementation
+b069 p        L400   | Now that we’ve set up our build configuration, let’s dive into the native C++ code that powers our Vulkan application on Android. This is where the real magic happens - we’ll see how to adapt our existing Vulkan code to work on Android while minimizing platform-specific changes.
+b070 p        L402   | One of the key advantages of our approach is code reuse. Instead of maintaining separate codebases for desktop and Android, we’ve structured our project to share as much code as possible:
+b071 li       L404   | **34_android.cpp**: This is the same file used in our main project, containing the core Vulkan implementation. By reusing this file, we ensure that our rendering code is identical across platforms.
+b072 li       L405   | **game_activity_bridge.cpp**: This small bridge file connects the Android GameActivity to our core Vulkan code. It handles the platform-specific initialization and event processing.
+b073 p        L407   | This separation of concerns allows us to focus on the Vulkan implementation without getting bogged down in platform-specific details. When we make improvements to our rendering code, both desktop and Android versions benefit automatically.
+b074 h3       L409   | GameActivity Bridge
+b075 p        L411   | Let’s take a closer look at our bridge code, which is the key to connecting our Java GameActivity with our native Vulkan implementation. This small but crucial file handles the translation between Android’s Java-based activity lifecycle and our C++ code:
+b076 code cpp      L414   (32 lines, kept as is)
+b077 p        L448   | This bridge code:
+b078 li       L450   | Creates an android_app structure compatible with our Vulkan code
+b079 li       L451   | Sets up the necessary connections between GameActivity and our code
+b080 li       L452   | Calls the android_main function in our 34_android.cpp file
+b081 h3       L454   | Android Entry Point
+b082 p        L456   | Once our bridge code has created the android_app structure, it calls the android_main function, which serves as the entry point for our native code. This function is defined in our 34_android.cpp file and is analogous to the main() function in desktop applications:
+b083 p        L458   | Let’s look at how we initialize our Vulkan application from this entry point:
+b084 code cpp      L461   (9 lines, kept as is)
+b085 h3       L472   | Creating the Vulkan Surface
+b086 p        L474   | One of the key platform-specific differences in our Vulkan implementation is how we create the surface. On desktop, we used GLFW to create a window and surface. On Android, we need to use the VK_KHR_android_surface extension to create a surface from the native Android window.
+b087 p        L476   | Here’s how we create a Vulkan surface on Android:
+b088 code cpp      L479   (23 lines, kept as is)
+b089 h3       L504   | Handling Android Events
+b090 p        L506   | Another important platform-specific aspect is event handling. Android applications have a different lifecycle compared to desktop applications - they can be paused, resumed, or terminated by the system at any time. We need to handle these events properly to ensure our Vulkan resources are managed correctly.
+b091 p        L508   | Here’s how we handle Android-specific events in our application:
+b092 code cpp      L511   (32 lines, kept as is)
+b093 h2       L545   | Cross-Platform Implementation
+b094 p        L547   | While we’ve focused on Android-specific code so far, our approach allows us to maintain a single codebase that works on both desktop and Android platforms. This is achieved through careful use of preprocessor directives and platform-specific abstractions.
+b095 h3       L549   | Platform Detection
+b096 p        L551   | The first step in our cross-platform approach is to detect which platform we’re building for. We use preprocessor directives to check for platform-specific predefined macros:
+b097 code cpp      L554   (6 lines, kept as is)
+b098 p        L562   | This approach leverages the standard predefined macro `ANDROID` which is automatically defined by the compiler when building for Android platforms. These platform macros are then used throughout the code to conditionally compile platform-specific code.
+b099 h3       L564   | Consistent Class Structure
+b100 p        L566   | To maintain a clean and consistent codebase, we use the same class name (`HelloTriangleApplication`) for both platforms. This makes it easier to understand the code and reduces the need for platform-specific branches:
+b101 code cpp      L569   (16 lines, kept as is)
+b102 h3       L587   | Platform-Specific Includes
+b103 p        L589   | Different platforms require different header files. We use preprocessor directives to include the appropriate headers:
+b104 code cpp      L592   (14 lines, kept as is)
+b105 h3       L608   | Cross-Platform File Loading
+b106 p        L610   | File loading is one of the key differences between desktop and Android platforms. On desktop, we load files from the filesystem, while on Android, we load them from the APK’s assets. We’ve created a cross-platform file loading function that works on both platforms:
+b107 code cpp      L613   (17 lines, kept as is)
+b108 h3       L632   | Platform-Specific Entry Points
+b109 p        L634   | Each platform has its own entry point. On desktop, we use the standard `main()` function, while on Android, we use the `android_main()` function:
+b110 code cpp      L637   (25 lines, kept as is)
+b111 h3       L664   | Build System Integration
+b112 p        L666   | Our cross-platform approach leverages the compiler’s built-in platform detection capabilities. Since the `ANDROID` macro is automatically defined by the compiler when building for Android, we don’t need to explicitly define platform macros in our build system.
+b113 p        L668   | This approach has several advantages:
+b114 li       L670   | **Simplicity**: We don’t need to maintain platform-specific compile definitions in our CMake files.
+b115 li       L671   | **Reliability**: We rely on standard compiler behavior rather than custom definitions.
+b116 li       L672   | **Maintainability**: Less build system configuration means fewer potential points of failure.
+b117 p        L674   | By using the compiler’s predefined macros, we can maintain a single codebase that works on both desktop and Android platforms, with minimal platform-specific code. When we make improvements to our rendering code, both desktop and Android versions benefit automatically.
+b118 h2       L676   | Shader Handling on Android
+b119 p        L678   | Now that we’ve covered the core native implementation, let’s address another important aspect of Vulkan development on Android: shader handling. Shaders are a critical part of any Vulkan application, and we need to ensure they’re properly compiled and loaded on Android.
+b120 p        L680   | In our approach, we compile shaders locally during the build process, similar to how it’s done in the main project. This strategy offers several significant advantages:
+b121 li       L682   | **Consistency**: We use the same shader source files for both desktop and Android builds, ensuring identical visual results across platforms.
+b122 li       L683   | **Maintainability**: When we need to update a shader, we only need to change it in one place, and both desktop and Android versions benefit.
+b123 li       L684   | **Build-time validation**: Shader compilation errors are caught during the build process, not at runtime, making debugging much easier.
+b124 h3       L686   | Local Shader Compilation
+b125 p        L688   | We’ve set up our CMake configuration to compile shaders locally during the build process:
+b126 li       L690   | **Define a shader building function**:
+b127 code cmake    L693   (18 lines, kept as is)
+b128 li       L713   | **Copy shader source files from the main project**:
+b129 code cmake    L716   (16 lines, kept as is)
+b130 li       L734   | **Compile the shaders**:
+b131 code cmake    L737   (6 lines, kept as is)
+b132 li       L745   | **Reference the compiled shaders in the Gradle build**:
+b133 code groovy   L748   (14 lines, kept as is)
+b134 h3       L764   | Loading Assets in a Cross-Platform Way
+b135 p        L766   | Our unified readFile function makes it easy to load assets in a cross-platform way. Here’s how we use it to load shader files:
+b136 code cpp      L769   (8 lines, kept as is)
+b137 p        L779   | We use the same approach to load texture images and model files:
+b138 code cpp      L782   (9 lines, kept as is)
+b139 p        L793   | This unified approach gives us the best of both worlds: we use the same code structure for both platforms, with the platform-specific differences handled by the readFile function itself. This makes our code more maintainable and easier to understand.
+b140 h2       L795   | Building and Running
+b141 p        L797   | Now that we’ve set up our Android project with all the necessary components, let’s put everything together and run our Vulkan application on an Android device.
+b142 p        L799   | The process is straightforward:
+b143 li       L801   | Open the project in Android Studio.
+b144 li       L802   | Connect an Android device or start an emulator (make sure it supports Vulkan).
+b145 li       L803   | Click the "Run" button in Android Studio.
+b146 p        L805   | Android Studio will handle the rest - it will build the application, compile the shaders, package everything into an APK, install it on the device/emulator, and launch it. If everything is set up correctly, you should see your Vulkan application running on Android, rendering the same scene as on desktop.
+b147 h2       L807   | Conclusion
+b148 p        L809   | In this chapter, we’ve explored how to take our Vulkan application from desktop to mobile by adapting it for Android. We’ve seen that while the core Vulkan API remains the same across platforms, the surrounding ecosystem requires platform-specific adaptations.
+b149 p        L811   | Our approach demonstrates several key principles that you can apply to your own Vulkan projects:
+b150 li       L813   | **Code Reuse**: By structuring our project properly, we can use the same core rendering code (34_android.cpp) for both desktop and Android platforms, minimizing duplication and maintenance overhead.
+b151 li       L814   | **Modern Android Integration**: We leverage the GameActivity from the Android Game SDK for better performance and more streamlined integration compared to the older NativeActivity approach.
+b152 li       L815   | **Efficient Asset Management**: Instead of duplicating assets, we reference them from the main project, ensuring consistency and reducing APK size.
+b153 li       L816   | **Local Shader Compilation**: By compiling shaders during the build process, we catch errors early and ensure compatibility across platforms.
+b154 li       L817   | **Minimal Platform-Specific Code**: We isolate platform-specific code in a small bridge file, keeping our core Vulkan implementation clean and portable.
+b155 p        L819   | This approach not only makes it easier to maintain and update our application but also provides a solid foundation for expanding to other platforms in the future. When you make improvements to your core rendering code, both desktop and Android versions benefit automatically.
+b156 p        L821   | The complete Android example can be found in the attachments/android directory. Feel free to use it as a template for your own Vulkan projects on Android.
+b157 p        L823   | Remember that Vulkan HPP is not included by default in the Android NDK, so you’ll need to download it separately from the [Vulkan-Hpp GitHub repository](https://github.com/KhronosGroup/Vulkan-Hpp) or use the version included in the Vulkan SDK.
+b158 p        L825   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/34_android.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

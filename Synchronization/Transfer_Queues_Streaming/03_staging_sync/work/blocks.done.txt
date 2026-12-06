@@ -1,0 +1,22 @@
+b001 h1       L10    | Staging Synchronization: Coordinating Graphics and Transfer
+b002 h2       L12    | The Handshake
+b003 p        L14    | Once your background transfer queue has finished copying a new asset to GPU-optimal memory, you need a way to tell the graphics queue that the data is ready to be sampled. This is where the **Timeline Semaphore** and **Queue Family Ownership Transfer** come together.
+b004 p        L16    | The coordination follows a simple three-step process:
+b005 li       L18    | **Transfer Release**: The transfer queue performs its copy and then records a pipeline barrier to "release" ownership of the resource (as we learned in Chapter 3).
+b006 li       L19    | **Semaphore Signal**: The transfer queue signals a specific value on a timeline semaphore when its work is finished.
+b007 li       L20    | **Graphics Acquire**: The graphics queue waits for that same semaphore value and then records its own pipeline barrier to "acquire" ownership of the resource.
+b008 h2       L22    | Coordinating the Handshake
+b009 p        L24    | The beauty of the **Wait-Before-Signal** pattern we learned in Chapter 4 is that the graphics queue can be submitted **before** the transfer has even finished. As long as the graphics queue waits for the correct timeline value, the hardware will ensure the transfer completes first.
+b010 code cpp      L27    (30 lines, kept as is)
+b011 h2       L59    | Handling Resource Lifetimes
+b012 p        L61    | When you stream assets in the background, you must also be careful with the lifetime of your **Staging Buffer**. You cannot reuse or destroy the staging buffer until the transfer queue has finished copying from it. This is another area where the timeline semaphore is invaluable. By tagging each staging allocation with its completion value, you can build a simple "garbage collector" that reclaims memory only when it’s safe to do so.
+b013 p        L63    | By coordinating your staging synchronization with your timeline semaphores, you can build an engine that is both high-performance and extremely robust. In the next chapter, we’ll see how these same principles apply to the modern world of **Dynamic Rendering**, where traditional subpass dependencies have been replaced by these explicit synchronization patterns.
+b014 h2       L65    | Coordinating in Simple Engine
+b015 p        L67    | In `Simple Engine`, this coordination happens in the `Renderer::ProcessPendingMeshUploads` method. When the `LoadingThread` has finished a transfer, it adds the new mesh/texture to a thread-safe queue. The main renderer then checks this queue once per frame.
+b016 p        L69    | For each new asset, the renderer:
+b017 li       L71    | **Gets the Timeline Value**: It retrieves the `uploadTimelineValue` that the loading thread signaled for this specific upload.
+b018 li       L72    | **Records the Acquire Barrier**: It records a `vk::ImageMemoryBarrier2` on the main graphics command buffer. Since we use `eConcurrent` for our images, this barrier primarily handles the layout transition from `eTransferDstOptimal` to `eShaderReadOnlyOptimal` and ensures the data is invalidated in the graphics caches.
+b019 li       L73    | **Waits for Completion**: It adds a `vk::SemaphoreSubmitInfo` to the main frame submission. This tells the `graphicsQueue` to wait until the `uploadTimeline` has reached the `uploadTimelineValue` before it can start executing the fragment shaders that sample the new texture.
+b020 p        L75    | This robust handshake ensures that `Simple Engine` never tries to draw a texture that is still being copied, even if the background thread is running on a different CPU core and submitting to a different GPU queue.
+b021 h2       L77    | Navigation
+b022 p        L79    | Previous: [Non-Blocking Data Uploads](https://docs.vulkan.org/tutorial/latest/Synchronization/Transfer_Queues_Streaming/02_non_blocking_uploads.html) \| Next: [Synchronization in Dynamic Rendering](https://docs.vulkan.org/tutorial/latest/Synchronization/Dynamic_Rendering_Sync/01_introduction.html)

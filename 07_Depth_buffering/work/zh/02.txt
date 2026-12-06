@@ -1,0 +1,72 @@
+# 07 Depth Buffering :: 深度缓冲 — b047–b095
+
+@@ b047
+现在我们用这个函数创建一个 `findDepthFormat` 辅助函数，选出一种包含深度分量、且支持用作深度附件的格式：
+@@ b049
+在这种情况下，注意要使用 `vk::FormatFeatureFlagBits` 而不是 `vk::ImageUsageFlagBits`。这些候选格式全都包含深度分量，但后两种还包含模板分量。我们暂时还用不到它，但在对使用这些格式的图像执行布局转换时，确实需要把这一点考虑在内。`vulkan/vulkan_format_traits.hpp` 头文件里提供了一些简单的辅助函数，比如 `vk::hasDepthComponent` 和 `vk::hasStencilComponent`。
+@@ b050
+在 `createDepthResources` 里调用这个寻找深度格式的函数：
+@@ b052
+现在我们已经有了调用 `createImage` 和 `createImageView` 这两个辅助函数所需的全部信息：
+@@ b054
+不过，`createImageView` 函数目前假定子资源（subresource）的方面（aspect）总是 `vk::ImageAspectFlagBits::eColor`，所以我们需要把这个字段变成一个参数：
+@@ b056
+更新对这个函数的所有调用，让它们使用正确的图像方面：
+@@ b058
+深度图像的创建到此就完成了。我们不需要为它映射内存，也不需要把其他图像复制进去，因为和颜色附件一样，我们会在命令缓冲区的开头把它清除。
+@@ b059
+命令缓冲区
+@@ b060
+清除值
+@@ b061
+由于现在有多个附件要通过 `vk::AttachmentLoadOp::eClear` 清除（颜色和深度），我们还需要指定多个清除值。转到 `recordCommandBuffer`，创建并添加一个名为 `clearDepth` 的额外 `vk::ClearValue` 变量：
+@@ b063
+在 Vulkan 中，深度缓冲区里的深度范围是 `0.0` 到 `1.0`，其中 `1.0` 位于远处的视平面（view plane），`0.0` 位于近处的视平面。深度缓冲区中每个点的初始值应该是最远的深度，也就是 `1.0`。
+@@ b064
+动态渲染
+@@ b065
+深度图像设置好之后，我们需要在 `recordCommandBuffer` 中使用它。这属于动态渲染的一部分，做法与设置颜色输出图像类似。
+@@ b066
+首先为深度图像指定一个新的渲染附件：
+@@ b068
+然后把它添加到动态渲染信息结构体里：
+@@ b070
+显式转换深度图像
+@@ b071
+和颜色附件一样，深度附件也必须处于与目标用途相匹配的布局。为此我们需要再发出一个屏障，确保深度图像在渲染期间可以用作深度附件。深度图像最早在早期片元测试（early fragment tests）管线阶段被访问，而且由于我们的加载操作是*清除*，所以应该为写入指定访问掩码。
+@@ b072
+由于我们现在要处理一种新的图像类型（深度图像），先给 `transition_image_layout` 函数添加一个新参数，用来表示图像的方面：
+@@ b074
+然后在 `recordCommandBuffer` 中命令缓冲区的开头添加一个新的图像布局转换：
+@@ b076
+和颜色图像不同，这里我们不需要多个屏障。由于帧结束后我们并不关心深度附件的内容，所以总是可以从 `vk::ImageLayout::eUndefined` 开始转换。这个布局的特殊之处在于：你总是可以把它用作转换的源，而不必关心之前发生了什么。
+@@ b077
+另外还要记得调整对 `transition_image_layout` 函数的所有其他调用，传入正确的图像方面：
+@@ b079
+深度与模板状态
+@@ b080
+深度附件现在已经可以使用了，但深度测试还需要在图形管线中启用。它通过 `vk::PipelineDepthStencilStateCreateInfo` 结构体来配置：
+@@ b082
+`depthTestEnable` 字段指定是否要把新片元的深度与深度缓冲区进行比较，以决定是否丢弃它们。`depthWriteEnable` 字段指定通过深度测试的片元的新深度是否真的要写入深度缓冲区。
+@@ b083
+`depthCompareOp` 字段指定所执行的比较操作，用来决定保留还是丢弃片元。我们沿用“深度越小越近”的惯例，所以新片元的深度应该*更小*。
+@@ b084
+`depthBoundsTestEnable`、`minDepthBounds` 和 `maxDepthBounds` 字段用于可选的深度边界测试（depth bounds test）。简单来说，它让你只保留落在指定深度范围内的片元。我们不会使用这个功能。
+@@ b085
+`stencilTestEnable`、`front` 和 `back` 字段配置模板缓冲区操作，本教程同样不会用到它们。如果你想使用这些操作，就必须确保深度/模板图像的格式包含模板分量。
+@@ b086
+只要动态渲染的设置中包含深度模板附件，就必须指定深度模板状态：
+@@ b087
+更新 `pipelineCreateInfoChain` 结构体链，让它引用我们刚刚填好的深度模板状态，同时添加对我们正在使用的深度格式的引用：
+@@ b089
+现在运行程序，应该会看到几何体的片元已经正确排序：
+@@ b090
+深度正确
+@@ b091
+处理窗口大小变化
+@@ b092
+窗口大小改变时，深度缓冲区的分辨率也应该随之改变，以匹配新的颜色附件分辨率。扩展 `recreateSwapChain` 函数，让它在此时重新创建深度资源：
+@@ b094
+恭喜！你的应用程序现在终于可以渲染任意 3D 几何体并得到正确的效果了。我们将在[下一章](https://docs.vulkan.org/tutorial/latest/08_Loading_models.html)中通过绘制一个带纹理的模型来实际试试！
+@@ b095
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/27_depth_buffering.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

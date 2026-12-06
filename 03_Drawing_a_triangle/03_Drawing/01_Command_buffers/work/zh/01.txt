@@ -1,0 +1,118 @@
+# 命令缓冲区
+
+@@ b001
+命令缓冲区
+
+@@ b002
+在 Vulkan 中，像绘制操作和内存传输这样的命令并不是通过函数调用直接执行的。你必须把想要执行的所有操作录制（record）到命令缓冲区（command buffer）对象中。这样做的好处是：当我们准备好告诉 Vulkan 想做什么时，所有命令可以一起提交。由于所有命令是作为整体一起提供的，Vulkan 能更高效地处理它们。此外，如果愿意，命令录制还可以在多个线程中进行。
+
+@@ b003
+命令池
+
+@@ b004
+我们必须先创建命令池（command pool），然后才能创建命令缓冲区。命令池管理用于存储缓冲区的内存，命令缓冲区就是从中分配出来的。添加一个新的类成员来存储 `vk::raii::CommandPool`：
+
+@@ b006
+然后创建一个新函数 `createCommandPool`，并在 `initVulkan` 中、图形管线（graphics pipeline）创建完成之后调用它。
+
+@@ b008
+创建命令池只需要两个参数：
+
+@@ b010
+命令池有两个可用的标志：
+
+@@ b011
+`vk::CommandPoolCreateFlagBits::eTransient`：提示命令缓冲区会非常频繁地用新命令重新录制（可能会改变内存分配行为）
+
+@@ b012
+`vk::CommandPoolCreateFlagBits::eResetCommandBuffer`：允许单独重新录制各个命令缓冲区，没有这个标志的话，它们必须一起重置
+
+@@ b013
+我们每一帧都会录制一个命令缓冲区，所以希望能随时重置并重新录制它。因此，我们需要为命令池设置 `vk::CommandPoolCreateFlagBits::eResetCommandBuffer` 标志位。
+
+@@ b014
+在前面的章节中，图形队列族（graphics queue family）的索引（`queueIndex`）是一个局部变量。从本章开始，我们需要在多个地方用到这个索引，所以把它改成了应用类的成员。
+
+@@ b015
+命令缓冲区是通过提交到设备的某个队列上来执行的，比如我们之前获取的图形队列和呈现队列。每个命令池只能分配提交到同一种队列上的命令缓冲区。我们要录制的是用于绘制的命令，这就是我们选择图形队列族的原因。
+
+@@ b017
+使用 `vk::raii::CommandPool` 构造函数完成命令池的创建。它没有任何特殊参数。在整个程序运行期间都会用到命令，用来在屏幕上绘制内容。
+
+@@ b018
+命令缓冲区的分配
+
+@@ b019
+现在我们可以开始分配命令缓冲区了。
+
+@@ b020
+创建一个 `vk::raii::CommandBuffer` 对象作为类成员。命令缓冲区会在其命令池被销毁时自动释放，所以我们不需要显式的清理。
+
+@@ b022
+现在我们来编写一个 `createCommandBuffer` 函数，从命令池中分配单个命令缓冲区。
+
+@@ b024
+命令缓冲区是用 `vk::raii::CommandBuffers` 构造函数分配的，它接受一个 `vk::CommandBufferAllocateInfo` 结构体作为参数，用来指定命令池和要分配的缓冲区数量：
+
+@@ b026
+`level` 参数指定分配的命令缓冲区是主命令缓冲区（primary command buffer）还是次级命令缓冲区（secondary command buffer）。
+
+@@ b027
+`vk::CommandBufferLevel::ePrimary`：可以提交到队列执行，但不能被其他命令缓冲区调用。
+
+@@ b028
+`vk::CommandBufferLevel::eSecondary`：不能直接提交，但可以被主命令缓冲区调用。
+
+@@ b029
+我们在这里不会用到次级命令缓冲区的功能，但你可以想象得到，它有助于在主命令缓冲区中复用常见的操作。
+
+@@ b030
+因为我们只分配一个命令缓冲区，所以 `commandBufferCount` 参数就是 1。`vk::raii::CommandBuffers` 构造函数会生成一个 `std::vector<vk::raii::CommandBuffer>`，但这里我们只想要一个，所以把它从向量中移出，放进一个单独的变量里。
+
+@@ b031
+命令缓冲区的录制
+
+@@ b032
+现在我们来编写 `recordCommandBuffer` 函数，它把我们要执行的命令写入命令缓冲区。所使用的 `vk::raii::CommandBuffer` 会作为参数传入，同时传入的还有我们想写入的当前交换链图像（swapchain image）的索引。
+
+@@ b034
+我们总是通过调用 `vk::raii::CommandBuffer::begin` 来开始录制命令缓冲区，参数是一个很小的 `vk::CommandBufferBeginInfo` 结构体，它指定了这个特定命令缓冲区用法上的一些细节。
+
+@@ b036
+`vk::CommandBufferBeginInfo` 的 `flags` 成员指定我们将要如何使用这个命令缓冲区。可用的值有以下几个：
+
+@@ b037
+`vk::CommandBufferUsageFlagBits::eOneTimeSubmit`：命令缓冲区在执行一次后会立即被重新录制。
+
+@@ b038
+`vk::CommandBufferUsageFlagBits::eRenderPassContinue`：这是一个次级命令缓冲区，将完全处于单个渲染通道之内。
+
+@@ b039
+`vk::CommandBufferUsageFlagBits::eSimultaneousUse`：命令缓冲区在已经处于等待执行状态的同时，还可以被重新提交。
+
+@@ b040
+这些标志目前对我们来说都不适用。
+
+@@ b041
+`vk::CommandBufferBeginInfo` 的 `pInheritanceInfo` 成员只对次级命令缓冲区有意义。它指定要从调用它的主命令缓冲区继承哪些状态。
+
+@@ b042
+如果命令缓冲区已经被录制过一次，那么再次调用 `vk::raii::CommandBuffer::begin` 时会隐式地重置它。之后不可能再向缓冲区追加命令。
+
+@@ b043
+图像布局转换
+
+@@ b044
+在开始渲染图像之前，我们需要把它的布局转换成适合渲染的布局。在 Vulkan 中，图像可以处于不同的图像布局（image layout），不同的布局针对不同的操作做了优化。例如，图像可以处于最适合呈现到屏幕上的布局，也可以处于最适合用作颜色附件（color attachment）的布局。
+
+@@ b045
+我们将使用管线屏障（pipeline barrier）把图像布局从 `vk::ImageLayout::eUndefined` 转换为 `vk::ImageLayout::eColorAttachmentOptimal`：
+
+@@ b047
+这个函数将用于在渲染之前和之后转换图像布局。
+
+@@ b048
+开始动态渲染
+
+@@ b049
+使用动态渲染（dynamic rendering）时，我们不需要创建渲染通道（render pass）或帧缓冲区（framebuffer）。取而代之的是，我们在开始渲染时直接指定附件：

@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compute Validation and GPU-Assisted Debugging :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Compute Validation and GPU-Assisted Debugging</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_gpu_av">GPU-AV</a><ul><li data-level="2"><a href="#_enabling_gpu_av_in_c">Enabling GPU-AV in C++</a></li><li data-level="2"><a href="#_what_gpu_av_detects">What GPU-AV Detects</a></li></ul></li><li data-level="1"><a href="#_shader_printf_seeing_inside_the_kernel">Shader Printf: Seeing Inside the Kernel</a><ul><li data-level="2"><a href="#_in_the_shader_slang">In the Shader (Slang)</a></li><li data-level="2"><a href="#_in_the_host_code">In the Host Code</a></li></ul></li><li data-level="1"><a href="#_interpreting_the_output">Interpreting the Output</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Debugging a compute shader is notoriously difficult. Unlike CPU code, you can’t easily set a breakpoint or step through your logic line by line. Most errors—like an out-of-bounds buffer access—will simply result in garbage data or, in the worst-case scenario, a "Device Lost" error that provides almost no information about what went wrong.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_gpu_av"><a class="anchor" href="#_gpu_av"></a>GPU-AV</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This is where <strong>GPU-AV</strong> (GPU-Assisted Validation) comes in. Part of the standard Vulkan Validation Layers, GPU-AV works by injecting small amounts of diagnostic code directly into your shaders at runtime. This <strong>instrumentation</strong> allows the layers to track and report errors that would otherwise be invisible.</p>
+</div>
+<div class="sect2">
+<h3 id="_enabling_gpu_av_in_c"><a class="anchor" href="#_enabling_gpu_av_in_c"></a>Enabling GPU-AV in C++</h3>
+<div class="paragraph">
+<p>GPU-AV can also be enabled without code changes using <strong>Vulkan Configurator</strong> (<code>vkconfig</code>), the GUI tool distributed with the Vulkan SDK. Alternatively, configure it programmatically by passing a <code>vk::ValidationFeaturesEXT</code> structure when creating your Vulkan instance:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Enabling GPU-AV via ValidationFeaturesEXT</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::ValidationFeatureEnableEXT&gt; enabledFeatures = {
+    vk::ValidationFeatureEnableEXT::eGpuAssisted,
+    vk::ValidationFeatureEnableEXT::eGpuAssistedReserveBindingSlot
+};
+
+vk::ValidationFeaturesEXT validationFeatures {
+    .enabledValidationFeatureCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(enabledFeatures.size()),
+    .pEnabledValidationFeatures = enabledFeatures.data()
+};
+
+vk::InstanceCreateInfo createInfo {
+    .pNext = &amp;validationFeatures,
+    <span class="hljs-comment">// ... other setup ...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_what_gpu_av_detects"><a class="anchor" href="#_what_gpu_av_detects"></a>What GPU-AV Detects</h3>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Out-of-Bounds Access</strong>: If you try to read from <code>data[100]</code> when the buffer only has 50 elements, GPU-AV will catch it.</p>
+</li>
+<li>
+<p><strong>Invalid Pointers</strong>: When using <strong>Buffer Device Address (BDA)</strong>, GPU-AV can detect if you’re dereferencing a null or invalid pointer.</p>
+</li>
+<li>
+<p><strong>Uninitialized Descriptors</strong>: It ensures that every descriptor your shader touches has been correctly bound and initialized.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_shader_printf_seeing_inside_the_kernel"><a class="anchor" href="#_shader_printf_seeing_inside_the_kernel"></a>Shader Printf: Seeing Inside the Kernel</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While GPU-AV is great for catching errors, sometimes you just need to see the values of your variables. This is where <code>debugPrintfEXT</code> (from the <code>GL_EXT_debug_printf</code> extension) becomes your best friend.</p>
+</div>
+<div class="sect2">
+<h3 id="_in_the_shader_slang"><a class="anchor" href="#_in_the_shader_slang"></a>In the Shader (Slang)</h3>
+<div class="paragraph">
+<p>Slang supports <code>printf</code> directly, which maps to the underlying Vulkan extension.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Using printf in a compute shader</span>
+<span class="hljs-keyword">void</span> computeMain(<span class="hljs-type">uint3</span> globalID : <span class="hljs-built_in">SV_DispatchThreadID</span>) {
+    <span class="hljs-type">float</span> some_value = calculate_complex_math(globalID.x);
+
+    <span class="hljs-keyword">if</span> (some_value &lt; <span class="hljs-number">0.0f</span>) {
+        <span class="hljs-comment">// Output will appear in your application's debug callback</span>
+        <span class="hljs-built_in">printf</span>(<span class="hljs-string">"Thread %d: Warning! Negative value detected: %f\n"</span>, globalID.x, some_value);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_in_the_host_code"><a class="anchor" href="#_in_the_host_code"></a>In the Host Code</h3>
+<div class="paragraph">
+<p>To see the output from <code>printf</code>, you <strong>must</strong></p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Enable the <code>VK_KHR_shader_non_semantic_info</code> extension on your device.</p>
+</li>
+<li>
+<p>Have a standard <strong>Debug Messenger</strong> callback registered. The output from your shader will arrive as a <code>VkDebugUtilsMessengerCallbackDataEXT</code> with a message ID that identifies it as a printf call.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_interpreting_the_output"><a class="anchor" href="#_interpreting_the_output"></a>Interpreting the Output</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When a validation error or a <code>printf</code> occurs, the output can be verbose. Look for:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>The Shader Module</strong>: Which shader triggered the message.</p>
+</li>
+<li>
+<p><strong>The Instruction Offset</strong>: The specific SPIR-V instruction that failed.</p>
+</li>
+<li>
+<p><strong>The Value</strong>: For <code>printf</code>, this is your formatted string. For GPU-AV, it might be the invalid index or pointer address.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>While GPU-AV and <code>printf</code> have a significant performance cost, they are indispensable for development. They turn the "black box" of the GPU into a transparent environment where you can build complex, reliable compute pipelines with confidence.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_assistant_led_optimization.html" class="xref page">Next: AI-Assisted Optimization</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

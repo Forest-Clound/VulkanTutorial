@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Descriptor layout and buffer :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Descriptor layout and buffer</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_vertex_shader">Vertex shader</a></li><li data-level="1"><a href="#_fragment_shader">Fragment shader</a></li><li data-level="1"><a href="#_descriptor_set_layout">Descriptor set layout</a></li><li data-level="1"><a href="#_uniform_buffer">Uniform buffer</a></li><li data-level="1"><a href="#_updating_uniform_data">Updating uniform data</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’re now able to pass arbitrary attributes to the vertex shader for each vertex, but what about global variables?
+We’re going to move on to 3D graphics from this chapter on, and that requires a model-view-projection matrix.
+We could include it as vertex data, but that’s a waste of memory, and it would require us to update the vertex buffer whenever the transformation changes.
+The transformation could easily change every single frame.</p>
+</div>
+<div class="paragraph">
+<p>The right way to tackle this in Vulkan is to use <em>resource descriptors</em>.
+A descriptor is a way for shaders to freely access resources like buffers and images.
+We’re going to set up a buffer that contains the transformation matrices and have the vertex shader access them through a descriptor.
+Usage of descriptors consists of three parts:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Specify a descriptor set layout during pipeline creation</p>
+</li>
+<li>
+<p>Allocate a descriptor set from a descriptor pool</p>
+</li>
+<li>
+<p>Bind the descriptor set during rendering</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <em>descriptor set layout</em> specifies the types of resources that are going to be accessed by the pipeline, just like a render pass specifies the types of attachments that will be accessed.
+A <em>descriptor set</em> specifies the actual buffer or image resources that will be bound to the descriptors, just like a framebuffer specifies the actual image views to bind to render pass attachments.
+The descriptor set is then bound for the drawing commands just like the vertex buffers and framebuffer.</p>
+</div>
+<div class="paragraph">
+<p>There are many types of descriptors, but in this chapter we’ll work with uniform buffer objects (UBO).
+We’ll look at other types of descriptors in future chapters, but the basic process is the same.
+Let’s say we have the data we want the vertex shader to have in a C struct like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vertex_shader"><a class="anchor" href="#_vertex_shader"></a>Vertex shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Then we can copy the data to a <code>vk::raii::Buffer</code> and access it through a uniform buffer object descriptor from the vertex shader like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">struct</span> VSInput {
+    <span class="hljs-type">float2</span> inPosition;
+    <span class="hljs-type">float3</span> inColor;
+};
+
+<span class="hljs-keyword">struct</span> UniformBuffer {
+    <span class="hljs-type">float4x4</span> model;
+    <span class="hljs-type">float4x4</span> view;
+    <span class="hljs-type">float4x4</span> proj;
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;
+
+<span class="hljs-keyword">struct</span> VSOutput
+{
+    <span class="hljs-type">float4</span> pos : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float3</span> color;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VSOutput vertMain(VSInput input) {
+    VSOutput output;
+    output.pos = <span class="hljs-built_in">mul</span>(ubo.proj, <span class="hljs-built_in">mul</span>(ubo.view, <span class="hljs-built_in">mul</span>(ubo.model, <span class="hljs-type">float4</span>(input.inPosition, <span class="hljs-number">0.0</span>, <span class="hljs-number">1.0</span>))));
+    output.color = input.inColor;
+    <span class="hljs-keyword">return</span> output;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’re going to update the model, view and projection matrices every frame to make the rectangle from the previous chapter spin around in 3D.
+I will assume that you are familiar with MVP transformations.
+If you’re not, see <a href="https://www.opengl-tutorial.org/beginners-tutorials/tutorial-3-matrices/">the resource</a> mentioned in the first chapter.</p>
+</div>
+<div class="paragraph">
+<p>Modify the vertex shader to include the uniform buffer object like it was specified above.
+The line with <code>SV_Position</code> is changed to use the transformations to compute the final position in clip coordinates.
+Unlike the 2D triangles, the last component of the clip coordinates may not be <code>1</code>, which will result in a division when converted to the final normalized device coordinates on the screen.
+This is used in perspective projection as the <em>perspective division</em> and is essential for making closer objects look larger than objects that are further away.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_fragment_shader"><a class="anchor" href="#_fragment_shader"></a>Fragment shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The fragment shader stays the same as in the previous chapters:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+    <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(vertIn.color, <span class="hljs-number">1.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_set_layout"><a class="anchor" href="#_descriptor_set_layout"></a>Descriptor set layout</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The next step is to define the UBO on the C++ side and to tell Vulkan about this descriptor in the vertex shader.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We can exactly match the definition in the shader using data types in GLM.
+The data in the matrices is binary compatible with the way the shader expects it, so we can later just <code>memcpy</code> a <code>UniformBufferObject</code> to a <code>vk::raii::Buffer</code>.</p>
+</div>
+<div class="paragraph">
+<p>We need to provide details about every descriptor binding used in the shaders for pipeline creation, just like we had to do for every vertex attribute and its <code>location</code> index.
+We’ll set up a new function to define all of this information called <code>createDescriptorSetLayout</code>.
+It should be called right before pipeline creation, because we’re going to need it there.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    createDescriptorSetLayout();
+    createGraphicsPipeline();
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSetLayout</span><span class="hljs-params">()</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Every binding needs to be described through a <code>vk::DescriptorSetLayoutBinding</code> struct.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSetLayout</span><span class="hljs-params">()</span> </span>{
+		vk::DescriptorSetLayoutBinding uboLayoutBinding{
+		    .binding = <span class="hljs-number">0</span>, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = <span class="hljs-number">1</span>, .stageFlags = vk::ShaderStageFlagBits::eVertex};
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The first two fields specify the <code>binding</code> used in the shader and the type of descriptor, which is a uniform buffer object.
+It is possible for the shader variable to represent an array of uniform buffer objects, and <code>descriptorCount</code> specifies the number of values in the array.
+This could be used to specify a transformation for each of the bones in a skeleton for skeletal animation, for example.
+Our MVP transformation is in a single uniform buffer object, so we’re using a <code>descriptorCount</code> of <code>1</code>.</p>
+</div>
+<div class="paragraph">
+<p>We also need to specify in which shader stages the descriptor is going to be referenced.
+The <code>stageFlags</code> field can be a combination of <code>vk::ShaderStageFlagBits</code> values or the value <code>vk::ShaderStageFlagBits::eAllGraphics</code>.
+In our case, we’re only referencing the descriptor from the vertex shader.</p>
+</div>
+<div class="paragraph">
+<p>The <code>pImmutableSamplers</code> field is only relevant for image sampling related descriptors, which we’ll look at later.
+You can leave this to its default value.</p>
+</div>
+<div class="paragraph">
+<p>All the descriptor bindings are combined into a single <code>vk::raii::DescriptorSetLayout</code> object.
+Define a new class member above <code>pipelineLayout</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::DescriptorSetLayout descriptorSetLayout = <span class="hljs-literal">nullptr</span>;
+vk::raii::PipelineLayout      pipelineLayout      = <span class="hljs-literal">nullptr</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We can then create it using <code>vk::raii::DescriptorSetLayout</code> constructor.
+This function accepts a simple <code>vk::DescriptorSetLayoutCreateInfo</code> with the array of bindings:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">vk::DescriptorSetLayoutBinding uboLayoutBinding{
+    .binding = <span class="hljs-number">0</span>, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = <span class="hljs-number">1</span>, .stageFlags = vk::ShaderStageFlagBits::eVertex};
+vk::DescriptorSetLayoutCreateInfo layoutInfo{.bindingCount = <span class="hljs-number">1</span>, .pBindings = &amp;uboLayoutBinding};
+descriptorSetLayout = vk::raii::DescriptorSetLayout(device, layoutInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We need to specify the descriptor set layout during pipeline creation to tell Vulkan which descriptors the shaders will be using.
+Descriptor set layouts are specified in the pipeline layout object.
+Modify the <code>vk::PipelineLayoutCreateInfo</code> to reference the layout object:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">vk::PipelineLayoutCreateInfo pipelineLayoutInfo{ .setLayoutCount = <span class="hljs-number">1</span>, .pSetLayouts = &amp;*descriptorSetLayout, .pushConstantRangeCount = <span class="hljs-number">0</span> };</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You may be wondering why it’s possible to specify multiple descriptor set layouts here, because a single one already includes all of the bindings.
+We’ll get back to that in the next chapter, where we’ll look into descriptor pools and descriptor sets.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_uniform_buffer"><a class="anchor" href="#_uniform_buffer"></a>Uniform buffer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the next chapter we’ll specify the buffer that contains the UBO data for the shader, but we need to create this buffer first.
+We’re going to copy new data to the uniform buffer every frame, so it doesn’t really make any sense to have a staging buffer.
+It would just add extra overhead in this case and likely degrade performance instead of improving it.</p>
+</div>
+<div class="paragraph">
+<p>We should have multiple buffers, because multiple frames may be in flight at the same time and we don’t want to update the buffer in preparation of the next frame while a previous one is still reading from it!
+Thus, we need to have as many uniform buffers as we have frames in flight, and write to a uniform buffer that is not currently being read by the GPU.</p>
+</div>
+<div class="paragraph">
+<p>To that end, add new class members for <code>uniformBuffers</code>, and <code>uniformBuffersMemory</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::Buffer       indexBuffer        = <span class="hljs-literal">nullptr</span>;
+vk::raii::DeviceMemory indexBufferMemory  = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Buffer&gt;       uniformBuffers;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DeviceMemory&gt; uniformBuffersMemory;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">void</span> *&gt;                 uniformBuffersMapped;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Similarly, create a new function <code>createUniformBuffers</code> that is called after <code>createIndexBuffer</code> and allocates the buffers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    createVertexBuffer();
+    createIndexBuffer();
+    createUniformBuffers();
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createUniformBuffers</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++)
+    {
+        vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(UniformBufferObject);
+        <span class="hljs-keyword">auto</span> [buffer, bufferMem]  = createBuffer(
+            bufferSize, vk::BufferUsageFlagBits::eUniformBuffer, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        uniformBuffers.emplace_back(<span class="hljs-built_in">std</span>::move(buffer));
+        uniformBuffersMemory.emplace_back(<span class="hljs-built_in">std</span>::move(bufferMem));
+        uniformBuffersMapped.emplace_back( uniformBuffersMemory.back().mapMemory(<span class="hljs-number">0</span>, bufferSize));
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We map the buffer right after creation using <code>vk::raii::DeviceMemory::mapMemory</code> to get a pointer to which we can write the data later on.
+The buffer stays mapped to this pointer for the application’s whole lifetime.
+This technique is called <strong>"persistent mapping"</strong> and works on all Vulkan implementations.
+Not having to map the buffer every time we need to update it increases performances, as mapping is not free.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_uniform_data"><a class="anchor" href="#_updating_uniform_data"></a>Updating uniform data</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Create a new function <code>updateUniformBuffer</code> and add a call to it from the <code>drawFrame</code> function before submitting the next frame:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span>
+</span>{
+    ...
+
+    updateUniformBuffer(frameIndex);
+
+    ...
+
+		<span class="hljs-keyword">const</span> vk::SubmitInfo   submitInfo{.waitSemaphoreCount   = <span class="hljs-number">1</span>,
+		                                  .pWaitSemaphores      = &amp;*presentCompleteSemaphores[frameIndex],
+		                                  .pWaitDstStageMask    = &amp;waitDestinationStageMask,
+		                                  .commandBufferCount   = <span class="hljs-number">1</span>,
+		                                  .pCommandBuffers      = &amp;*commandBuffers[frameIndex],
+		                                  .signalSemaphoreCount = <span class="hljs-number">1</span>,
+		                                  .pSignalSemaphores    = &amp;*renderFinishedSemaphores[imageIndex]};
+
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateUniformBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> currentImage)</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This function will generate a new transformation every frame to make the geometry spin around.
+We need to include two new headers to implement this functionality:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/gtc/matrix_transform.hpp&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;chrono&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>glm/gtc/matrix_transform.hpp</code> header exposes functions that can be used to generate model transformations like <code>glm::rotate</code>, view transformations like <code>glm::lookAt</code> and projection transformations like <code>glm::perspective</code>.</p>
+</div>
+<div class="paragraph">
+<p>The <code>chrono</code> standard library header exposes functions to do precise timekeeping.
+We’ll use this to make sure that the geometry rotates 90 degrees per second regardless of frame rate.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateUniformBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> currentImage)</span>
+</span>{
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">auto</span> startTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+
+    <span class="hljs-keyword">auto</span> currentTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+    <span class="hljs-keyword">float</span> time       = <span class="hljs-built_in">std</span>::chrono::duration&lt;<span class="hljs-keyword">float</span>, <span class="hljs-built_in">std</span>::chrono::seconds::period&gt;(currentTime - startTime).count();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>updateUniformBuffer</code> function will start out with some logic to calculate the time in seconds since rendering has started with floating point accuracy.</p>
+</div>
+<div class="paragraph">
+<p>We will now define the model, view and projection transformations in the uniform buffer object.
+The model rotation will be a simple rotation around the Z-axis using the <code>time</code> variable:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)">UniformBufferObject ubo{};
+ubo.model = rotate(glm::mat4(<span class="hljs-number">1.0f</span>), time * glm::radians(<span class="hljs-number">90.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>glm::rotate</code> function takes an existing transformation, rotation angle and rotation axis as parameters.
+The <code>glm::mat4(1.0f)</code> constructor returns an identity matrix.
+Using a rotation angle of <code>time * glm::radians(90.0f)</code> accomplishes the purpose of rotating 90 degrees per second.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)">ubo.view = lookAt(glm::vec3(<span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For the view transformation I’ve decided to look at the geometry from above at a 45 degree angle.
+The <code>glm::lookAt</code> function takes the eye position, center position and up axis as parameters.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)">ubo.proj =
+    glm::perspective(glm::radians(<span class="hljs-number">45.0f</span>), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width) / <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-number">0.1f</span>, <span class="hljs-number">10.0f</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>I’ve chosen to use a perspective projection with a 45 degree vertical field-of-view.
+The other parameters are the aspect ratio, near and far view planes.
+It is important to use the current swap chain extent to calculate the aspect ratio to take into account the new width and height of the window after a resize.</p>
+</div>
+<div class="paragraph">
+<p>GLM was originally designed for OpenGL, where the Y coordinate of the clip coordinates is inverted compared to Vulkan.
+If you don’t compensate for that somewhere, the image will be rendered upside down.</p>
+</div>
+<div class="paragraph">
+<p>One common way to compensate is to flip the sign of the Y scaling factor in the projection matrix (<code>ubo.proj[1][1] *= -1;</code>).
+That works, but it also flips the handedness of the projection matrix, which then requires flipping <code>frontFace</code> wherever back-face culling is enabled, and can trip up anything downstream that assumes a standard right-handed projection.
+Instead, we’ll apply the same correction at the viewport stage, where it doesn’t affect the projection matrix at all.
+Go back to the <code>vk::Viewport</code> you set up in <a href="../03_Drawing_a_triangle/03_Drawing/01_Command_buffers.html" class="xref page">Command buffers</a> and give it a negative height:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)">commandBuffer.setViewport(<span class="hljs-number">0</span>, vk::Viewport(<span class="hljs-number">0.0f</span>, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width), -<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Setting <code>y</code> to the full height and <code>height</code> to its negative flips the Y axis during the viewport transform, which is applied after clipping - the net effect on the final image is identical to flipping the projection matrix, but the projection matrix itself, and therefore its handedness, is left alone.
+This is core Vulkan functionality (promoted from <code>VK_KHR_maintenance1</code>), so no extra feature or extension needs to be enabled.</p>
+</div>
+<div class="paragraph">
+<p>All of the transformations are defined now, so we can copy the data in the uniform buffer object to the current uniform buffer.
+This happens in exactly the same way as we did for vertex buffers, except without a staging buffer.
+As noted earlier, we only map the uniform buffer once, so we can directly write to it without having to map again:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)"><span class="hljs-built_in">memcpy</span>(uniformBuffersMapped[currentImage], &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Using a UBO this way is not the most efficient way to pass frequently changing values to the shader.
+A more efficient way to pass a small buffer of data to shaders is <em>push constants</em>.
+We may look at these in a future chapter.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="01_Descriptor_pool_and_sets.html" class="xref page">next chapter</a> we’ll look at descriptor sets, which will actually bind the <code>vk::raii::Buffer</code>s to the uniform buffer descriptors so that the shader can access this transformation data.</p>
+</div>
+<div class="paragraph">
+<p><a href="../_attachments/22_descriptor_layout.cpp">C++ code</a> /
+<a href="../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../_attachments/22_shader_ubo.slang">slang shader</a> /
+<a href="../_attachments/22_shader_ubo.vert">GLSL Vertex shader</a> /
+<a href="../_attachments/22_shader_ubo.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

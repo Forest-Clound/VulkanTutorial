@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Matrix Operations :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Matrix Operations</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_why_matrix_operations_matter">Why Matrix Operations Matter</a><ul><li data-level="2"><a href="#_computational_intensity">Computational Intensity</a></li><li data-level="2"><a href="#_memory_access_patterns">Memory Access Patterns</a></li><li data-level="2"><a href="#_data_reuse_opportunities">Data Reuse Opportunities</a></li></ul></li><li data-level="1"><a href="#_matrix_vector_multiplication">Matrix-Vector Multiplication</a><ul><li data-level="2"><a href="#_naive_implementation">Naive Implementation</a></li><li data-level="2"><a href="#_performance_analysis">Performance Analysis</a></li><li data-level="2"><a href="#_optimized_implementation_with_shared_memory">Optimized Implementation with Shared Memory</a></li><li data-level="2"><a href="#_handling_large_vectors">Handling Large Vectors</a></li></ul></li><li data-level="1"><a href="#_matrix_matrix_multiplication_gemm">Matrix-Matrix Multiplication (GEMM)</a><ul><li data-level="2"><a href="#_naive_implementation_2">Naive Implementation</a></li><li data-level="2"><a href="#_tiled_implementation_with_shared_memory">Tiled Implementation with Shared Memory</a></li><li data-level="2"><a href="#_performance_analysis_2">Performance Analysis</a></li><li data-level="2"><a href="#_optimizing_tile_size">Optimizing Tile Size</a></li></ul></li><li data-level="1"><a href="#_advanced_optimizations">Advanced Optimizations</a><ul><li data-level="2"><a href="#_vectorization">Vectorization</a></li><li data-level="2"><a href="#_register_blocking">Register Blocking</a></li><li data-level="2"><a href="#_prefetching">Prefetching</a></li></ul></li><li data-level="1"><a href="#_dispatching_matrix_operations">Dispatching Matrix Operations</a></li><li data-level="1"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Matrix operations are the computational workhorses of neural networks. While activation functions get the attention for introducing non-linearity, matrix operations do the heavy lifting. Fully connected layers are matrix-vector multiplications. The core of convolutional layers can be reformulated as matrix multiplications. Attention mechanisms—the foundation of transformers—are built on matrix-matrix multiplications.</p>
+</div>
+<div class="paragraph">
+<p>Understanding how to implement matrix operations efficiently on the GPU is essential for building a performant inference engine. Unlike element-wise operations, which are memory-bound and embarrassingly parallel, matrix operations have more complex access patterns and opportunities for optimization through data reuse.</p>
+</div>
+<div class="paragraph">
+<p>This chapter covers implementing matrix-vector multiplication (the foundation of fully connected layers) and matrix-matrix multiplication (GEMM—General Matrix Multiply, used throughout modern architectures). We’ll start with naive implementations to understand the basics, then progress to optimized versions using shared memory and tiling that achieve significantly better performance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_matrix_operations_matter"><a class="anchor" href="#_why_matrix_operations_matter"></a>Why Matrix Operations Matter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into implementations, let’s understand why these operations dominate neural network computation and what makes them challenging.</p>
+</div>
+<div class="sect2">
+<h3 id="_computational_intensity"><a class="anchor" href="#_computational_intensity"></a>Computational Intensity</h3>
+<div class="paragraph">
+<p>Matrix operations are compute-intensive. A matrix-vector multiplication of an M×N matrix with an N-dimensional vector requires M×N multiply-add operations. For a typical fully connected layer with 4096 inputs and 4096 outputs, that’s 16 million operations.</p>
+</div>
+<div class="paragraph">
+<p>Matrix-matrix multiplication is even more intensive. Multiplying two N×N matrices requires N³ multiply-add operations. For 1024×1024 matrices, that’s over 1 billion operations. This computational intensity is why GPUs excel at neural networks—they can perform thousands of operations in parallel.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_memory_access_patterns"><a class="anchor" href="#_memory_access_patterns"></a>Memory Access Patterns</h3>
+<div class="paragraph">
+<p>The challenge with matrix operations isn’t just the computation—it’s the memory access patterns. Consider matrix-vector multiplication: each output element requires reading an entire row of the matrix and the entire input vector. If you compute outputs independently, you read the input vector multiple times, wasting memory bandwidth.</p>
+</div>
+<div class="paragraph">
+<p>Matrix-matrix multiplication has even more complex patterns. The naive implementation reads each element of the input matrices multiple times. Optimized implementations use tiling and shared memory to reuse data, dramatically reducing memory traffic.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_data_reuse_opportunities"><a class="anchor" href="#_data_reuse_opportunities"></a>Data Reuse Opportunities</h3>
+<div class="paragraph">
+<p>Unlike element-wise operations where each input is used once, matrix operations have significant data reuse. In matrix-matrix multiplication, each element of the input matrices is used N times (where N is the matrix dimension). Exploiting this reuse through shared memory is the key to high performance.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_matrix_vector_multiplication"><a class="anchor" href="#_matrix_vector_multiplication"></a>Matrix-Vector Multiplication</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Matrix-vector multiplication is the foundation of fully connected (dense) layers. Given a matrix A of size M×N and a vector x of size N, we compute y = A×x, where y is a vector of size M.</p>
+</div>
+<div class="paragraph">
+<p>Mathematically, each output element is:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">y[i] = Σ(j=0 to N-1) A[i][j] * x[j]</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each output element is the dot product of a matrix row with the input vector.</p>
+</div>
+<div class="sect2">
+<h3 id="_naive_implementation"><a class="anchor" href="#_naive_implementation"></a>Naive Implementation</h3>
+<div class="paragraph">
+<p>Let’s start with a straightforward implementation where each thread computes one output element:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-meta">#version 450</span>
+
+layout(local_size_x = <span class="hljs-number">256</span>) <span class="hljs-keyword">in</span>;
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">0</span>) readonly buffer MatrixBuffer {
+    <span class="hljs-type">float</span> <span class="hljs-type">matrix</span><span class="hljs-meta">[]</span>;  <span class="hljs-comment">// M x N matrix in row-major order</span>
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">1</span>) readonly buffer VectorBuffer {
+    <span class="hljs-type">float</span> <span class="hljs-type">vector</span><span class="hljs-meta">[]</span>;  <span class="hljs-comment">// N-dimensional vector</span>
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">2</span>) writeonly buffer OutputBuffer {
+    <span class="hljs-type">float</span> output<span class="hljs-meta">[]</span>;  <span class="hljs-comment">// M-dimensional output vector</span>
+};
+
+layout(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">uint</span> M;  <span class="hljs-comment">// Number of rows</span>
+    <span class="hljs-type">uint</span> N;  <span class="hljs-comment">// Number of columns</span>
+} pc;
+
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> row = gl_GlobalInvocationID.x;
+
+    <span class="hljs-keyword">if</span> (row &gt;= pc.M) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Compute dot product of matrix row with vector</span>
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> col = <span class="hljs-number">0</span>; col &lt; pc.N; col++) {
+        <span class="hljs-type">uint</span> matrix_index = row * pc.N + col;
+        sum += <span class="hljs-type">matrix</span><span class="hljs-meta">[matrix_index]</span> * <span class="hljs-type">vector</span><span class="hljs-meta">[col]</span>;
+    }
+
+    output<span class="hljs-meta">[row]</span> = sum;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This implementation is simple and correct. Each thread:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Identifies which output element it’s computing (its row)</p>
+</li>
+<li>
+<p>Loops over all columns, accumulating the dot product</p>
+</li>
+<li>
+<p>Writes the result</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The memory access pattern is straightforward: each thread reads one row of the matrix sequentially (good for coalescing) and reads the entire input vector (shared across all threads).</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_analysis"><a class="anchor" href="#_performance_analysis"></a>Performance Analysis</h3>
+<div class="paragraph">
+<p>The naive implementation has a problem: every thread reads the entire input vector. For M threads, we read the vector M times, even though it’s the same data. This wastes memory bandwidth.</p>
+</div>
+<div class="paragraph">
+<p>On the positive side, matrix reads are coalesced—threads read consecutive rows, so consecutive threads access consecutive memory locations. This is good for memory efficiency.</p>
+</div>
+<div class="paragraph">
+<p>The computation itself is efficient—modern GPUs can perform multiply-add operations very quickly. The bottleneck is memory bandwidth, specifically the redundant vector reads.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_optimized_implementation_with_shared_memory"><a class="anchor" href="#_optimized_implementation_with_shared_memory"></a>Optimized Implementation with Shared Memory</h3>
+<div class="paragraph">
+<p>We can eliminate redundant vector reads by loading the vector into shared memory once per work group:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-meta">#version 450</span>
+
+layout(local_size_x = <span class="hljs-number">256</span>) <span class="hljs-keyword">in</span>;
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">0</span>) readonly buffer MatrixBuffer {
+    <span class="hljs-type">float</span> <span class="hljs-type">matrix</span><span class="hljs-meta">[]</span>;
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">1</span>) readonly buffer VectorBuffer {
+    <span class="hljs-type">float</span> <span class="hljs-type">vector</span><span class="hljs-meta">[]</span>;
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">2</span>) writeonly buffer OutputBuffer {
+    <span class="hljs-type">float</span> output<span class="hljs-meta">[]</span>;
+};
+
+layout(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">uint</span> M;
+    <span class="hljs-type">uint</span> N;
+} pc;
+
+<span class="hljs-comment">// Shared memory for the input vector</span>
+shared <span class="hljs-type">float</span> shared_vector<span class="hljs-meta">[256]</span>;  <span class="hljs-comment">// Adjust size based on N</span>
+
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> local_id = gl_LocalInvocationID.x;
+    <span class="hljs-type">uint</span> row = gl_GlobalInvocationID.x;
+
+    <span class="hljs-comment">// Cooperatively load vector into shared memory</span>
+    <span class="hljs-comment">// Each thread loads one element (or more if N &gt; 256)</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> i = local_id; i &lt; pc.N; i += <span class="hljs-number">256</span>) {
+        shared_vector<span class="hljs-meta">[i]</span> = <span class="hljs-type">vector</span><span class="hljs-meta">[i]</span>;
+    }
+
+    <span class="hljs-comment">// Synchronize to ensure all threads have loaded their data</span>
+    barrier();
+
+    <span class="hljs-keyword">if</span> (row &gt;= pc.M) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Compute dot product using shared memory</span>
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> col = <span class="hljs-number">0</span>; col &lt; pc.N; col++) {
+        <span class="hljs-type">uint</span> matrix_index = row * pc.N + col;
+        sum += <span class="hljs-type">matrix</span><span class="hljs-meta">[matrix_index]</span> * shared_vector<span class="hljs-meta">[col]</span>;
+    }
+
+    output<span class="hljs-meta">[row]</span> = sum;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Key improvements:</p>
+</div>
+<div class="paragraph">
+<p><strong>Cooperative Loading</strong>: All threads in the work group cooperate to load the vector into shared memory. Each thread loads one or more elements, ensuring the entire vector is loaded efficiently.</p>
+</div>
+<div class="paragraph">
+<p><strong>Barrier Synchronization</strong>: The <code>barrier()</code> ensures all threads have finished loading before any thread starts computing. This prevents race conditions.</p>
+</div>
+<div class="paragraph">
+<p><strong>Shared Memory Access</strong>: Threads read from shared memory instead of global memory. Shared memory is much faster—typically 10-100x faster than global memory.</p>
+</div>
+<div class="paragraph">
+<p>This optimization can improve performance by 2-5x for large vectors, depending on the hardware and vector size.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_handling_large_vectors"><a class="anchor" href="#_handling_large_vectors"></a>Handling Large Vectors</h3>
+<div class="paragraph">
+<p>If the vector is larger than shared memory can hold (e.g., N &gt; 16384), you need to tile the computation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Process vector in tiles</span>
+<span class="hljs-keyword">const</span> <span class="hljs-type">uint</span> TILE_SIZE = <span class="hljs-number">256</span>;
+
+<span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> tile_start = <span class="hljs-number">0</span>; tile_start &lt; pc.N; tile_start += TILE_SIZE) {
+    <span class="hljs-type">uint</span> tile_end = <span class="hljs-built_in">min</span>(tile_start + TILE_SIZE, pc.N);
+    <span class="hljs-type">uint</span> tile_size = tile_end - tile_start;
+
+    <span class="hljs-comment">// Load tile into shared memory</span>
+    <span class="hljs-keyword">if</span> (local_id &lt; tile_size) {
+        shared_vector<span class="hljs-meta">[local_id]</span> = <span class="hljs-type">vector</span><span class="hljs-meta">[tile_start + local_id]</span>;
+    }
+    barrier();
+
+    <span class="hljs-comment">// Compute partial dot product for this tile</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> i = <span class="hljs-number">0</span>; i &lt; tile_size; i++) {
+        <span class="hljs-type">uint</span> col = tile_start + i;
+        <span class="hljs-type">uint</span> matrix_index = row * pc.N + col;
+        sum += <span class="hljs-type">matrix</span><span class="hljs-meta">[matrix_index]</span> * shared_vector<span class="hljs-meta">[i]</span>;
+    }
+    barrier();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This processes the vector in chunks, keeping memory usage bounded while still benefiting from shared memory.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_matrix_matrix_multiplication_gemm"><a class="anchor" href="#_matrix_matrix_multiplication_gemm"></a>Matrix-Matrix Multiplication (GEMM)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Matrix-matrix multiplication is more complex but follows similar principles. Given matrices A (M×K) and B (K×N), we compute C = A×B, where C is M×N.</p>
+</div>
+<div class="paragraph">
+<p>Mathematically:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">C[i][j] = Σ(k=0 to K-1) A[i][k] * B[k][j]</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each output element is the dot product of a row from A with a column from B.</p>
+</div>
+<div class="sect2">
+<h3 id="_naive_implementation_2"><a class="anchor" href="#_naive_implementation_2"></a>Naive Implementation</h3>
+<div class="paragraph">
+<p>The simplest approach: each thread computes one output element:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-meta">#version 450</span>
+
+layout(local_size_x = <span class="hljs-number">16</span>, local_size_y = <span class="hljs-number">16</span>) <span class="hljs-keyword">in</span>;
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">0</span>) readonly buffer MatrixA {
+    <span class="hljs-type">float</span> A<span class="hljs-meta">[]</span>;  <span class="hljs-comment">// M x K matrix</span>
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">1</span>) readonly buffer MatrixB {
+    <span class="hljs-type">float</span> B<span class="hljs-meta">[]</span>;  <span class="hljs-comment">// K x N matrix</span>
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">2</span>) writeonly buffer MatrixC {
+    <span class="hljs-type">float</span> C<span class="hljs-meta">[]</span>;  <span class="hljs-comment">// M x N output matrix</span>
+};
+
+layout(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">uint</span> M;
+    <span class="hljs-type">uint</span> K;
+    <span class="hljs-type">uint</span> N;
+} pc;
+
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> row = gl_GlobalInvocationID.y;
+    <span class="hljs-type">uint</span> col = gl_GlobalInvocationID.x;
+
+    <span class="hljs-keyword">if</span> (row &gt;= pc.M || col &gt;= pc.N) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> k = <span class="hljs-number">0</span>; k &lt; pc.K; k++) {
+        <span class="hljs-type">float</span> a_val = A<span class="hljs-meta">[row * pc.K + k]</span>;
+        <span class="hljs-type">float</span> b_val = B<span class="hljs-meta">[k * pc.N + col]</span>;
+        sum += a_val * b_val;
+    }
+
+    C<span class="hljs-meta">[row * pc.N + col]</span> = sum;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We use 2D work groups (16×16) because we’re computing a 2D output. Each thread:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Identifies its output position (row, col)</p>
+</li>
+<li>
+<p>Loops over K, accumulating the dot product</p>
+</li>
+<li>
+<p>Writes the result</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This implementation is correct but inefficient. Each element of A and B is read multiple times from global memory. For large matrices, this wastes enormous memory bandwidth.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_tiled_implementation_with_shared_memory"><a class="anchor" href="#_tiled_implementation_with_shared_memory"></a>Tiled Implementation with Shared Memory</h3>
+<div class="paragraph">
+<p>The key optimization is tiling: divide the matrices into tiles, load tiles into shared memory, and compute partial results. This exploits data reuse—each tile element is used multiple times while in shared memory.</p>
+</div>
+<div class="paragraph">
+<p>Here’s the optimized implementation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-meta">#version 450</span>
+
+<span class="hljs-meta">#define TILE_SIZE 16</span>
+
+layout(local_size_x = TILE_SIZE, local_size_y = TILE_SIZE) <span class="hljs-keyword">in</span>;
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">0</span>) readonly buffer MatrixA {
+    <span class="hljs-type">float</span> A<span class="hljs-meta">[]</span>;
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">1</span>) readonly buffer MatrixB {
+    <span class="hljs-type">float</span> B<span class="hljs-meta">[]</span>;
+};
+
+layout(set = <span class="hljs-number">0</span>, binding = <span class="hljs-number">2</span>) writeonly buffer MatrixC {
+    <span class="hljs-type">float</span> C<span class="hljs-meta">[]</span>;
+};
+
+layout(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">uint</span> M;
+    <span class="hljs-type">uint</span> K;
+    <span class="hljs-type">uint</span> N;
+} pc;
+
+<span class="hljs-comment">// Shared memory for tiles</span>
+shared <span class="hljs-type">float</span> tile_A<span class="hljs-meta">[TILE_SIZE]</span><span class="hljs-meta">[TILE_SIZE]</span>;
+shared <span class="hljs-type">float</span> tile_B<span class="hljs-meta">[TILE_SIZE]</span><span class="hljs-meta">[TILE_SIZE]</span>;
+
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> local_row = gl_LocalInvocationID.y;
+    <span class="hljs-type">uint</span> local_col = gl_LocalInvocationID.x;
+    <span class="hljs-type">uint</span> global_row = gl_GlobalInvocationID.y;
+    <span class="hljs-type">uint</span> global_col = gl_GlobalInvocationID.x;
+
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+
+    <span class="hljs-comment">// Loop over tiles</span>
+    <span class="hljs-type">uint</span> num_tiles = (pc.K + TILE_SIZE - <span class="hljs-number">1</span>) / TILE_SIZE;
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> tile = <span class="hljs-number">0</span>; tile &lt; num_tiles; tile++) {
+        <span class="hljs-comment">// Load tile of A into shared memory</span>
+        <span class="hljs-type">uint</span> a_col = tile * TILE_SIZE + local_col;
+        <span class="hljs-keyword">if</span> (global_row &lt; pc.M &amp;&amp; a_col &lt; pc.K) {
+            tile_A<span class="hljs-meta">[local_row]</span><span class="hljs-meta">[local_col]</span> = A<span class="hljs-meta">[global_row * pc.K + a_col]</span>;
+        } <span class="hljs-keyword">else</span> {
+            tile_A<span class="hljs-meta">[local_row]</span><span class="hljs-meta">[local_col]</span> = <span class="hljs-number">0.0</span>;
+        }
+
+        <span class="hljs-comment">// Load tile of B into shared memory</span>
+        <span class="hljs-type">uint</span> b_row = tile * TILE_SIZE + local_row;
+        <span class="hljs-keyword">if</span> (b_row &lt; pc.K &amp;&amp; global_col &lt; pc.N) {
+            tile_B<span class="hljs-meta">[local_row]</span><span class="hljs-meta">[local_col]</span> = B<span class="hljs-meta">[b_row * pc.N + global_col]</span>;
+        } <span class="hljs-keyword">else</span> {
+            tile_B<span class="hljs-meta">[local_row]</span><span class="hljs-meta">[local_col]</span> = <span class="hljs-number">0.0</span>;
+        }
+
+        <span class="hljs-comment">// Synchronize to ensure tiles are loaded</span>
+        barrier();
+
+        <span class="hljs-comment">// Compute partial dot product using tiles</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> k = <span class="hljs-number">0</span>; k &lt; TILE_SIZE; k++) {
+            sum += tile_A<span class="hljs-meta">[local_row]</span><span class="hljs-meta">[k]</span> * tile_B<span class="hljs-meta">[k]</span><span class="hljs-meta">[local_col]</span>;
+        }
+
+        <span class="hljs-comment">// Synchronize before loading next tile</span>
+        barrier();
+    }
+
+    <span class="hljs-comment">// Write result</span>
+    <span class="hljs-keyword">if</span> (global_row &lt; pc.M &amp;&amp; global_col &lt; pc.N) {
+        C<span class="hljs-meta">[global_row * pc.N + global_col]</span> = sum;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This implementation is more complex but much faster. Let’s break down what’s happening:</p>
+</div>
+<div class="paragraph">
+<p><strong>Tiling Strategy</strong>: We divide the K dimension into tiles of size TILE_SIZE. For each tile, we load a TILE_SIZE×TILE_SIZE block from A and B into shared memory.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cooperative Loading</strong>: All threads in the work group cooperate to load the tiles. Each thread loads one element from A and one from B.</p>
+</div>
+<div class="paragraph">
+<p><strong>Compute on Tiles</strong>: Once tiles are loaded, threads compute partial dot products using shared memory. Each element in the tiles is reused TILE_SIZE times.</p>
+</div>
+<div class="paragraph">
+<p><strong>Accumulation</strong>: We accumulate partial results across all tiles to get the final output.</p>
+</div>
+<div class="paragraph">
+<p><strong>Boundary Handling</strong>: The <code>if</code> statements handle cases where matrix dimensions aren’t multiples of TILE_SIZE, padding with zeros.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_analysis_2"><a class="anchor" href="#_performance_analysis_2"></a>Performance Analysis</h3>
+<div class="paragraph">
+<p>The tiled implementation dramatically reduces memory traffic. Consider multiplying 1024×1024 matrices:</p>
+</div>
+<div class="paragraph">
+<p><strong>Naive</strong>: Each output element requires reading 1024 elements from A and 1024 from B. Total: 1024² × 2 × 1024 = 2 billion reads.</p>
+</div>
+<div class="paragraph">
+<p><strong>Tiled (16×16 tiles)</strong>: Each tile is loaded once and reused 16 times. Total reads: approximately 2 × 1024² × 1024 / 16 = 128 million reads.</p>
+</div>
+<div class="paragraph">
+<p>That’s a 16x reduction in memory traffic! In practice, the speedup is typically 5-10x due to other factors (compute time, memory latency), but it’s still substantial.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_optimizing_tile_size"><a class="anchor" href="#_optimizing_tile_size"></a>Optimizing Tile Size</h3>
+<div class="paragraph">
+<p>The tile size affects performance. Larger tiles mean more data reuse but require more shared memory. Typical tile sizes are 8×8, 16×16, or 32×32.</p>
+</div>
+<div class="paragraph">
+<p>Factors to consider:</p>
+</div>
+<div class="paragraph">
+<p><strong>Shared Memory Limits</strong>: GPUs have limited shared memory per work group (typically 16-64 KB). Two TILE_SIZE×TILE_SIZE tiles of floats require 2 × TILE_SIZE² × 4 bytes. For 32×32 tiles, that’s 8 KB—well within limits.</p>
+</div>
+<div class="paragraph">
+<p><strong>Occupancy</strong>: Larger work groups (larger tiles) mean fewer work groups can run concurrently. This can reduce occupancy (the percentage of GPU resources actively used).</p>
+</div>
+<div class="paragraph">
+<p><strong>Register Pressure</strong>: Larger tiles might require more registers per thread, also reducing occupancy.</p>
+</div>
+<div class="paragraph">
+<p>The optimal tile size depends on your GPU architecture. Profile different sizes to find the best for your hardware. For most modern GPUs, 16×16 is a good default.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_optimizations"><a class="anchor" href="#_advanced_optimizations"></a>Advanced Optimizations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Beyond basic tiling, several advanced techniques can further improve performance.</p>
+</div>
+<div class="sect2">
+<h3 id="_vectorization"><a class="anchor" href="#_vectorization"></a>Vectorization</h3>
+<div class="paragraph">
+<p>Process multiple elements per thread using vector types:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// Load 4 elements at once</span>
+vec4 a_vec = vec4(A<span class="hljs-meta">[index]</span>, A<span class="hljs-meta">[index+1]</span>, A<span class="hljs-meta">[index+2]</span>, A<span class="hljs-meta">[index+3]</span>);
+vec4 b_vec = vec4(B<span class="hljs-meta">[index]</span>, B<span class="hljs-meta">[index+1]</span>, B<span class="hljs-meta">[index+2]</span>, B<span class="hljs-meta">[index+3]</span>);
+sum += <span class="hljs-built_in">dot</span>(a_vec, b_vec);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This can improve throughput by 10-30% on some GPUs by better utilizing memory bandwidth and compute units.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_register_blocking"><a class="anchor" href="#_register_blocking"></a>Register Blocking</h3>
+<div class="paragraph">
+<p>Compute multiple output elements per thread to increase arithmetic intensity:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Each thread computes a 2x2 block of outputs</span>
+<span class="hljs-type">float</span> sum00 = <span class="hljs-number">0.0</span>, sum01 = <span class="hljs-number">0.0</span>;
+<span class="hljs-type">float</span> sum10 = <span class="hljs-number">0.0</span>, sum11 = <span class="hljs-number">0.0</span>;
+
+<span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> k = <span class="hljs-number">0</span>; k &lt; TILE_SIZE; k++) {
+    <span class="hljs-type">float</span> a0 = tile_A<span class="hljs-meta">[local_row * 2 + 0]</span><span class="hljs-meta">[k]</span>;
+    <span class="hljs-type">float</span> a1 = tile_A<span class="hljs-meta">[local_row * 2 + 1]</span><span class="hljs-meta">[k]</span>;
+    <span class="hljs-type">float</span> b0 = tile_B<span class="hljs-meta">[k]</span><span class="hljs-meta">[local_col * 2 + 0]</span>;
+    <span class="hljs-type">float</span> b1 = tile_B<span class="hljs-meta">[k]</span><span class="hljs-meta">[local_col * 2 + 1]</span>;
+
+    sum00 += a0 * b0;
+    sum01 += a0 * b1;
+    sum10 += a1 * b0;
+    sum11 += a1 * b1;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This increases the compute-to-memory ratio, making better use of the GPU’s arithmetic units.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_prefetching"><a class="anchor" href="#_prefetching"></a>Prefetching</h3>
+<div class="paragraph">
+<p>Overlap loading the next tile with computing the current tile:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Load first tile</span>
+load_tile(<span class="hljs-number">0</span>);
+barrier();
+
+<span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> tile = <span class="hljs-number">0</span>; tile &lt; num_tiles - <span class="hljs-number">1</span>; tile++) {
+    <span class="hljs-comment">// Start loading next tile (asynchronous if supported)</span>
+    load_tile(tile + <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// Compute using current tile</span>
+    compute_tile();
+
+    <span class="hljs-comment">// Wait for next tile to finish loading</span>
+    barrier();
+}
+
+<span class="hljs-comment">// Compute last tile</span>
+compute_tile();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This hides memory latency behind computation, improving overall throughput.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_dispatching_matrix_operations"><a class="anchor" href="#_dispatching_matrix_operations"></a>Dispatching Matrix Operations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Here’s how you dispatch the tiled matrix multiplication from your Vulkan application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-comment">// Assuming matrices are M x K, K x N, producing M x N output</span>
+<span class="hljs-keyword">uint32_t</span> M = <span class="hljs-number">1024</span>, K = <span class="hljs-number">1024</span>, N = <span class="hljs-number">1024</span>;
+<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span> TILE_SIZE = <span class="hljs-number">16</span>;
+
+<span class="hljs-comment">// Calculate work group counts</span>
+<span class="hljs-keyword">uint32_t</span> num_groups_x = (N + TILE_SIZE - <span class="hljs-number">1</span>) / TILE_SIZE;
+<span class="hljs-keyword">uint32_t</span> num_groups_y = (M + TILE_SIZE - <span class="hljs-number">1</span>) / TILE_SIZE;
+
+<span class="hljs-comment">// Update descriptor sets with matrix buffers</span>
+<span class="hljs-comment">// ... (similar to previous examples)</span>
+
+<span class="hljs-comment">// Record commands</span>
+commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *gemmPipeline);
+commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                 *pipelineLayout, <span class="hljs-number">0</span>, *descriptorSet, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Push constants</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> {</span>
+    <span class="hljs-keyword">uint32_t</span> M, K, N;
+} pushConstants = {M, K, N};
+
+commandBuffer.pushConstants(*pipelineLayout,
+                           vk::ShaderStageFlagBits::eCompute, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(pushConstants), &amp;pushConstants);
+
+<span class="hljs-comment">// Dispatch</span>
+commandBuffer.dispatch(num_groups_x, num_groups_y, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key is calculating the number of work groups based on the output dimensions and tile size.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Matrix operations are complex, and performance depends on many factors:</p>
+</div>
+<div class="paragraph">
+<p><strong>Matrix Size</strong>: Small matrices (&lt; 256×256) might not fully utilize the GPU. Large matrices (&gt; 4096×4096) provide better parallelism.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory Layout</strong>: Row-major vs column-major affects access patterns. Ensure your layout matches your access pattern for coalescing.</p>
+</div>
+<div class="paragraph">
+<p><strong>Data Types</strong>: Float16 (half precision) can be 2x faster than float32 on GPUs with specialized hardware, with minimal accuracy loss for many models.</p>
+</div>
+<div class="paragraph">
+<p><strong>Batch Processing</strong>: Processing multiple matrix multiplications in parallel (batching) improves GPU utilization.</p>
+</div>
+<div class="paragraph">
+<p><strong>Specialized Hardware</strong>: Modern GPUs have tensor cores or matrix engines that accelerate matrix multiplication. Using vendor-specific extensions can provide 5-10x speedups.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Matrix operations are the computational core of neural networks. Key takeaways:</p>
+</div>
+<div class="paragraph">
+<p><strong>Matrix-vector multiplication</strong> is the foundation of fully connected layers. Optimize it using shared memory to eliminate redundant vector reads.</p>
+</div>
+<div class="paragraph">
+<p><strong>Matrix-matrix multiplication</strong> (GEMM) is more complex but follows similar principles. Tiling with shared memory is essential for performance, reducing memory traffic by 10-20x.</p>
+</div>
+<div class="paragraph">
+<p><strong>Tile size</strong> affects performance. 16×16 is a good default, but profile different sizes for your hardware.</p>
+</div>
+<div class="paragraph">
+<p><strong>Advanced optimizations</strong> like vectorization, register blocking, and prefetching can provide additional speedups but increase complexity.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory layout</strong> and access patterns matter. Ensure coalesced access and consider data reuse opportunities.</p>
+</div>
+<div class="paragraph">
+<p>With efficient matrix operations implemented, you have the computational foundation for neural network inference. The next chapter covers data management—how to organize and transfer tensor data efficiently.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_element_wise_operations.html" class="xref page">Previous: Element-Wise Operations</a> | <a href="05_data_management.html" class="xref page">Next: Data Management</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

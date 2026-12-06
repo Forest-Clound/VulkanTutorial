@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Development: Performance Optimizations :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Mobile Development: Performance Optimizations</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_performance_optimizations_for_mobile">Performance Optimizations for Mobile</a><ul><li data-level="2"><a href="#_texture_optimizations">Texture Optimizations</a></li><li data-level="2"><a href="#_memory_optimizations">Memory Optimizations</a></li><li data-level="2"><a href="#_draw_call_optimizations">Draw Call Optimizations</a></li><li data-level="2"><a href="#_vendor_specific_optimizations">Vendor-Specific Optimizations</a></li><li data-level="2"><a href="#_best_practices_for_mobile_performance">Best Practices for Mobile Performance</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_performance_optimizations_for_mobile"><a class="anchor" href="#_performance_optimizations_for_mobile"></a>Performance Optimizations for Mobile</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile devices have significantly different hardware constraints compared to desktop systems. In this section, we’ll explore key performance optimizations that are essential for achieving good performance on mobile platforms.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>This chapter covers general mobile performance. For practices that arise specifically because the GPU is tile-based (TBR), see <a href="04_rendering_approaches.html" class="xref page">Rendering Approaches: Tile-Based Rendering</a>.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="sect2">
+<h3 id="_texture_optimizations"><a class="anchor" href="#_texture_optimizations"></a>Texture Optimizations</h3>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>We focus on mobile‑specific decisions here. For general Vulkan image creation, staging uploads, and descriptor setup, refer back to earlier chapters in the engine series—<a href="../Engine_Architecture/04_resource_management.html" class="xref page">Resource Management</a>, <a href="../Engine_Architecture/05_rendering_pipeline.html" class="xref page">Rendering Pipeline</a>—or the Vulkan Guide (<a href="https://docs.vulkan.org/guide/latest/" class="bare">https://docs.vulkan.org/guide/latest/</a>).</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>Textures are often the largest consumers of memory in a graphics application. Optimizing them is crucial for performance on both mobile and desktop.</p>
+</div>
+<div class="sect3">
+<h4 id="_efficient_texture_formats"><a class="anchor" href="#_efficient_texture_formats"></a>Efficient Texture Formats</h4>
+<div class="paragraph">
+<p>Choosing the right texture format is crucial across platforms; what differs is which formats are natively supported by a given device/driver:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Compressed Formats</strong>: Use hardware-supported compressed formats whenever possible:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>ASTC</strong> (Adaptive Scalable Texture Compression): Widely supported on modern mobile GPUs and increasingly available on desktop; excellent quality-to-size ratio with flexible block sizes.</p>
+</li>
+<li>
+<p><strong>ETC2/EAC</strong>: Required for OpenGL ES 3.0 and supported by most Android devices; commonly available on Vulkan stacks, too.</p>
+</li>
+<li>
+<p><strong>PVRTC</strong>: Primarily supported on iOS devices with PowerVR GPUs.</p>
+</li>
+<li>
+<p><strong>BC</strong> (Block Compression, a.k.a. DXT/BCn): Ubiquitous on desktop; supported by some mobile GPUs.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Format Selection Based on Content and Support</strong>: Choose formats based on the type of texture and what the device reports:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>For high detail (normals, roughness): prefer ASTC 4x4 or 6x6 when supported; on desktop, BC5/BC7 are common alternatives.</p>
+</li>
+<li>
+<p>For albedo/basecolor: ASTC 6x6–8x8 works well when available; on desktop, BC1/BC7 are typical.</p>
+</li>
+<li>
+<p>For single-channel data: consider R8 or compressed single-channel alternatives when available.</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>This guidance is not mobile-only: block compression reduces memory footprint and bandwidth on all platforms. The Mobile chapter highlights it because bandwidth and power are tighter constraints on phones/tablets. On desktop, the same benefits apply; the primary difference is which formats are commonly available (e.g., BC on desktop, ASTC/ETC2 on many mobile devices).</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>Here’s how to check for and use compressed formats in Vulkan:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">is_format_supported</span><span class="hljs-params">(vk::PhysicalDevice physical_device, vk::Format format, vk::ImageTiling tiling,
+                        vk::FormatFeatureFlags features)</span> </span>{
+    vk::FormatProperties props = physical_device.getFormatProperties(format);
+
+    <span class="hljs-keyword">if</span> (tiling == vk::ImageTiling::eLinear) {
+        <span class="hljs-keyword">return</span> (props.linearTilingFeatures &amp; features) == features;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (tiling == vk::ImageTiling::eOptimal) {
+        <span class="hljs-keyword">return</span> (props.optimalTilingFeatures &amp; features) == features;
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+}
+
+<span class="hljs-function">vk::Format <span class="hljs-title">find_supported_format</span><span class="hljs-params">(vk::PhysicalDevice physical_device,
+                               <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Format&gt;&amp; candidates,
+                               vk::ImageTiling tiling,
+                               vk::FormatFeatureFlags features)</span> </span>{
+    <span class="hljs-keyword">for</span> (vk::Format format : candidates) {
+        <span class="hljs-keyword">if</span> (is_format_supported(physical_device, format, tiling, features)) {
+            <span class="hljs-keyword">return</span> format;
+        }
+    }
+
+    <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Failed to find supported format"</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_memory_optimizations"><a class="anchor" href="#_memory_optimizations"></a>Memory Optimizations</h3>
+<div class="paragraph">
+<p>Memory is a precious resource on all platforms. It tends to be more performance‑critical on mobile due to tighter bandwidth, power, and thermal budgets. Here are some key optimizations:</p>
+</div>
+<div class="sect3">
+<h4 id="_minimize_memory_allocations"><a class="anchor" href="#_minimize_memory_allocations"></a>Minimize Memory Allocations</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Pool Allocations</strong>: Use memory pools to reduce the overhead of frequent allocations and deallocations.</p>
+</li>
+<li>
+<p><strong>Suballocate from Larger Blocks</strong>: Instead of creating many small Vulkan memory allocations, allocate larger blocks and suballocate from them:</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">VulkanMemoryPool</span> {</span>
+<span class="hljs-keyword">public</span>:
+    VulkanMemoryPool(vk::Device device, vk::PhysicalDevice physical_device,
+                    vk::DeviceSize block_size, <span class="hljs-keyword">uint32_t</span> memory_type_index)
+        : device(device), block_size(block_size), memory_type_index(memory_type_index) {
+        allocate_new_block();
+    }
+
+    ~VulkanMemoryPool() {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; block : memory_blocks) {
+            device.freeMemory(block.memory);
+        }
+    }
+
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Allocation</span> {</span>
+        vk::DeviceMemory memory;
+        vk::DeviceSize offset;
+        vk::DeviceSize size;
+    };
+
+    <span class="hljs-function">Allocation <span class="hljs-title">allocate</span><span class="hljs-params">(vk::DeviceSize size, vk::DeviceSize alignment)</span> </span>{
+        <span class="hljs-comment">// Find a block with enough space</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; block : memory_blocks) {
+            vk::DeviceSize aligned_offset = align(block.next_offset, alignment);
+            <span class="hljs-keyword">if</span> (aligned_offset + size &lt;= block_size) {
+                Allocation alloc;
+                alloc.memory = block.memory;
+                alloc.offset = aligned_offset;
+                alloc.size = size;
+
+                block.next_offset = aligned_offset + size;
+                <span class="hljs-keyword">return</span> alloc;
+            }
+        }
+
+        <span class="hljs-comment">// No block has enough space, allocate a new one</span>
+        allocate_new_block();
+        <span class="hljs-keyword">return</span> allocate(size, alignment);  <span class="hljs-comment">// Try again with the new block</span>
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">MemoryBlock</span> {</span>
+        vk::DeviceMemory memory;
+        vk::DeviceSize next_offset = <span class="hljs-number">0</span>;
+    };
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">allocate_new_block</span><span class="hljs-params">()</span> </span>{
+        vk::MemoryAllocateInfo alloc_info;
+        alloc_info.setAllocationSize(block_size);
+        alloc_info.setMemoryTypeIndex(memory_type_index);
+
+        MemoryBlock block;
+        block.memory = device.allocateMemory(alloc_info);
+        block.next_offset = <span class="hljs-number">0</span>;
+
+        memory_blocks.push_back(block);
+    }
+
+    <span class="hljs-function">vk::DeviceSize <span class="hljs-title">align</span><span class="hljs-params">(vk::DeviceSize offset, vk::DeviceSize alignment)</span> </span>{
+        <span class="hljs-keyword">return</span> (offset + alignment - <span class="hljs-number">1</span>) &amp; ~(alignment - <span class="hljs-number">1</span>);
+    }
+
+    vk::Device device;
+    vk::DeviceSize block_size;
+    <span class="hljs-keyword">uint32_t</span> memory_type_index;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;MemoryBlock&gt; memory_blocks;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_reduce_bandwidth_usage"><a class="anchor" href="#_reduce_bandwidth_usage"></a>Reduce Bandwidth Usage</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Minimize State Changes</strong>: Group draw calls by material to reduce state changes.</p>
+</li>
+<li>
+<p><strong>Use Smaller Data Types</strong>: Use 16-bit indices and half-precision floats where appropriate.</p>
+</li>
+<li>
+<p><strong>Optimize Vertex Formats</strong>: Use packed vertex formats to reduce memory bandwidth:</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Traditional vertex format (48 bytes per vertex)</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Vertex</span> {</span>
+    glm::vec3 position;   <span class="hljs-comment">// 12 bytes</span>
+    glm::vec3 normal;     <span class="hljs-comment">// 12 bytes</span>
+    glm::vec2 texCoord;   <span class="hljs-comment">// 8 bytes</span>
+    glm::vec4 color;      <span class="hljs-comment">// 16 bytes</span>
+};
+
+<span class="hljs-comment">// Optimized vertex format (16 bytes per vertex)</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">OptimizedVertex</span> {</span>
+    <span class="hljs-comment">// Position: 3 components, 16-bit float each</span>
+    <span class="hljs-keyword">uint16_t</span> position[<span class="hljs-number">3</span>]; <span class="hljs-comment">// 6 bytes</span>
+
+    <span class="hljs-comment">// Normal: 2 components (can reconstruct Z), 8-bit signed normalized</span>
+    <span class="hljs-keyword">int8_t</span> normal[<span class="hljs-number">2</span>];     <span class="hljs-comment">// 2 bytes</span>
+
+    <span class="hljs-comment">// TexCoord: 2 components, 16-bit float each</span>
+    <span class="hljs-keyword">uint16_t</span> texCoord[<span class="hljs-number">2</span>]; <span class="hljs-comment">// 4 bytes</span>
+
+    <span class="hljs-comment">// Color: 4 components, 8-bit unsigned normalized</span>
+    <span class="hljs-keyword">uint8_t</span> color[<span class="hljs-number">4</span>];     <span class="hljs-comment">// 4 bytes</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>If you are targeting tile-based GPUs (TBR), bandwidth can be heavily impacted by attachment load/store behavior and tile flushes. See <a href="04_rendering_approaches.html" class="xref page">Rendering Approaches</a> — sections “Attachment Load/Store Operations on Tilers” and “Pipelining on Tilers: Subpass Dependencies and BY_REGION” for concrete guidance.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_draw_call_optimizations"><a class="anchor" href="#_draw_call_optimizations"></a>Draw Call Optimizations</h3>
+<div class="paragraph">
+<p>Mobile GPUs are particularly sensitive to draw call overhead:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Instancing</strong>: Use instancing to reduce draw calls for repeated objects.</p>
+</li>
+<li>
+<p><strong>Batching</strong>: Combine multiple objects into a single mesh where possible.</p>
+</li>
+<li>
+<p><strong>Level of Detail (LOD)</strong>: Implement LOD systems to reduce geometry complexity for distant objects.</p>
+</li>
+</ol>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>On tile-based GPUs, reducing CPU overhead is important, but keeping work and data on-chip via proper pipelining and subpasses often yields larger gains. See <a href="04_rendering_approaches.html" class="xref page">Rendering Approaches</a> — “Pipelining on Tilers: Subpass Dependencies and BY_REGION” for barrier/subpass patterns, and “Attachment Load/Store Operations on Tilers” for loadOp/storeOp guidance that avoids external memory traffic.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vendor_specific_optimizations"><a class="anchor" href="#_vendor_specific_optimizations"></a>Vendor-Specific Optimizations</h3>
+<div class="paragraph">
+<p>Different mobile GPU vendors have specific architectures that may benefit from targeted optimizations.</p>
+</div>
+<div class="sect3">
+<h4 id="_vendor_specific_gpu_optimizations"><a class="anchor" href="#_vendor_specific_gpu_optimizations"></a>Vendor-Specific GPU Optimizations</h4>
+<div class="paragraph">
+<p>Different mobile GPU vendors have specific architectures that benefit from targeted optimizations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Memory Management</strong>: Many mobile SoCs have unified memory architecture:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT</code> memory when possible</p>
+</li>
+<li>
+<p>Take advantage of fast CPU-GPU memory transfers in unified memory architectures</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Texture Compression</strong>: Different devices support different texture
+compression formats:</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Check for texture compression format support</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">supports_texture_format</span><span class="hljs-params">(vk::PhysicalDevice physical_device, vk::Format format)</span> </span>{
+    vk::FormatProperties props = physical_device.getFormatProperties(format);
+    <span class="hljs-keyword">return</span> (props.optimalTilingFeatures &amp; vk::FormatFeatureFlagBits::eSampledImage);
+}
+
+<span class="hljs-comment">// Get optimal texture format based on device capabilities</span>
+<span class="hljs-function">vk::Format <span class="hljs-title">get_optimal_texture_format</span><span class="hljs-params">(vk::PhysicalDevice physical_device)</span> </span>{
+    vk::PhysicalDeviceProperties props = physical_device.getProperties();
+    vk::PhysicalDeviceFeatures features = physical_device.getFeatures();
+
+    <span class="hljs-comment">// Check for ASTC support (widely supported on modern mobile GPUs)</span>
+    <span class="hljs-comment">// Most games are written with knowledge of what the assets were compressed with so it's standard practice to only ensure the required format is supported.</span>
+    <span class="hljs-keyword">if</span> (features.textureCompressionASTC_LDR) {
+        <span class="hljs-keyword">return</span> vk::Format::eAstc8x8SrgbBlock;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Performance Monitoring</strong>: Most vendors provide performance monitoring tools
+that can help identify bottlenecks specific to their hardware.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_best_practices_for_mobile_performance"><a class="anchor" href="#_best_practices_for_mobile_performance"></a>Best Practices for Mobile Performance</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Profile on Target Devices</strong>: Performance characteristics vary widely across mobile devices. Test on a range of hardware from different manufacturers and with different GPU architectures.</p>
+</li>
+<li>
+<p><strong>Monitor Temperature</strong>: Mobile devices throttle performance when they get hot. Design your engine to adapt to thermal throttling.</p>
+</li>
+<li>
+<p><strong>Balance Quality and Performance</strong>: Provide graphics settings that allow users to balance quality and performance based on their device capabilities.</p>
+</li>
+<li>
+<p><strong>Implement Adaptive Resolution</strong>: Dynamically adjust rendering resolution based on performance metrics.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore different rendering approaches for mobile GPUs, focusing on the differences between Tile-Based Rendering (TBR) and Immediate Mode Rendering (IMR).</p>
+</div>
+<div class="paragraph">
+<p><a href="02_platform_considerations.html" class="xref page">Previous: Platform Considerations</a> | <a href="04_rendering_approaches.html" class="xref page">Next: Rendering Approaches</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

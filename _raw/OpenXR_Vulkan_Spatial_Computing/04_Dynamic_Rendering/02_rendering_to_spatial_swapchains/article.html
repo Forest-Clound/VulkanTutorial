@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rendering into Spatial Swapchains :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Rendering into Spatial Swapchains</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_binding_xr_images_the_runtime_handover">Binding XR Images: The Runtime Handover</a></li><li data-level="1"><a href="#_handling_xr_pipeline_state_the_power_of_pnext">Handling XR Pipeline State: The Power of pNext</a></li><li data-level="1"><a href="#_decoupling_the_frame_loop_separation_of_concerns">Decoupling the Frame Loop: Separation of Concerns</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The dynamic rendering system we’ve built is ideal for spatial computing because it doesn’t care where an image comes from. Whether it’s a standard swapchain or a set of images provided by an XR runtime, the process of beginning a rendering session remains consistent and lightweight.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Rendering directly into runtime-owned swapchains using Vulkan’s dynamic rendering is the recommended approach for modern spatial pipelines. It provides the maximum flexibility for the varied optical requirements of different headsets.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_binding_xr_images_the_runtime_handover"><a class="anchor" href="#_binding_xr_images_the_runtime_handover"></a>Binding XR Images: The Runtime Handover</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our previous chapter, we learned how to wrap <code>XrSwapchainImageVulkanKHR</code> handles into <code>vk::raii::Image</code> and <code>vk::raii::ImageView</code>. With dynamic rendering, we provide these image views directly to the <code>vk::RenderingInfo</code> structure using designated initializers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Define the color attachment using designated initializers</span>
+vk::RenderingAttachmentInfo colorAttachment{
+    .imageView = *xrImageView, <span class="hljs-comment">// Our RAII-wrapped view from the XR runtime</span>
+    .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .loadOp = vk::AttachmentLoadOp::eClear,
+    .storeOp = vk::AttachmentStoreOp::eStore,
+    .clearValue = vk::ClearValue{.color = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}}
+};
+
+<span class="hljs-comment">// 2. Configure the rendering session</span>
+vk::RenderingInfo renderingInfo{
+    .renderArea = vk::Rect2D{{<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {xrWidth, xrHeight}},
+    .layerCount = <span class="hljs-number">1</span>,
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachments = &amp;colorAttachment
+};
+
+<span class="hljs-comment">// 3. Begin dynamic rendering session</span>
+commandBuffer.beginRendering(renderingInfo);
+<span class="hljs-comment">// ... Recording draw commands ...</span>
+commandBuffer.endRendering();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By rendering directly into the runtime’s images, we enable several critical features:
+*   <strong>Zero-Copy Handover</strong>: The runtime doesn’t need to copy your pixels. Since you both share the same <code>VkImage</code> memory, the compositor simply points its own internal shaders at the memory you just filled.
+*   <strong>Format Enforcement</strong>: The runtime ensures efficient warping and blending without expensive format conversions.
+*   <strong>Late-Stage Reprojection</strong>: After you call <code>xrEndFrame</code>, the runtime uses the GPU’s fixed-function hardware to stretch and skew your image based on the head’s rotation at the very last microsecond.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_xr_pipeline_state_the_power_of_pnext"><a class="anchor" href="#_handling_xr_pipeline_state_the_power_of_pnext"></a>Handling XR Pipeline State: The Power of <code>pNext</code></h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We use <code>vk::PipelineRenderingCreateInfo</code> in the <code>pNext</code> chain of our graphics pipeline to ensure compatibility with the XR swapchain’s format.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::PipelineRenderingCreateInfo pipelineRenderingInfo{
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachmentFormats = &amp;xrColorFormat,
+    .depthAttachmentFormat = vk::Format::eD32Sfloat
+};
+
+vk::GraphicsPipelineCreateInfo pipelineInfo{
+    .pNext = &amp;pipelineRenderingInfo,
+    <span class="hljs-comment">// ... rest of pipeline configuration ...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For XR, this is particularly powerful because we can quickly swap between different formats or handle advanced features:
+*   <strong>Handling MSAA Resolves</strong>: If your engine requires MSAA, you must manage the multisampled buffers and the resolve step yourself. Vulkan’s <strong>Dynamic Rendering</strong> allows you to perform this resolve by attaching both a multisampled transient image and the single-sampled XR swapchain image to the same rendering session.
+*   <strong>Managing Depth Testing States</strong>: While the runtime provides the color swapchain, you are responsible for creating and clearing your own depth/stencil buffers. Vulkan allows you to perfectly align these depth resources with the XR swapchain, ensuring stable spatial occlusion.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_decoupling_the_frame_loop_separation_of_concerns"><a class="anchor" href="#_decoupling_the_frame_loop_separation_of_concerns"></a>Decoupling the Frame Loop: Separation of Concerns</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By using dynamic rendering, we’ve successfully decoupled our engine’s internal rendering logic from the physical output. Our <code>VulkanContext</code> remains focused on managing pipeline state and recording commands, while the OpenXR loop manages the "render area" and provides the target images.</p>
+</div>
+<div class="paragraph">
+<p>This <strong>Separation of Concerns</strong> is what allows our engine to scale seamlessly. Whether we are rendering to a 4K desktop monitor or a dual-eye VR headset, the core command recording logic remains the same. The only thing that changes is <strong>where</strong> the image view points and <strong>how</strong> the projection matrices are calculated.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details on dynamic rendering, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#active-renderpass">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_stereo_viewport_scissor.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,63 @@
+b001 h1       L10    | Acceleration Structures (BLAS/TLAS)
+b002 p        L12    | **Objective**: Create **Bottom-Level Acceleration Structures** (BLAS) for the model’s geometry, and a **Top-Level Acceleration Structure** (TLAS) to instance those BLASes. Bind the TLAS to the shader so we can use Ray Queries.
+b003 p        L14    | When casting a ray in a scene, we need an optimized structure that quickly identifies which triangle the ray hits. GPUs use acceleration structures that group geometry into bounding boxes, allowing large parts of the scene to be skipped. The ray traversal proceeds down a tree, efficiently narrowing down to the intersected triangle. The exact implementation is GPU-dependent and opaque to the user.
+b004 figure   L16    | A potted plant scene rendered with thin white wireframe boxes drawn around the objects. A tall box encloses the plant with red leaves and a second box encloses the plant with green leaves. Further boxes enclose the pot, the soil and the floor. An orange arrow points at the tall box around the red-leafed plant.
+b005 p        L18    | Our scene is a simple 3D model (a plant on a table) loaded from an OBJ file. The provided code already loads the model’s vertices, indices, normals, and textures into buffers. It separates the model into submeshes, each with its own material.
+b006 p        L20    | A BLAS holds the geometry (triangles) for one mesh or object. A TLAS holds instances of BLASes (with transforms) to form the full scene. We’ll create one BLAS per distinct mesh/material and one TLAS that references them. The ray query will use the TLAS. In Vulkan, building an AS involves a few steps: describe geometry, query build sizes, allocate buffers, create the AS handle, then issue a build command.
+b007 h2       L22    | Task 2: Create a BLAS for each submesh
+b008 p        L24    | Go to the definition of `createAccelerationStructures`. Here we will first create the BLASes for each submesh in the model. The code already has a loop iterating over `submeshes`, which contains the geometry data.
+b009 p        L26    | First, we need to describe the geometry of the BLAS. The `vk::AccelerationStructureGeometryKHR` struct is used for this purpose:
+b010 code cpp      L29    (17 lines, kept as is)
+b011 p        L48    | This is then recorded in the build info structure:
+b012 code cpp      L51    (6 lines, kept as is)
+b013 p        L59    | Next, we need to query the memory requirements for the BLAS:
+b014 code cpp      L62    (7 lines, kept as is)
+b015 p        L71    | This helper function uses `device.getAccelerationStructureBuildSizesKHR()` and returns the memory sizes needed for the BLAS. We need to allocate:
+b016 li       L73    | A buffer for the BLAS itself.
+b017 li       L74    | Another buffer for the scratch space used during the build process.
+b018 p        L76    | We can then create these buffers and store them in persistent arrays as they will be needed later.
+b019 p        L78    | We also need to create the BLAS handle itself, which is done with `vk::AccelerationStructureCreateInfoKHR` and this device function helper that uses `device.createAccelerationStructureKHR()`. The handle is stored in a vector for later use (remember that we need one for each submesh):
+b020 code cpp      L81    (12 lines, kept as is)
+b021 p        L95    | The following diagram summarizes all the structures and buffers we have created so far:
+b022 figure   L97    | Diagram of the structures used to create a bottom-level acceleration structure. A vk::AccelerationStructureBuildGeometryInfoKHR with type BottomLevel, geometryCount 1 and pGeometries holds a vk::AccelerationStructureGeometryKHR with geometryType Triangles. That holds a vk::AccelerationStructureGeometryDataKHR, which holds a vk::AccelerationStructureGeometryTrianglesDataKHR with vertexFormat, vertexData, vertexStride, indexType and indexData. The build info is passed to vkGetAccelerationStructureBuildSizesKHR(), which fills a vk::AccelerationStructureBuildSizesInfoKHR with accelerationStructureSize and buildScratchSize. A blasBuffer is used in a vk::AccelerationStructureCreateInfoKHR with type BottomLevel, passed to vkCreateAccelerationStructureKHR(), which produces the vk::AccelerationStructureKHR named blas. The scratchBuffer becomes scratchData and blas becomes dstAccelerationStructure of the build info.
+b023 p        L99    | To put it all together, we need to submit a command buffer to build the BLAS on the GPU. This is done with the command buffer’s `buildAccelerationStructuresKHR()` method, which takes the build info and a range. The range adds flexibility to build multiple geometries in one go, but here we only have one geometry per BLAS so it is kept simple:
+b024 code cpp      L102   (7 lines, kept as is)
+b025 p        L111   | Finally, prepare and submit a command buffer, which saves a valid handle for the bottom level acceleration structure:
+b026 code cpp      L114   (4 lines, kept as is)
+b027 figure   L120   | Diagram of building the bottom-level acceleration structure. A vk::AccelerationStructureBuildGeometryInfoKHR with type BottomLevel and dstAccelerationStructure set to the vk::AccelerationStructureKHR blas, and a vk::AccelerationStructureBuildRangeInfoKHR with primitiveCount and primitiveOffset, are both passed to vkCmdBuildAccelerationStructuresKHR(), which builds into blas.
+b028 p        L122   | Now you have a BLAS for each model in the scene. Next we need to put them all together into a single TLAS which will then be consumed by our fragment shader.
+b029 h2       L124   | Task 3: Create a TLAS with instances of the BLASes
+b030 p        L126   | Now that we have the BLASes, we need to create a TLAS that references them. The TLAS will hold instances of the BLASes, allowing us to place them in the scene with transformations (position, rotation, scale).
+b031 p        L128   | We can create an instance in the same submesh loop where we created the BLASes. For each submesh, we will create an instance that references the corresponding BLAS handle. The `vk::AccelerationStructureInstanceKHR` struct is used for this purpose:
+b032 code cpp      L131   (13 lines, kept as is)
+b033 p        L146   | Note how we needed to get the device address of the BLAS using `device.getAccelerationStructureAddressKHR()`. We also set the transform matrix as the identity matrix for now, we will revisit this later in the lab.
+b034 p        L148   | Now that all instances are stored in a vector, we need to prepare the instance data for the TLAS. This involves creating a buffer that holds the instance data.
+b035 p        L150   | Using a very similar approach as for the BLAS, we need to prepare the data for the TLAS build, query buffer sizes, allocate buffers, create the TLAS handle, and issue a build command. The diagram below highlights the main changes needed for the TLAS:
+b036 figure   L152   | Diagram of the structures used to create a top-level acceleration structure, laid out like the bottom-level one. A vk::AccelerationStructureBuildGeometryInfoKHR with type TopLevel, geometryCount 1 and pGeometries holds a vk::AccelerationStructureGeometryKHR with geometryType Instances. That holds a vk::AccelerationStructureGeometryDataKHR and a vk::AccelerationStructureGeometryInstancesDataKHR whose data is the instanceBuffer. The build info is passed to vkGetAccelerationStructureBuildSizesKHR(), which fills a vk::AccelerationStructureBuildSizesInfoKHR with accelerationStructureSize and buildScratchSize. A tlasBuffer is used in a vk::AccelerationStructureCreateInfoKHR with type TopLevel, passed to vkCreateAccelerationStructureKHR(), which produces the vk::AccelerationStructureKHR named tlas. The scratchBuffer becomes scratchData and tlas becomes dstAccelerationStructure of the build info.
+b037 p        L154   | To prepare the geometry data for the TLAS we will use `vk::GeometryTypeKHR::eInstances` to indicate that we are building a TLAS from instances of BLASes:
+b038 code cpp      L157   (12 lines, kept as is)
+b039 p        L171   | This is then recorded in the build info structure:
+b040 code cpp      L174   (6 lines, kept as is)
+b041 p        L182   | Next, we need to query the memory requirements for the TLAS:
+b042 code cpp      L185   (7 lines, kept as is)
+b043 p        L194   | And again we create the necessary buffers.
+b044 p        L196   | To create the TLAS handle, we use `device.createAccelerationStructureKHR()` as before:
+b045 code cpp      L199   (12 lines, kept as is)
+b046 p        L213   | And one more time, we need to prepare the build range for the TLAS. This is similar to the BLAS, but now we use the instance count. Then we can submit the command buffer to build the TLAS:
+b047 code cpp      L216   (12 lines, kept as is)
+b048 p        L230   | Done! You have now created a TLAS that references all the BLASes for the submeshes in the model. The TLAS is ready to be used in ray queries in the fragment shader.
+b049 h2       L232   | Task 4: Bind the acceleration structure to the shader
+b050 p        L234   | To make the acceleration structure available in the shader, we need to add a descriptor set binding for the TLAS. This is done in the `createDescriptorSetLayout()` function (you may ignore the higher bindings for now):
+b051 code cpp      L237   (8 lines, kept as is)
+b052 p        L247   | Next, we need to update the descriptor set to bind the TLAS. This is done in the `updateDescriptorSets()` function:
+b053 code cpp      L250   (13 lines, kept as is)
+b054 p        L265   | And later on call `device.updateDescriptorSets()` with the TLAS included in the list:
+b055 code cpp      L268   (3 lines, kept as is)
+b056 p        L273   | Finally, add the corresponding attribute to the shader:
+b057 code slang    L276   (3 lines, kept as is)
+b058 p        L281   | Re-build and run using:
+b059 code cpp      L284   (1 lines, kept as is)
+b060 p        L287   | You will see no visual difference, but rest assured, your Acceleration Structures are now set up and ready to be used in the fragment shader.
+b061 h2       L289   | Navigation
+b062 li       L291   | Previous: [Dynamic rendering](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/01_Dynamic_rendering.html)
+b063 li       L292   | Next: [Ray query shadows](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/03_Ray_query_shadows.html)

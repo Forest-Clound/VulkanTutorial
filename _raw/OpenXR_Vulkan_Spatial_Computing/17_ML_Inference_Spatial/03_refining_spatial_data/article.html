@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Refining Spatial Data :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Refining Spatial Data</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_topology_inference">The Concept: Topology Inference</a></li><li data-level="1"><a href="#_implementation_ml_aided_surface_reconstruction">Implementation: ML-Aided Surface Reconstruction</a></li><li data-level="1"><a href="#_advanced_real_time_mesh_repair_and_mirror_estimation">Advanced: Real-Time Mesh Repair and Mirror Estimation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Environmental meshes ingested from sensors often contain noise and holes. We use ML-driven refinement to turn these raw scans into clean, interactive geometry.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR provides environmental meshes, the standard does not manage the geometric quality or topological integrity of the scan. You use Vulkan’s compute shaders and ray-tracing acceleration structures to implement real-time mesh repair and mirror-aware refinement, providing a level of physical interaction that the standard OpenXR ingestion doesn’t natively coordinate.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_topology_inference"><a class="anchor" href="#_the_concept_topology_inference"></a>The Concept: Topology Inference</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Standard mesh smoothing removal noise but cannot fill holes or "guess" missing geometry. <strong>Topology Inference</strong> uses neural networks to predict missing parts of a scene.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Denoising</strong>: Identifying and removing "geometry dust."</p>
+</li>
+<li>
+<p><strong>Infilling</strong>: Predicting curvature (e.g., a wall behind a plant) to bridge gaps.</p>
+</li>
+<li>
+<p><strong>Primitive Approximation</strong>: Suggesting low-poly primitives (like a box for a table) to replace complex, noisy meshes.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The runtime handles the LiDAR-to-mesh conversion and temporal smoothing (SLAM), ensuring the refined geometry stays anchored in physical space.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_ml_aided_surface_reconstruction"><a class="anchor" href="#_implementation_ml_aided_surface_reconstruction"></a>Implementation: ML-Aided Surface Reconstruction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our engine, we use a compute shader to feed raw spatial vertices into our ML model. The model outputs a <strong>Saliency Map</strong>—a probability grid that guides the reconstruction.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Binding the spatial mesh and saliency map using designated initializers</span>
+vk::DescriptorBufferInfo meshInfo{
+    .buffer = *rawMeshBuffer,
+    .offset = <span class="hljs-number">0</span>,
+    .range = VK_WHOLE_SIZE
+};
+
+vk::WriteDescriptorSet meshWrite{
+    .dstSet = *reconstructionSet,
+    .dstBinding = <span class="hljs-number">0</span>,
+    .descriptorCount = <span class="hljs-number">1</span>,
+    .descriptorType = vk::DescriptorType::eStorageBuffer,
+    .pBufferInfo = &amp;meshInfo
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In Slang, we use the probability data to "snap" vertices to clean planes or cull artifacts:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Using ML results to guide mesh reconstruction in Slang</span>
+<span class="hljs-meta">[shader("compute")]</span>
+<span class="hljs-meta">[numthreads(64, 1, 1)]</span>
+<span class="hljs-keyword">void</span> reconstructSurfaces(<span class="hljs-type">uint3</span> dtid : <span class="hljs-built_in">SV_DispatchThreadID</span>) {
+    <span class="hljs-comment">// Query the ML saliency map for this vertex's region</span>
+    <span class="hljs-type">float</span> surfaceProbability = mlSaliencyMap.Load(dtid.xy);
+
+    <span class="hljs-keyword">if</span> (surfaceProbability &gt; <span class="hljs-number">0.95</span>) {
+        <span class="hljs-comment">// High confidence: Snap to the predicted "clean" plane</span>
+        <span class="hljs-type">float3</span> refinedPos = predictCleanSurface(dtid.xyz);
+        updateMeshVertex(dtid.x, refinedPos);
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (surfaceProbability &lt; <span class="hljs-number">0.1</span>) {
+        <span class="hljs-comment">// Low confidence: This is likely a sensor artifact (e.g., a mirror reflection)</span>
+        degenerateMeshVertex(dtid.x);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_real_time_mesh_repair_and_mirror_estimation"><a class="anchor" href="#_advanced_real_time_mesh_repair_and_mirror_estimation"></a>Advanced: Real-Time Mesh Repair and Mirror Estimation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows for a level of geometric cleanup beyond standard feeds:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Real-Time Mesh Repair</strong>: Using Vulkan’s <strong>Ray Tracing Acceleration Structures</strong>, you can implement real-time mesh decimation and repair on-the-fly, filling holes that the standard OpenXR feed does not manage.</p>
+</li>
+<li>
+<p><strong>Reflective Surface Estimation</strong>: Sensor-based meshes often fail on mirrors or glass. You can use Vulkan <strong>Ray Tracing</strong> to identify potential reflective surfaces by tracing rays against the scanned room and adjusting the OpenXR geometry to account for windows.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on scene understanding and mesh refinement, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#XR_EXT_scene_understanding">XR_EXT_scene_understanding Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_on_gpu_inference.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

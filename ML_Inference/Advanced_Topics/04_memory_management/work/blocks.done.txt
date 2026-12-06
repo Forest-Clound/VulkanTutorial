@@ -1,0 +1,64 @@
+b001 h1       L10    | Advanced Memory Management: Breaking the Memory Wall
+b002 p        L12    | You’ve optimized your kernels and quantized your weights. Your MobileNetV2 fits comfortably in 14MB. But then, the requirements change. You are asked to run a **Large Language Model (LLM)** with 7 billion parameters ( `⟦\approx 14 \text{GB}⟧` ) on a laptop with an 8GB GPU.
+b003 p        L14    | This is the **Memory Wall**. Modern AI models are growing faster than GPU VRAM. If you simply try to allocate everything, your application will crash with `VK_ERROR_OUT_OF_DEVICE_MEMORY`.
+b004 p        L16    | In this chapter, we are going to learn how to manage GPU memory like a professional. We will explore both the **Pragmatic Path** (optimizing ONNX Runtime’s memory footprint) and the **Educational Path** (building custom resource-aliasing sub-allocators).
+b005 h2       L18    | The Pragmatic Path: Optimizing Library Memory
+b006 p        L20    | If you are using ONNX Runtime, you don’t have to worry about `vkBindBufferMemory` immediately, but you still need to manage the **Memory Arena**.
+b007 h3       L22    | 1. Memory Arena Configuration
+b008 p        L24    | ONNX Runtime uses a "Buddy Allocator" internally called an Arena. By default, it allocates memory in large chunks to minimize syscalls. For embedded devices, this can be too aggressive.
+b009 code cpp      L27    (9 lines, kept as is)
+b010 h3       L38    | 2. Memory Mapping (External Initializers)
+b011 p        L40    | For models like Llama-3 or Stable Diffusion, you cannot load the entire model into a `std::vector<uint8_t>` in RAM first. You will run out of CPU memory before you even touch the GPU.
+b012 li       L42    | **The Pro Move**: Use **Memory Mapping** (`mmap` or `CreateFileMapping`). This allows the OS to treat the model file on disk as a virtual array.
+b013 li       L43    | **ONNX Integration**: You can tell ONNX Runtime to use these mapped pointers as "External Initializers," bypassing the standard "Load → Copy" cycle.
+b014 h2       L45    | The Math of the Wall: Throughput vs. Latency
+b015 p        L47    | When a model is too big for VRAM, we must store the weights in system RAM and "stream" them to the GPU on demand. The bottleneck is the **PCIe Bus**.
+b016 p        L49    | `⟦\text{Stream Latency} = \frac{\text{Model Size}}{\text{Bus Bandwidth}}⟧`
+b017 p        L51    | For a 14GB model on a PCIe 4.0 x16 slot ( `⟦31.5 \text{ GB/s}⟧` ):
+b018 p        L53    | `⟦\frac{14 \text{ GB}}{31.5 \text{ GB/s}} \approx 444 \text{ milliseconds}⟧`
+b019 p        L55    | This means even if the GPU math takes **zero** time, your model will never run faster than `⟦2 \text{ FPS}⟧` . To solve this, we must use **Asynchronous Transfers** to hide the "Loading" time of Layer `⟦N+1⟧` behind the "Computing" time of Layer `⟦N⟧` .
+b020 h2       L57    | Strategy 1: Resource Aliasing (The Buffer Pool)
+b021 p        L59    | The most wasteful pattern in ML is allocating a unique buffer for every layer’s output. Layer 1 outputs to Buffer A, Layer 2 reads A and writes to Buffer B. By Layer 50, you have 50 buffers, even though 48 of them are sitting idle at any given moment.
+b022 p        L61    | **Resource Aliasing** allows multiple "Virtual" buffers to share the same physical memory.
+b023 h3       L63    | The Liveness Analysis Algorithm
+b024 p        L65    | To alias memory, you must first calculate the **Liveness** of every tensor in your graph.
+b025 figure   L67    | Diagram showing non-overlapping tensor intervals sharing the same memory offset
+b026 p        L69    | Figure 1. Tensor Liveness and Memory Aliasing
+b027 li       L71    | **Trace**: Walk the execution graph. For each tensor, mark the index of the first layer that writes to it and the last layer that reads from it.
+b028 li       L72    | **Overlap**: Two tensors can share the same memory if their `[First, Last]` intervals do not overlap.
+b029 li       L73    | **Heap Packing**: We treat the GPU memory as a 1D heap and use a **First-Fit Decreasing** algorithm to pack these intervals as tightly as possible.
+b030 h3       L75    | Implementation: The Life-Cycle (C++)
+b031 p        L77    | First, we define a structure to represent a tensor’s residency in time (layer index) and space (bytes).
+b032 code cpp      L80    (7 lines, kept as is)
+b033 h3       L89    | Applying Aliases in Vulkan
+b034 p        L91    | Once offsets are calculated, you create multiple `VkBuffer` objects but bind them to the **same** `VkDeviceMemory` block.
+b035 code cpp      L94    (12 lines, kept as is)
+b036 p        L108   | **Important Safety Note**: When using aliasing, you **must** use pipeline barriers between layers that share the same memory. If Layer 5 is writing to an offset that Layer 2 just finished using, a barrier ensures Layer 2’s reads are truly complete before Layer 5 starts corrupting that memory.
+b037 h2       L110   | Strategy 2: Weight Streaming with Ping-Pong Buffers
+b038 p        L112   | If the weights themselves are too large (LLMs), we must "stream" them layer-by-layer. To do this without stalling the GPU, we use **Ping-Pong Buffering**.
+b039 li       L114   | **Buffer A**: Contains weights for the layer the GPU is currently calculating.
+b040 li       L115   | **Buffer B**: Is being filled by the DMA engine with weights for the **next** layer.
+b041 h3       L117   | The Asynchronous Handshake
+b042 p        L119   | We use **Timeline Semaphores** to coordinate the CPU, the DMA engine (Transfer Queue), and the Compute engine (Compute Queue).
+b043 code cpp      L122   (14 lines, kept as is)
+b044 h3       L138   | Zero-Copy Synchronization: The "Fence vs. Semaphore" Choice
+b045 p        L140   | When streaming weights, you have two choices for synchronization: 1. **Fences (Coarse)**: The CPU waits for the GPU to finish. This is easy to code but can leave the GPU idle for several microseconds while the OS context-switches. 2. **Timeline Semaphores (Fine)**: The GPU waits for the **DMA engine** to finish. The CPU is never in the loop. This is the **Gold Standard** for high-performance streaming.
+b046 code cpp      L143   (7 lines, kept as is)
+b047 h2       L152   | Strategy 3: Zero-Copy on Unified Memory (SoCs)
+b048 p        L154   | If you are targeting **Apple Silicon (M1/M2/M3)**, **Intel Xe**, or **ARM Mali (Android)**, you have a massive advantage: **Physical Unified Memory**. The CPU and GPU share the same silicon and the same physical RAM.
+b049 li       L156   | **The Mistake**: Using `vkCmdCopyBuffer` to move data from a "Staging" buffer to a "Device Local" buffer. On these chips, this is a redundant copy that wastes 50% of your memory bandwidth and drains the battery.
+b050 li       L157   | **The Pro Way**: Use `VK_EXT_external_memory_host`. This allows you to map a standard CPU pointer (from `malloc` or `std::vector`) directly into a Vulkan buffer.
+b051 code cpp      L160   (13 lines, kept as is)
+b052 p        L175   | The GPU now reads your weights **directly from system RAM** at full speed. There is no transfer command, no latency, and zero memory duplication.
+b053 h2       L177   | Production Safeguards: Budget and Priority
+b054 p        L179   | In a real OS, other apps are fighting for VRAM. A professional engine must be a "Good Citizen."
+b055 li       L181   | **VK_EXT_memory_budget**: Always query `VkPhysicalDeviceMemoryBudgetPropertiesEXT` before starting inference. If you are near the limit, automatically trigger a "Weight Eviction" policy (moving older weights back to system RAM).
+b056 li       L182   | **VK_EXT_memory_priority**: Set the priority of your weights to `1.0` (high) and your temporary activation buffers to `0.5` (medium). If the OS needs to swap memory to disk, it will keep your weights in VRAM and swap the temps first.
+b057 h2       L184   | Summary: The Memory Management Checklist
+b058 li       L186   | **Detect Topology**: If Integrated (Unified), use **Zero-Copy** pointers via `VK_EXT_external_memory_host`.
+b059 li       L187   | **Pool Activations**: Use a liveness-aware sub-allocator to alias non-overlapping tensors.
+b060 li       L188   | **Stream Weights**: For LLMs, implement a **Ping-Pong** async transfer pipeline using Timeline Semaphores.
+b061 li       L189   | **Pinned Memory**: On desktop, ensure all host-side buffers are **Host-Coherent** and **Host-Visible** to enable DMA at `⟦31 \text{ GB/s}⟧` .
+b062 p        L191   | Memory management is about **Logistics**. You aren’t just a programmer; you are a traffic controller moving gigabytes through a narrow pipe.
+b063 p        L193   | In our final chapter of this section, we will look at **Model Optimization**—how to rewrite the network itself to be more efficient.
+b064 p        L195   | [Previous: Vendor-Specific Optimizations](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/03_vendor_optimizations.html) \| [Next: Model Optimization Techniques](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/05_model_optimization.html)

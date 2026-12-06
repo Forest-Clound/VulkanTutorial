@@ -1,0 +1,82 @@
+b001 h1       L10    | Command Buffers
+b002 p        L12    | Commands in Vulkan, like drawing operations and memory transfers, are not executed directly using function calls. You have to record all the operations you want to perform in command buffer objects. The advantage of this is that when we are ready to tell Vulkan what we want to do, all the commands are submitted together. Vulkan can more efficiently process the commands since all of them are available together. In addition, this allows command recording to happen in multiple threads if so desired.
+b003 h2       L14    | Command pools
+b004 p        L16    | We have to create a command pool before we can create command buffers. Command pools manage the memory that is used to store the buffers and command buffers are allocated from them. Add a new class member to store a `vk::raii::CommandPool`:
+b005 code cpp      L19    (1 lines, kept as is)
+b006 p        L22    | Then create a new function `createCommandPool` and call it from `initVulkan` after the graphics pipeline was created.
+b007 code cpp      L25    (18 lines, kept as is)
+b008 p        L45    | Command pool creation only takes two parameters:
+b009 code cpp      L48    (2 lines, kept as is)
+b010 p        L52    | There are two possible flags for command pools:
+b011 li       L54    | `vk::CommandPoolCreateFlagBits::eTransient`: Hint that command buffers are rerecorded with new commands very often (may change memory allocation behavior)
+b012 li       L55    | `vk::CommandPoolCreateFlagBits::eResetCommandBuffer`: Allow command buffers to be rerecorded individually, without this flag they all have to be reset together
+b013 p        L57    | We will be recording a command buffer every frame, so we want to be able to reset and rerecord over it. Thus, we need to set the `vk::CommandPoolCreateFlagBits::eResetCommandBuffer` flag bit for our command pool.
+b014 p*       L60    | In earlier chapters, the graphics queue family index (`queueIndex`) was a local variable. Starting with this chapter we’ll need this index in multiple places so it has been made a member of the application class.
+b015 p        L63    | Command buffers are executed by submitting them on one of the device queues, like the graphics and presentation queues we retrieved. Each command pool can only allocate command buffers that are submitted on a single type of queue. We’re going to record commands for drawing, which is why we’ve chosen the graphics queue family.
+b016 code cpp      L66    (1 lines, kept as is)
+b017 p        L69    | Finish creating the command pool using the `vk::raii::CommandPool` constructor. It doesn’t have any special parameters. Commands will be used throughout the program to draw things on the screen.
+b018 h2       L71    | Command buffer allocation
+b019 p        L73    | We can now start allocating command buffers.
+b020 p        L75    | Create a `vk::raii::CommandBuffer` object as a class member. Command buffers will be automatically freed when their command pool is destroyed, so we don’t need explicit cleanup.
+b021 code cpp      L78    (1 lines, kept as is)
+b022 p        L81    | We’ll now start working on a `createCommandBuffer` function to allocate a single command buffer from the command pool.
+b023 code cpp      L84    (19 lines, kept as is)
+b024 p        L105   | Command buffers are allocated with the `vk::raii::CommandBuffers` constructor, which takes a `vk::CommandBufferAllocateInfo` struct as parameter that specifies the command pool and number of buffers to allocate:
+b025 code cpp      L108   (3 lines, kept as is)
+b026 p        L113   | The `level` parameter specifies if the allocated command buffers are primary or secondary command buffers.
+b027 li       L115   | `vk::CommandBufferLevel::ePrimary`: Can be submitted to a queue for execution, but cannot be called from other command buffers.
+b028 li       L116   | `vk::CommandBufferLevel::eSecondary`: Cannot be submitted directly, but can be called from primary command buffers.
+b029 p        L118   | We won’t make use of the secondary command buffer functionality here, but you can imagine that it’s helpful to reuse common operations from primary command buffers.
+b030 p        L120   | Since we are only allocating one command buffer, the `commandBufferCount` parameter is just one. The `vk::raii::CommandBuffers` constructor generates a `std::vector<vk::raii::CommandBuffer>`, but we just want a single one here, so we move it out of that vector into a singular variable.
+b031 h2       L122   | Command buffer recording
+b032 p        L124   | We’ll now start working on the `recordCommandBuffer` function that writes the commands we want to execute into a command buffer. The `vk::raii::CommandBuffer` used will be passed in as a parameter, as well as the index of the current swapchain image we want to write to.
+b033 code cpp      L127   (3 lines, kept as is)
+b034 p        L132   | We always begin recording a command buffer by calling `vk::raii::CommandBuffer::begin` with a small `vk::CommandBufferBeginInfo` structure as argument that specifies some details about the usage of this specific command buffer.
+b035 code cpp      L135   (1 lines, kept as is)
+b036 p        L138   | The `flags` member of the `vk::CommandBufferBeginInfo` specifies how we’re going to use the command buffer. The following values are available:
+b037 li       L140   | `vk::CommandBufferUsageFlagBits::eOneTimeSubmit`: The command buffer will be rerecorded right after executing it once.
+b038 li       L141   | `vk::CommandBufferUsageFlagBits::eRenderPassContinue`: This is a secondary command buffer that will be entirely within a single render pass.
+b039 li       L142   | `vk::CommandBufferUsageFlagBits::eSimultaneousUse`: The command buffer can be resubmitted while it is also already pending execution.
+b040 p        L144   | None of these flags are applicable for us right now.
+b041 p        L146   | The `pInheritanceInfo` member of the `vk::CommandBufferBeginInfo` is only relevant for secondary command buffers. It specifies which state to inherit from the calling primary command buffers.
+b042 p        L148   | If the command buffer was already recorded once, then a call to `vk::raii::CommandBuffer::begin` will implicitly reset it. It’s not possible to append commands to a buffer at a later time.
+b043 h2       L150   | Image layout transitions
+b044 p        L152   | Before we can start rendering to an image, we need to transition its layout to one that is suitable for rendering. In Vulkan, images can be in different layouts that are optimized for different operations. For example, an image can be in a layout that is optimal for presenting to the screen, or in a layout that is optimal for being used as a color attachment.
+b045 p        L154   | We’ll use a pipeline barrier to transition the image layout from `vk::ImageLayout::eUndefined` to `vk::ImageLayout::eColorAttachmentOptimal`:
+b046 code cpp      L157   (31 lines, kept as is)
+b047 p        L190   | This function will be used to transition the image layout before and after rendering.
+b048 h2       L192   | Starting dynamic rendering
+b049 p        L194   | With dynamic rendering, we don’t need to create a render pass or framebuffers. Instead, we specify the attachments directly when we begin rendering:
+b050 code cpp      L197   (10 lines, kept as is)
+b051 p        L209   | First, we transition the image layout to `vk::ImageLayout::eColorAttachmentOptimal`. Then, we set up the color attachment:
+b052 code cpp      L212   (7 lines, kept as is)
+b053 p        L221   | The `imageView` parameter specifies which image view to render to. The `imageLayout` parameter specifies the layout the image will be in during rendering. The `loadOp` parameter specifies what to do with the image before rendering, and the `storeOp` parameter specifies what to do with the image after rendering. We’re using `vk::AttachmentLoadOp::eClear` to clear the image to black before rendering, and `vk::AttachmentStoreOp::eStore` to store the rendered image for later use.
+b054 p        L223   | Next, we set up the rendering info:
+b055 code cpp      L226   (5 lines, kept as is)
+b056 p        L233   | The `renderArea` parameter defines the size of the render area, similar to the render area in a render pass. The `layerCount` parameter specifies the number of layers to render to, which is 1 for a non-layered image. The `colorAttachmentCount` and `pColorAttachments` parameters specify the color attachments to render to.
+b057 p        L235   | Now we can begin rendering:
+b058 code cpp      L238   (1 lines, kept as is)
+b059 p        L241   | All the functions that record commands return `void`, so there will be no error handling until we’ve finished recording.
+b060 p        L243   | The parameter for the `beginRendering` command is the rendering info we just set up, which specifies the attachments to render to and the render area.
+b061 h2       L245   | Basic drawing commands
+b062 p        L247   | We can now bind the graphics pipeline:
+b063 code cpp      L250   (1 lines, kept as is)
+b064 p        L253   | The first parameter specifies if the pipeline object is a graphics or compute pipeline. We’ve now told Vulkan which operations to execute in the graphics pipeline and which attachment to use in the fragment shader.
+b065 p        L255   | As noted in the [fixed functions chapter](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/02_Graphics_pipeline_basics/02_Fixed_functions.md#dynamic-state), we did specify viewport and scissor state for this pipeline to be dynamic. So we need to set them in the command buffer before issuing our draw command:
+b066 code cpp      L258   (2 lines, kept as is)
+b067 p        L262   | Now we are ready to issue the draw command for the triangle:
+b068 code cpp      L265   (1 lines, kept as is)
+b069 p        L268   | The actual `vk::raii::CommandBuffer::draw` function is a bit anticlimactic, but it’s so simple because of all the information we specified in advance. It has the following parameters:
+b070 li       L270   | `vertexCount`: Even though we don’t have a vertex buffer, we technically still have 3 vertices to draw.
+b071 li       L271   | `instanceCount`: Used for instanced rendering, use `1` if you’re not doing that.
+b072 li       L272   | `firstVertex`: Used as an offset into the vertex buffer, defines the lowest value of `SV_VertexId`.
+b073 li       L273   | `firstInstance`: Used as an offset for instanced rendering, defines the lowest value of `SV_InstanceID`.
+b074 h2       L275   | Finishing up
+b075 p        L277   | The rendering can now be ended:
+b076 code cpp      L280   (1 lines, kept as is)
+b077 p        L283   | After rendering, we need to transition the image layout back to `vk::ImageLayout::ePresentSrcKHR` so it can be presented to the screen:
+b078 code cpp      L286   (10 lines, kept as is)
+b079 p        L298   | And we’ve finished recording the command buffer:
+b080 code cpp      L301   (1 lines, kept as is)
+b081 p        L304   | In the [next chapter](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html) we’ll write the code for the main loop, which will acquire an image from the swap chain, record and execute a command buffer, then return the finished image to the swap chain.
+b082 p        L306   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/14_command_buffers.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.frag)

@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tooling: Vulkan Extensions for Robustness :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Tooling: Vulkan Extensions for Robustness</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_vulkan_extensions_for_robustness">Vulkan Extensions for Robustness</a><ul><li data-level="2"><a href="#_understanding_undefined_behavior_in_vulkan">Understanding Undefined Behavior in Vulkan</a></li><li data-level="2"><a href="#_vk_ext_robustness2_extension">VK_EXT_robustness2 Extension</a></li><li data-level="2"><a href="#_other_robustness_extensions">Other Robustness Extensions</a></li><li data-level="2"><a href="#_combining_robustness_extensions_with_debugging_tools">Combining Robustness Extensions with Debugging Tools</a></li><li data-level="2"><a href="#_best_practices_for_using_robustness_extensions">Best Practices for Using Robustness Extensions</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_vulkan_extensions_for_robustness"><a class="anchor" href="#_vulkan_extensions_for_robustness"></a>Vulkan Extensions for Robustness</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan’s explicit design gives developers fine-grained control over the graphics pipeline, but this control comes with responsibility. Undefined behavior can occur when applications make mistakes like accessing out-of-bounds memory or using uninitialized resources. In this section, we’ll explore Vulkan extensions that can help make your application more robust against such issues, with a particular focus on VK_EXT_robustness2.</p>
+</div>
+<div class="sect2">
+<h3 id="_understanding_undefined_behavior_in_vulkan"><a class="anchor" href="#_understanding_undefined_behavior_in_vulkan"></a>Understanding Undefined Behavior in Vulkan</h3>
+<div class="paragraph">
+<p>Before diving into robustness extensions, let’s understand what kinds of undefined behavior can occur in Vulkan applications:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Out-of-bounds Access</strong>: Accessing memory outside the bounds of a buffer or image</p>
+</li>
+<li>
+<p><strong>Use-after-free</strong>: Using a resource after it has been destroyed</p>
+</li>
+<li>
+<p><strong>Uninitialized Memory</strong>: Reading from memory that hasn’t been initialized</p>
+</li>
+<li>
+<p><strong>Invalid Descriptors</strong>: Using descriptors that point to invalid or incompatible resources</p>
+</li>
+<li>
+<p><strong>Shader Execution Errors</strong>: Division by zero, infinite loops, etc.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In standard Vulkan, these errors can lead to unpredictable behavior, including:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Application crashes</p>
+</li>
+<li>
+<p>GPU hangs requiring a system restart</p>
+</li>
+<li>
+<p>Corrupted rendering</p>
+</li>
+<li>
+<p>Security vulnerabilities</p>
+</li>
+<li>
+<p>Inconsistent behavior across different hardware</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Robustness extensions aim to provide more predictable behavior in these scenarios, often at a small performance cost.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vk_ext_robustness2_extension"><a class="anchor" href="#_vk_ext_robustness2_extension"></a>VK_EXT_robustness2 Extension</h3>
+<div class="paragraph">
+<p>The VK_EXT_robustness2 extension is an improved version of the original VK_EXT_robustness extension. It provides more comprehensive protection against undefined behavior, particularly for out-of-bounds accesses.</p>
+</div>
+<div class="sect3">
+<h4 id="_key_features"><a class="anchor" href="#_key_features"></a>Key Features</h4>
+<div class="paragraph">
+<p>VK_EXT_robustness2 offers several important features:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Robust Buffer Access</strong>: Out-of-bounds reads from buffers return zero values instead of causing undefined behavior</p>
+</li>
+<li>
+<p><strong>Robust Image Access</strong>: Out-of-bounds reads from images return zero or transparent black</p>
+</li>
+<li>
+<p><strong>Null Descriptor Handling</strong>: Reads from null descriptors return zero values</p>
+</li>
+<li>
+<p><strong>Robust Buffer Access 2</strong>: An improved version that also handles out-of-bounds writes by discarding them</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_enabling_vk_ext_robustness2"><a class="anchor" href="#_enabling_vk_ext_robustness2"></a>Enabling VK_EXT_robustness2</h4>
+<div class="paragraph">
+<p>Let’s see how to enable and use this extension.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">check_robustness2_support</span><span class="hljs-params">(vk::raii::PhysicalDevice&amp; physical_device)</span> </span>{
+    <span class="hljs-comment">// Check if the extension is supported</span>
+    <span class="hljs-keyword">auto</span> available_extensions = physical_device.enumerateDeviceExtensionProperties();
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; extension : available_extensions) {
+        <span class="hljs-keyword">if</span> (<span class="hljs-built_in">strcmp</span>(extension.extensionName, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME) == <span class="hljs-number">0</span>) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        }
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">enable_robustness2</span><span class="hljs-params">(vk::DeviceCreateInfo&amp; device_create_info,
+                       <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt;&amp; enabled_extensions)</span> </span>{
+    <span class="hljs-comment">// Add the extension to the list of enabled extensions</span>
+    enabled_extensions.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+    device_create_info.setPEnabledExtensionNames(enabled_extensions);
+
+    <span class="hljs-comment">// Set up the robustness2 features</span>
+    vk::PhysicalDeviceRobustness2FeaturesEXT robustness2_features{};
+    robustness2_features.setRobustBufferAccess2(VK_TRUE);
+    robustness2_features.setRobustImageAccess2(VK_TRUE);
+    robustness2_features.setNullDescriptor(VK_TRUE);
+
+    <span class="hljs-comment">// Add to the pNext chain</span>
+    robustness2_features.pNext = device_create_info.pNext;
+    device_create_info.pNext = &amp;robustness2_features;
+}
+
+vk::<span class="hljs-function">raii::Device <span class="hljs-title">create_robust_device</span><span class="hljs-params">(vk::raii::PhysicalDevice&amp; physical_device,
+                                     vk::raii::Instance&amp; instance)</span> </span>{
+    <span class="hljs-comment">// Check for support</span>
+    <span class="hljs-keyword">if</span> (!check_robustness2_support(physical_device)) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"VK_EXT_robustness2 is not supported on this device"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-comment">// Fall back to less robust behavior or abort</span>
+    }
+
+    <span class="hljs-comment">// Set up device creation</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; enabled_extensions;
+    <span class="hljs-comment">// Add your other required extensions here</span>
+
+    vk::DeviceCreateInfo create_info{};
+    <span class="hljs-comment">// Set up your queues, features, etc.</span>
+
+    <span class="hljs-comment">// Enable robustness2</span>
+    enable_robustness2(create_info, enabled_extensions);
+
+    <span class="hljs-comment">// Create the device</span>
+    <span class="hljs-keyword">return</span> vk::raii::Device(physical_device, create_info);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_using_robust_access_in_practice"><a class="anchor" href="#_using_robust_access_in_practice"></a>Using Robust Access in Practice</h4>
+<div class="paragraph">
+<p>Once you’ve enabled the extension, robust buffer and image access will be applied automatically. However, you should be aware of some considerations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Performance Impact</strong>: Robust access can have a performance cost, as the GPU needs to perform bounds checking</p>
+</li>
+<li>
+<p><strong>Not a Substitute for Correctness</strong>: While robustness extensions make your application more resilient, they don’t fix the underlying bugs</p>
+</li>
+<li>
+<p><strong>Debug vs. Release</strong>: Consider enabling robustness in debug builds for development and testing, but evaluate the performance impact for release builds</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Here’s an example of how robust buffer access can prevent crashes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Without robust buffer access, this could crash or produce undefined results</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">potentially_dangerous_operation</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmd_buffer,
+                                    vk::raii::Buffer&amp; buffer,
+                                    vk::raii::DescriptorSet&amp; descriptor_set,
+                                    <span class="hljs-keyword">uint32_t</span> dynamic_offset,
+                                    <span class="hljs-keyword">uint32_t</span> buffer_size)</span> </span>{
+    <span class="hljs-comment">// If dynamic_offset is too large, this would normally cause undefined behavior</span>
+    <span class="hljs-comment">// With robust buffer access, out-of-bounds reads will return zero</span>
+    cmd_buffer.bindDescriptorSets(
+        vk::PipelineBindPoint::eCompute,
+        pipeline_layout,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-number">1</span>,
+        &amp;(*descriptor_set),
+        <span class="hljs-number">1</span>,
+        &amp;dynamic_offset
+    );
+
+    <span class="hljs-comment">// Dispatch compute work that might read out of bounds</span>
+    cmd_buffer.dispatch(buffer_size / <span class="hljs-number">64</span> + <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);  <span class="hljs-comment">// Potentially too many workgroups</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_other_robustness_extensions"><a class="anchor" href="#_other_robustness_extensions"></a>Other Robustness Extensions</h3>
+<div class="paragraph">
+<p>While VK_EXT_robustness2 is the focus of this section, there are other extensions that can help improve application robustness:</p>
+</div>
+<div class="sect3">
+<h4 id="_vk_khr_buffer_device_address"><a class="anchor" href="#_vk_khr_buffer_device_address"></a>VK_KHR_buffer_device_address</h4>
+<div class="paragraph">
+<p>This extension allows you to use physical device addresses for buffers, which can be useful for advanced techniques. It includes robustness features for handling invalid addresses (when combined with robust access features like VK_EXT_robustness2 or core robustBufferAccess):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">enable_buffer_device_address</span><span class="hljs-params">(vk::DeviceCreateInfo&amp; device_create_info,
+                                 <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt;&amp; enabled_extensions)</span> </span>{
+    enabled_extensions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+    device_create_info.setPEnabledExtensionNames(enabled_extensions);
+
+    <span class="hljs-comment">// Enable Buffer Device Address features</span>
+    vk::PhysicalDeviceBufferDeviceAddressFeatures buffer_device_address_features{};
+    buffer_device_address_features.setBufferDeviceAddress(VK_TRUE);
+    buffer_device_address_features.setBufferDeviceAddressCaptureReplay(VK_TRUE);
+
+    <span class="hljs-comment">// Optionally chain robustness features to ensure invalid addresses read as zero and writes are discarded</span>
+    <span class="hljs-comment">// (If you've already enabled VK_EXT_robustness2 elsewhere, this is not required here.)</span>
+    vk::PhysicalDeviceRobustness2FeaturesEXT robustness2_features{};
+    robustness2_features.setRobustBufferAccess2(VK_TRUE);
+    robustness2_features.setRobustImageAccess2(VK_TRUE);
+    robustness2_features.setNullDescriptor(VK_TRUE);
+
+    <span class="hljs-comment">// Chain features: robustness2 -&gt; BDA -&gt; existing pNext</span>
+    robustness2_features.pNext = &amp;buffer_device_address_features;
+    buffer_device_address_features.pNext = device_create_info.pNext;
+    device_create_info.pNext = &amp;robustness2_features;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_vk_ext_descriptor_indexing"><a class="anchor" href="#_vk_ext_descriptor_indexing"></a>VK_EXT_descriptor_indexing</h4>
+<div class="paragraph">
+<p>This extension allows for more flexible descriptor indexing, including robustness-related capabilities such as tolerating out-of-bounds indices (reads become zero when robust access is enabled), partially bound descriptor sets, and update-after-bind. To actually make use of these behaviors you need to enable both device features and descriptor set layout binding flags:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">enable_descriptor_indexing</span><span class="hljs-params">(vk::DeviceCreateInfo&amp; device_create_info,
+                               <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt;&amp; enabled_extensions)</span> </span>{
+    enabled_extensions.push_back(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME);
+    device_create_info.setPEnabledExtensionNames(enabled_extensions);
+
+    vk::PhysicalDeviceDescriptorIndexingFeatures indexing_features{};
+    <span class="hljs-comment">// Shader indexing capabilities (commonly needed alongside robustness)</span>
+    indexing_features.setShaderSampledImageArrayNonUniformIndexing(VK_TRUE);
+    indexing_features.setShaderStorageBufferArrayNonUniformIndexing(VK_TRUE);
+
+    <span class="hljs-comment">// Robustness-enabling behaviors</span>
+    indexing_features.setRuntimeDescriptorArray(VK_TRUE);
+    indexing_features.setDescriptorBindingPartiallyBound(VK_TRUE);
+    indexing_features.setDescriptorBindingSampledImageUpdateAfterBind(VK_TRUE);
+    indexing_features.setDescriptorBindingStorageBufferUpdateAfterBind(VK_TRUE);
+    indexing_features.setDescriptorBindingUpdateUnusedWhilePending(VK_TRUE);
+
+    <span class="hljs-comment">// Add to the pNext chain (can be chained together with VK_EXT_robustness2)</span>
+    indexing_features.pNext = device_create_info.pNext;
+    device_create_info.pNext = &amp;indexing_features;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For descriptor arrays, you must also specify binding flags at layout creation time:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Example: descriptor set layout with a runtime-sized array that can be partially bound</span>
+vk::DescriptorSetLayoutBinding binding{};
+binding.binding = <span class="hljs-number">0</span>;
+binding.descriptorType = vk::DescriptorType::eCombinedImageSampler;
+binding.descriptorCount = <span class="hljs-number">128</span>; <span class="hljs-comment">// example array size; for true runtime arrays also enable variable descriptor counts</span>
+binding.stageFlags = vk::ShaderStageFlagBits::eFragment;
+
+vk::DescriptorBindingFlags binding_flags =
+    vk::DescriptorBindingFlagBits::ePartiallyBound |
+    vk::DescriptorBindingFlagBits::eUpdateAfterBind;
+
+vk::DescriptorSetLayoutBindingFlagsCreateInfo flags_ci{};
+flags_ci.setBindingCount(<span class="hljs-number">1</span>);
+flags_ci.setPBindingFlags(&amp;binding_flags);
+
+vk::DescriptorSetLayoutCreateInfo dsl_ci{};
+dsl_ci.setPBindings(&amp;binding);
+dsl_ci.setBindingCount(<span class="hljs-number">1</span>);
+<span class="hljs-comment">// Required when using update-after-bind flags</span>
+<span class="hljs-comment">// (some descriptor types require pool and layout flags to match update-after-bind usage)</span>
+dsl_ci.flags |= vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool;
+
+dsl_ci.pNext = &amp;flags_ci;
+
+vk::raii::DescriptorSetLayout set_layout{device, dsl_ci};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you need truly variable-length descriptor arrays at runtime, also enable variable descriptor counts and use the corresponding allocate info:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-comment">// Enable the device feature</span>
+<span class="hljs-comment">// indexing_features.setDescriptorBindingVariableDescriptorCount(VK_TRUE); // do this where features are enabled</span>
+
+<span class="hljs-keyword">uint32_t</span> max_descriptors_for_set0 = <span class="hljs-number">1024</span>; <span class="hljs-comment">// requested at allocation time</span>
+
+vk::DescriptorSetVariableDescriptorCountAllocateInfo variable_counts_info{};
+variable_counts_info.setDescriptorSetCount(<span class="hljs-number">1</span>);
+variable_counts_info.setPDescriptorCounts(&amp;max_descriptors_for_set0);
+
+vk::DescriptorSetAllocateInfo alloc_info{};
+alloc_info.setDescriptorPool(descriptor_pool);
+alloc_info.setDescriptorSetCount(<span class="hljs-number">1</span>);
+alloc_info.setPSetLayouts(&amp;*set_layout);
+alloc_info.pNext = &amp;variable_counts_info;
+
+<span class="hljs-keyword">auto</span> descriptor_sets = vk::raii::DescriptorSets{device, alloc_info};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note: With VK_EXT_robustness2’s nullDescriptor = VK_TRUE and descriptor indexing’s partially-bound behavior, unbound array elements will read as zero rather than invoking undefined behavior.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_combining_robustness_extensions_with_debugging_tools"><a class="anchor" href="#_combining_robustness_extensions_with_debugging_tools"></a>Combining Robustness Extensions with Debugging Tools</h3>
+<div class="paragraph">
+<p>For maximum effectiveness, combine robustness extensions with the debugging tools we discussed in previous sections:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RobustVulkanApplication</span> {</span>
+<span class="hljs-keyword">public</span>:
+    RobustVulkanApplication() {
+        initialize_vulkan();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">run</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Main application loop</span>
+        <span class="hljs-keyword">while</span> (!should_close()) {
+            <span class="hljs-keyword">try</span> {
+                update();
+                render();
+            } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> vk::SystemError&amp; e) {
+                <span class="hljs-comment">// Handle recoverable Vulkan errors</span>
+                <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Vulkan error: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+                <span class="hljs-comment">// Attempt recovery</span>
+                <span class="hljs-keyword">if</span> (!recover_from_error()) {
+                    <span class="hljs-keyword">break</span>;
+                }
+            }
+        }
+
+        cleanup();
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initialize_vulkan</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Create instance with validation layers in debug builds</span>
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _DEBUG</span>
+        enable_validation_layers = <span class="hljs-literal">true</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+        enable_validation_layers = <span class="hljs-literal">false</span>;
+        <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+        instance = create_instance();
+
+        <span class="hljs-comment">// Set up debug messenger if validation is enabled</span>
+        <span class="hljs-keyword">if</span> (enable_validation_layers) {
+            debug_messenger = create_debug_messenger(instance);
+        }
+
+        <span class="hljs-comment">// Select physical device</span>
+        physical_device = select_physical_device(instance);
+
+        <span class="hljs-comment">// Check for robustness support</span>
+        has_robustness2 = check_robustness2_support(physical_device);
+
+        <span class="hljs-comment">// Create logical device with robustness if available</span>
+        device = create_device(physical_device);
+
+        <span class="hljs-comment">// Initialize other Vulkan resources</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    vk::<span class="hljs-function">raii::Device <span class="hljs-title">create_device</span><span class="hljs-params">(vk::raii::PhysicalDevice&amp; physical_device)</span> </span>{
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; extensions;
+        <span class="hljs-comment">// Add required extensions</span>
+
+        vk::DeviceCreateInfo create_info{};
+        <span class="hljs-comment">// Set up queues, etc.</span>
+
+        <span class="hljs-comment">// Enable robustness if available</span>
+        <span class="hljs-keyword">if</span> (has_robustness2) {
+            enable_robustness2(create_info, extensions);
+        }
+
+        <span class="hljs-comment">// Enable other robustness-related extensions</span>
+        enable_buffer_device_address(create_info, extensions);
+        enable_descriptor_indexing(create_info, extensions);
+
+        <span class="hljs-keyword">return</span> vk::raii::Device(physical_device, create_info);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">recover_from_error</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Attempt to recover from errors</span>
+        <span class="hljs-comment">// This might involve recreating swapchain, command buffers, etc.</span>
+        <span class="hljs-keyword">try</span> {
+            <span class="hljs-comment">// Reset command buffers</span>
+            <span class="hljs-comment">// Recreate swapchain if needed</span>
+            <span class="hljs-comment">// ...</span>
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to recover: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+    }
+
+    <span class="hljs-comment">// Vulkan objects</span>
+    vk::raii::Context context;
+    vk::raii::Instance instance{<span class="hljs-literal">nullptr</span>};
+    vk::raii::DebugUtilsMessengerEXT debug_messenger{<span class="hljs-literal">nullptr</span>};
+    vk::raii::PhysicalDevice physical_device{<span class="hljs-literal">nullptr</span>};
+    vk::raii::Device device{<span class="hljs-literal">nullptr</span>};
+
+    <span class="hljs-comment">// Flags</span>
+    <span class="hljs-keyword">bool</span> enable_validation_layers = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">bool</span> has_robustness2 = <span class="hljs-literal">false</span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_best_practices_for_using_robustness_extensions"><a class="anchor" href="#_best_practices_for_using_robustness_extensions"></a>Best Practices for Using Robustness Extensions</h3>
+<div class="paragraph">
+<p>To make the most of robustness extensions:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Check for Support</strong>: Always check if the extension is supported before trying to use it</p>
+</li>
+<li>
+<p><strong>Fallback Behavior</strong>: Implement fallback behavior for devices that don’t support the extensions</p>
+</li>
+<li>
+<p><strong>Performance Testing</strong>: Measure the performance impact of enabling robustness features</p>
+</li>
+<li>
+<p><strong>Combine with Validation</strong>: Use validation layers during development to catch issues early</p>
+</li>
+<li>
+<p><strong>Don’t Rely on Robustness</strong>: Fix the underlying issues rather than relying on robustness extensions to mask them</p>
+</li>
+<li>
+<p><strong>Document Usage</strong>: Clearly document which extensions your application requires and why</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>Vulkan robustness extensions, particularly VK_EXT_robustness2, provide valuable tools for making your application more resilient to undefined behavior. By combining these extensions with proper error handling, validation layers, and debugging tools, you can create a more stable and reliable Vulkan application.</p>
+</div>
+<div class="paragraph">
+<p>In the next and final section, we’ll summarize what we’ve learned about tooling for Vulkan applications and discuss how to apply these techniques in your own projects.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_crash_minidump.html" class="xref page">Previous: Crash Handling and Minidumps</a> | <a href="06_packaging_and_distribution.html" class="xref page">Next: Packaging and Distribution</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

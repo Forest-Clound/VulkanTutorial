@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lighting Models :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Lighting Models</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_understanding_light_surface_interaction">Understanding Light-Surface Interaction</a><ul><li data-level="2"><a href="#_types_of_reflection">Types of Reflection</a></li></ul></li><li data-level="1"><a href="#_the_evolution_of_lighting_models">The Evolution of Lighting Models</a><ul><li data-level="2"><a href="#_early_lighting_models">Early Lighting Models</a></li><li data-level="2"><a href="#_advanced_lighting_models">Advanced Lighting Models</a></li></ul></li><li data-level="1"><a href="#_lighting_models_in_gltf">Lighting Models in glTF</a></li><li data-level="1"><a href="#_light_types">Light Types</a></li><li data-level="1"><a href="#_advanced_lighting_techniques">Advanced Lighting Techniques</a><ul><li data-level="2"><a href="#_global_illumination">Global Illumination</a></li><li data-level="2"><a href="#_subsurface_scattering">Subsurface Scattering</a></li><li data-level="2"><a href="#_ambient_occlusion">Ambient Occlusion</a></li></ul></li><li data-level="1"><a href="#_choosing_the_right_lighting_model">Choosing the Right Lighting Model</a></li><li data-level="1"><a href="#_further_reading">Further Reading</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ll explore various lighting models used in computer graphics, with a focus on understanding the concepts rather than implementation details. We’ll discuss how different lighting models simulate the interaction of light with surfaces, their advantages and limitations, and when to use each approach.</p>
+</div>
+<div class="paragraph">
+<p>In this chapter, we’ll introduce Physically Based Rendering (PBR) and other lighting models. The concepts we cover here will be applied in later chapters, such as the Loading_Models chapter where we’ll use glTF, which uses PBR with the metallic-roughness workflow for its material system. By understanding the theory behind different lighting models, including PBR, we can better leverage the material properties provided by glTF models and extend our rendering capabilities.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_light_surface_interaction"><a class="anchor" href="#_understanding_light_surface_interaction"></a>Understanding Light-Surface Interaction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into specific lighting models, it’s important to understand how light interacts with surfaces in the real world:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Reflection</strong>: Light bounces off the surface</p>
+</li>
+<li>
+<p><strong>Absorption</strong>: Light is absorbed by the surface and converted to heat</p>
+</li>
+<li>
+<p><strong>Transmission</strong>: Light passes through the surface (for transparent materials)</p>
+</li>
+<li>
+<p><strong>Scattering</strong>: Light is scattered in various directions within the material</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The way these interactions occur depends on the material properties and the characteristics of the light.</p>
+</div>
+<div class="sect2">
+<h3 id="_types_of_reflection"><a class="anchor" href="#_types_of_reflection"></a>Types of Reflection</h3>
+<div class="paragraph">
+<p>There are two main types of reflection:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Diffuse Reflection</strong>: Light is scattered in many directions, creating a matte appearance</p>
+</li>
+<li>
+<p><strong>Specular Reflection</strong>: Light is reflected in a specific direction, creating highlights</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Most real-world materials exhibit a combination of diffuse and specular reflection.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_evolution_of_lighting_models"><a class="anchor" href="#_the_evolution_of_lighting_models"></a>The Evolution of Lighting Models</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Lighting models in computer graphics have evolved significantly over time, each with their own approach to simulating light-surface interactions:</p>
+</div>
+<div class="sect2">
+<h3 id="_early_lighting_models"><a class="anchor" href="#_early_lighting_models"></a>Early Lighting Models</h3>
+<div class="sect3">
+<h4 id="_flat_shading"><a class="anchor" href="#_flat_shading"></a>Flat Shading</h4>
+<div class="paragraph">
+<p>The simplest lighting model, where each polygon is assigned a single color based on its normal and the light direction. This creates a faceted appearance with visible polygon edges.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: Very fast to compute</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: Unrealistic appearance, visible polygon edges</p>
+</li>
+<li>
+<p><strong>When to use</strong>: For very low-power devices or stylized rendering</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_gouraud_shading"><a class="anchor" href="#_gouraud_shading"></a>Gouraud Shading</h4>
+<div class="paragraph">
+<p>An improvement over flat shading, where lighting is <strong>calculated once per vertex</strong> and then interpolated across the polygon. This per-vertex approach is significantly faster than per-pixel calculations, but means specular highlights that should appear in the middle of a polygon can be missed entirely since they’re not present at any vertex.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: Smoother appearance than flat shading, still relatively fast</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: Cannot accurately represent specular highlights due to vertex-level calculation</p>
+</li>
+<li>
+<p><strong>When to use</strong>: For low-power devices where Phong shading is too expensive</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_phong_lighting_model"><a class="anchor" href="#_phong_lighting_model"></a>Phong Lighting Model</h4>
+<div class="paragraph">
+<p>One of the most widely used traditional lighting models, developed by Bui Tuong Phong in 1975. When used with <strong>per-pixel shading</strong> (Phong Shading), normals are interpolated across the polygon and lighting is calculated for every pixel, providing much more accurate specular highlights than Gouraud’s per-vertex approach. The model calculates lighting using three components:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Ambient</strong>: A constant light level to simulate indirect lighting</p>
+</li>
+<li>
+<p><strong>Diffuse</strong>: Light scattered in all directions (using Lambert’s cosine law)</p>
+</li>
+<li>
+<p><strong>Specular</strong>: Shiny highlights (using a power function of the reflection vector and view vector)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Characteristics:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: Reasonably realistic for many materials, intuitive parameters, accurate specular highlights with per-pixel shading</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: Not physically accurate, can look artificial under certain lighting conditions</p>
+</li>
+<li>
+<p><strong>When to use</strong>: For simple real-time applications where PBR is too expensive</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For more information on the Phong lighting model, see the <a href="https://en.wikipedia.org/wiki/Phong_reflection_model">Wikipedia article</a>.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_blinn_phong_model"><a class="anchor" href="#_blinn_phong_model"></a>Blinn-Phong Model</h4>
+<div class="paragraph">
+<p>A modification of the Phong model by Jim Blinn that uses the halfway vector between the light and view directions instead of the reflection vector, making it more efficient to compute.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: Faster than Phong, similar visual results</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: Still not physically accurate</p>
+</li>
+<li>
+<p><strong>When to use</strong>: As a more efficient alternative to Phong</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Learn more about Blinn-Phong in this <a href="https://en.wikipedia.org/wiki/Blinn%E2%80%93Phong_reflection_model">Wikipedia article</a> or this <a href="https://developer.nvidia.com/gpugems/gpugems/part-i-natural-effects/chapter-5-implementing-improved-perlin-noise">GPU Gems chapter</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_lighting_models"><a class="anchor" href="#_advanced_lighting_models"></a>Advanced Lighting Models</h3>
+<div class="sect3">
+<h4 id="_cook_torrance_model"><a class="anchor" href="#_cook_torrance_model"></a>Cook-Torrance Model</h4>
+<div class="paragraph">
+<p>A more physically-based model developed by Robert Cook and Kenneth Torrance in 1982. It uses microfacet theory to model surface roughness and includes a more accurate specular term.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: More physically accurate than Phong or Blinn-Phong</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: More complex to implement and compute</p>
+</li>
+<li>
+<p><strong>When to use</strong>: When you need more realistic materials but full PBR is too expensive</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For more details, see the original <a href="https://graphics.pixar.com/library/ReflectanceModel/paper.pdf">Cook-Torrance paper</a>.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_oren_nayar_model"><a class="anchor" href="#_oren_nayar_model"></a>Oren-Nayar Model</h4>
+<div class="paragraph">
+<p>An extension of the Lambertian diffuse model that accounts for microfacet roughness in diffuse reflection, making it more suitable for rough surfaces like cloth, concrete, or sand.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: More realistic diffuse reflection for rough surfaces</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: More expensive than Lambertian diffuse</p>
+</li>
+<li>
+<p><strong>When to use</strong>: For materials where diffuse roughness is important</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Learn more in the original <a href="https://www1.cs.columbia.edu/CAVE/publications/pdfs/Oren_SIGGRAPH94.pdf">Oren-Nayar paper</a>.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_physically_based_rendering_pbr"><a class="anchor" href="#_physically_based_rendering_pbr"></a>Physically Based Rendering (PBR)</h4>
+<div class="paragraph">
+<p>PBR represents one of the most significant advancements in real-time graphics over the past decade. Unlike earlier ad-hoc shading models, PBR aims to simulate how light interacts with surfaces based on the principles of physics.</p>
+</div>
+<div class="paragraph">
+<p>The key principles of PBR include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Energy Conservation</strong>: A surface cannot reflect more light than it receives</p>
+</li>
+<li>
+<p><strong>Microfacet Theory</strong>: Surfaces are modeled as collections of tiny mirrors with varying orientations</p>
+</li>
+<li>
+<p><strong>Fresnel Effect</strong>: Reflectivity changes with viewing angle</p>
+</li>
+<li>
+<p><strong>Metallic-Roughness Workflow</strong>: Materials are defined by their base color, metalness, and roughness</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Considerations for using PBR:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Advantages</strong>: Realistic results that remain consistent across different lighting conditions, intuitive parameters for artists</p>
+</li>
+<li>
+<p><strong>Disadvantages</strong>: More complex and computationally expensive</p>
+</li>
+<li>
+<p><strong>When to use</strong>: For modern games and applications where realism is important</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For comprehensive information on PBR, see the <a href="https://www.pbr-book.org/">Physically Based Rendering book</a>.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/PBR_ray_shadows.png" alt="PBR materials with ray-traced shadows - demonstrating metallic surfaces" width="roughness variation" height="and realistic shadow rendering">
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_lighting_models_in_gltf"><a class="anchor" href="#_lighting_models_in_gltf"></a>Lighting Models in glTF</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The glTF format uses PBR with the metallic-roughness workflow, which defines materials using these primary parameters:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Base Color</strong>: The albedo or diffuse color of the surface</p>
+</li>
+<li>
+<p><strong>Metallic</strong>: How "metal-like" the surface is (0.0 = non-metal, 1.0 = metal)</p>
+</li>
+<li>
+<p><strong>Roughness</strong>: How smooth or rough the surface is (0.0 = mirror-like, 1.0 = rough)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This workflow is intuitive for artists and efficient for real-time rendering. The glTF specification provides a standardized way to define PBR materials that can be used across different rendering engines.</p>
+</div>
+<div class="paragraph">
+<p>For more information on the glTF PBR implementation, see the <a href="https://github.com/KhronosGroup/glTF/tree/master/specification/2.0#materials">glTF 2.0 specification</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_light_types"><a class="anchor" href="#_light_types"></a>Light Types</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Different lighting models can work with various types of light sources:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Point Lights</strong>: Light emanates in all directions from a single point.</p>
+</li>
+<li>
+<p><strong>Directional Lights</strong>: Light rays are parallel, as if coming from a very distant source (like the sun).</p>
+</li>
+<li>
+<p><strong>Spot Lights</strong>: Light is emitted in a cone shape from a point.</p>
+</li>
+<li>
+<p><strong>Area Lights</strong>: Light is emitted from a surface area.</p>
+</li>
+<li>
+<p><strong>Image-Based Lighting (IBL)</strong>: Light is derived from an environment map, simulating global illumination.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Each type of light requires specific calculations for the light direction, attenuation, and other properties.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_lighting_techniques"><a class="anchor" href="#_advanced_lighting_techniques"></a>Advanced Lighting Techniques</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Beyond basic lighting models, there are several advanced techniques that can enhance the realism of your rendering:</p>
+</div>
+<div class="sect2">
+<h3 id="_global_illumination"><a class="anchor" href="#_global_illumination"></a>Global Illumination</h3>
+<div class="paragraph">
+<p>Global Illumination (GI) simulates how light bounces between surfaces, creating indirect lighting effects. Techniques include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Radiosity</strong>: Calculates diffuse light transfer between surfaces</p>
+</li>
+<li>
+<p><strong>Path Tracing</strong>: Traces light paths through the scene</p>
+</li>
+<li>
+<p><strong>Photon Mapping</strong>: Stores light information in a spatial data structure</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For more information, see this <a href="https://developer.download.nvidia.com/books/HTML/gpugems2/chapters/gpugems2_chapter12.html">GPU Gems chapter on radiosity</a>.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_subsurface_scattering"><a class="anchor" href="#_subsurface_scattering"></a>Subsurface Scattering</h3>
+<div class="paragraph">
+<p>Subsurface Scattering (SSS) simulates how light penetrates and scatters within translucent materials like skin, wax, or marble.</p>
+</div>
+<div class="paragraph">
+<p>For more information, see this <a href="https://developer.nvidia.com/gpugems/gpugems/part-iii-materials/chapter-16-real-time-approximations-subsurface-scattering">GPU Gems chapter on subsurface scattering</a>.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_ambient_occlusion"><a class="anchor" href="#_ambient_occlusion"></a>Ambient Occlusion</h3>
+<div class="paragraph">
+<p>Ambient Occlusion (AO) approximates how much ambient light a surface point would receive, darkening corners and crevices.</p>
+</div>
+<div class="paragraph">
+<p>For more information, see this <a href="https://developer.download.nvidia.com/books/HTML/gpugems/gpugems_ch17.html">GPU Gems chapter on ambient occlusion</a>.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_the_right_lighting_model"><a class="anchor" href="#_choosing_the_right_lighting_model"></a>Choosing the Right Lighting Model</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When deciding which lighting model to use for your application, consider:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Hardware Constraints</strong>: More complex models require more processing power</p>
+</li>
+<li>
+<p><strong>Visual Requirements</strong>: How realistic do your materials need to look?</p>
+</li>
+<li>
+<p><strong>Artist Workflow</strong>: Some models are more intuitive for artists to work with</p>
+</li>
+<li>
+<p><strong>Consistency</strong>: PBR provides more consistent results across different lighting conditions</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>For our engine, we’ll leverage the PBR implementation from the glTF format, as it provides a good balance of realism, performance, and artist-friendly parameters.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_further_reading"><a class="anchor" href="#_further_reading"></a>Further Reading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To deepen your understanding of lighting models, here are some valuable resources:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="https://www.pbr-book.org/">Physically Based Rendering: From Theory to Implementation</a> - The definitive book on PBR</p>
+</li>
+<li>
+<p><a href="https://learnopengl.com/PBR/Theory">LearnOpenGL PBR Tutorial</a> - An accessible introduction to PBR concepts</p>
+</li>
+<li>
+<p><a href="https://google.github.io/filament/Filament.html">Filament Material System</a> - Google’s real-time PBR rendering engine documentation</p>
+</li>
+<li>
+<p><a href="https://github.com/KhronosGroup/glTF/tree/master/specification/2.0#materials">glTF 2.0 Material Specification</a> - Details on how PBR is implemented in glTF</p>
+</li>
+<li>
+<p><a href="https://developer.nvidia.com/gpugems/gpugems/part-iii-materials">GPU Gems: Materials</a> - Collection of articles on advanced material rendering</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore how to use push constants to efficiently pass material properties to our shaders.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_push_constants.html" class="xref page">Next: Push Constants</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

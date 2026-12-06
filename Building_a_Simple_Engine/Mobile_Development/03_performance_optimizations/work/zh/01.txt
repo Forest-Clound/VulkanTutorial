@@ -1,0 +1,151 @@
+# Building_a_Simple_Engine/Mobile_Development/03_performance_optimizations 译文 1/2（b001–b054）
+
+@@ b001
+移动开发：性能优化
+
+@@ b002
+移动端性能优化
+
+@@ b003
+移动设备的硬件限制与桌面系统差别很大。在这一节里，我们将探讨几项关键的性能优化，它们是在移动平台上取得良好性能所必不可少的。
+
+@@ b004
+本章讨论的是一般性的移动端性能。针对 GPU 采用基于瓦片（TBR）架构而特别需要的实践，参见[渲染方式：基于瓦片的渲染](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/04_rendering_approaches.html)。
+
+@@ b005
+纹理优化
+
+@@ b006
+这里我们只关注移动端特有的决策。至于一般的 Vulkan 图像创建、暂存上传和描述符设置，可以回看引擎系列的较早章节——[资源管理](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/04_resource_management.html)和[渲染管线](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html)，或者 Vulkan 指南（[https://docs.vulkan.org/guide/latest/](https://docs.vulkan.org/guide/latest/)）。
+
+@@ b007
+在图形应用中，纹理往往是最占内存的资源。优化纹理对移动和桌面平台的性能都至关重要。
+
+@@ b008
+高效的纹理格式
+
+@@ b009
+在所有平台上，选择合适的纹理格式都至关重要；不同的只是给定设备/驱动程序原生支持哪些格式：
+
+@@ b010
+**压缩格式**：只要有可能，就使用硬件支持的压缩格式：
+
+@@ b011
+**ASTC**（Adaptive Scalable Texture Compression，自适应可伸缩纹理压缩）：在现代移动 GPU 上得到广泛支持，在桌面上也日益普及；质量与体积之比出色，块尺寸灵活。
+
+@@ b012
+**ETC2/EAC**：OpenGL ES 3.0 要求的格式，大多数 Android 设备都支持；在 Vulkan 实现上也普遍可用。
+
+@@ b013
+**PVRTC**：主要在配备 PowerVR GPU 的 iOS 设备上受支持。
+
+@@ b014
+**BC**（块压缩，Block Compression，又称 DXT/BCn）：在桌面上无处不在；部分移动 GPU 也支持。
+
+@@ b015
+**根据内容和支持情况选择格式**：根据纹理的类型以及设备报告的能力来选择格式：
+
+@@ b016
+高细节内容（法线、粗糙度）：在受支持时优先选用 ASTC 4x4 或 6x6；在桌面上，BC5/BC7 是常见的替代选择。
+
+@@ b017
+反照率（albedo）/基础颜色：在可用时，ASTC 6x6–8x8 效果良好；在桌面上，BC1/BC7 是典型选择。
+
+@@ b018
+单通道数据：在可用时考虑 R8 或压缩的单通道替代格式。
+
+@@ b019
+这条建议并不只针对移动端：块压缩在所有平台上都能减少内存占用和带宽消耗。移动开发这一章之所以强调它，是因为在手机/平板上带宽和功耗的约束更紧。在桌面上，同样的收益照样成立；主要差别在于哪些格式是普遍可用的（例如桌面上是 BC，许多移动设备上是 ASTC/ETC2）。
+
+@@ b020
+下面看看在 Vulkan 中如何检查并使用压缩格式：
+
+@@ b022
+内存优化
+
+@@ b023
+内存在所有平台上都是宝贵的资源。在移动端，由于带宽、功耗和散热预算更紧，内存往往对性能更加关键。下面是一些关键优化：
+
+@@ b024
+尽量减少内存分配
+
+@@ b025
+**池化分配**：使用内存池来减少频繁分配和释放带来的开销。
+
+@@ b026
+**从更大的块中子分配**：不要创建许多小的 Vulkan 内存分配，而是分配更大的块，再从中子分配：
+
+@@ b028
+减少带宽占用
+
+@@ b029
+**尽量减少状态切换**：按材质给绘制调用分组，以减少状态切换。
+
+@@ b030
+**使用更小的数据类型**：在合适的地方使用 16 位索引和半精度浮点数。
+
+@@ b031
+**优化顶点格式**：使用紧凑打包的顶点格式来减少内存带宽：
+
+@@ b033
+如果你的目标是基于瓦片的 GPU（TBR），附件的加载/存储行为和瓦片刷写会对带宽产生很大影响。具体指引参见[渲染方式](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/04_rendering_approaches.html)——“Tiler 上的附件加载/存储操作”和“Tiler 上的管线化：子通道依赖与 BY_REGION”两节。
+
+@@ b034
+绘制调用优化
+
+@@ b035
+移动 GPU 对绘制调用开销特别敏感：
+
+@@ b036
+**实例化**：对重复出现的物体，使用实例化来减少绘制调用。
+
+@@ b037
+**合批**：尽可能把多个物体合并成一个网格。
+
+@@ b038
+**细节层次（LOD）**：实现 LOD 系统，降低远处物体的几何复杂度。
+
+@@ b039
+在基于瓦片的 GPU 上，降低 CPU 开销固然重要，但通过合理的管线化和子通道让工作与数据保持在片上，往往能带来更大的收益。参见[渲染方式](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/04_rendering_approaches.html)——“Tiler 上的管线化：子通道依赖与 BY_REGION”给出了屏障/子通道模式，“Tiler 上的附件加载/存储操作”给出了避免外部内存流量的 loadOp/storeOp 指引。
+
+@@ b040
+厂商特定的优化
+
+@@ b041
+不同的移动 GPU 厂商有各自特定的架构，可能受益于有针对性的优化。
+
+@@ b042
+特定厂商的 GPU 优化
+
+@@ b043
+不同的移动 GPU 厂商有各自特定的架构，能受益于有针对性的优化：
+
+@@ b044
+**内存管理**：许多移动 SoC 采用统一内存架构（unified memory architecture）：
+
+@@ b045
+尽可能使用 `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT` 内存
+
+@@ b046
+利用统一内存架构中快速的 CPU-GPU 内存传输
+
+@@ b047
+**纹理压缩**：不同设备支持不同的纹理压缩格式：
+
+@@ b049
+**性能监控**：大多数厂商都提供性能监控工具，可以帮助识别其硬件特有的瓶颈。
+
+@@ b050
+移动端性能的最佳实践
+
+@@ b051
+**在目标设备上做性能分析**：移动设备的性能特征差异很大。要在来自不同制造商、采用不同 GPU 架构的一系列硬件上测试。
+
+@@ b052
+**监控温度**：移动设备发热时会降低性能。设计你的引擎时要能适应热节流（thermal throttling）。
+
+@@ b053
+**平衡画质与性能**：提供图形设置，让用户能够根据设备能力在画质和性能之间取得平衡。
+
+@@ b054
+**实现自适应分辨率**：根据性能指标动态调整渲染分辨率。

@@ -1,0 +1,77 @@
+b001 h1       L10    | Scene Understanding: Leveraging Vulkan in the XR Pipeline
+b002 p        L12    | In the previous chapters, we focused on "Flat" imagery or embedded sensors. But some of the most exciting applications for Vulkan ML live in **Extended Reality (XR)**. While modern OpenXR runtimes (like those from Meta, Apple, or Magic Leap) provide excellent "built-in" scene understanding—finding floors, walls, and hands automatically—they often leave the developer wanting more.
+b003 p        L14    | This is a **Bonus Exploration**. We aren’t here to teach you how to initialize OpenXR; we assume you already know your way around an `XrSession`. Instead, we are going to look at the unique ways Vulkan can help an OpenXR developer handle custom ML inference—tasks the runtime doesn’t provide, like identifying specific objects, protecting user privacy, or processing raw stereo feeds with ultra-low latency.
+b004 h2       L16    | The XR Pressure Cooker: 90Hz ML
+b005 p        L18    | In a standard embedded app, a 50ms inference delay is a "slight lag." In an XR headset running at 90 FPS, a 50ms delay is **4.5 frames of history**. If you use that "old" data to draw an overlay, it will float behind the real world as the user moves their head, causing instant nausea.
+b006 p        L20    | To leverage Vulkan effectively in XR, we must move beyond the "Stop-and-Wait" model and embrace a pipeline that coordinates the **OpenXR Compositor**, the **Vulkan Compute Queue**, and the **Graphics Renderer**.
+b007 h2       L22    | The High-Frequency Handshake
+b008 p        L24    | OpenXR handles the "Hardware Access," but it delegates the "Drawing" to Vulkan. When performing custom ML, we must perform a "Three-Way Handshake" between the OpenXR Passthrough, our ML Engine, and the Main Renderer.
+b009 h3       L26    | The Graphics Handshake
+b010 p        L28    | To share textures between OpenXR and Vulkan, you must enable the [`XR_KHR_vulkan_enable2`](https://registry.khronos.org/OpenXR/specs/1.0/html/xrspec.html#XR_KHR_vulkan_enable2) extension. This extension requires you to create your Vulkan Instance and Device using specific flags requested by the OpenXR runtime.
+b011 code cpp      L31    (19 lines, kept as is)
+b012 h3       L52    | Synchronizing with Timeline Semaphores
+b013 p        L54    | The biggest challenge in XR ML is synchronization. We want the GPU to be busy with the ML job while the CPU is already preparing the next frame’s geometry. We use **Vulkan Timeline Semaphores** to bridge the gap between the OpenXR frame cycle and our inference engine.
+b014 p        L56    | Because OpenXR uses its own internal queue for compositing, we must ensure our ML result is finished before the compositor attempts to use our final rendered frame.
+b015 code cpp      L59    (37 lines, kept as is)
+b016 p        L98    | By using this asynchronous submission, the ML "Thinking Time" is hidden. The result of the ML will be used in the **next** frame (or the one after), and we will use Vulkan math to compensate for the movement.
+b017 h3       L100   | Asynchronous Resource Ownership
+b018 p        L102   | A critical nuance in the XR-Vulkan integration is that you do not "own" the swapchain images. The OpenXR runtime owns them and merely "loans" them to you.
+b019 li       L104   | **Acquisition**: `xrAcquireSwapchainImage` provides a `VkImage` handle. You cannot use this image until `xrWaitSwapchainImage` returns successfully.
+b020 li       L105   | **ML Integration**: If you want to use this image as a source for your ML Compute shader, you must ensure the shader finishes before you call `xrReleaseSwapchainImage`. If you fail to do this, the XR compositor might display a partially-processed texture, causing "Screen Tearing" in the user’s peripheral vision.
+b021 h2       L107   | Stereo-Aware Preprocessing
+b022 p        L109   | OpenXR provides passthrough as a **Stereo Pair** (Left and Right eyes). If you process these as two separate ML inferences, you double your power draw and latency.
+b023 h3       L111   | Texture Arrays and Batching
+b024 p        L113   | A professional Vulkan XR implementation uses **VkImage Arrays** (Layered Textures). We configure our ML preprocessing shader to process both layers in a single dispatch, creating a "Batched" tensor for ONNX Runtime.
+b025 code glsl     L116   (36 lines, kept as is)
+b026 p        L154   | This batching allows ONNX Runtime to use **Subgroup Wavefronts** more effectively, often resulting in a 30% speedup compared to two sequential mono inferences.
+b027 h3       L156   | Multi-View Extensions
+b028 p        L158   | On some hardware (like the Meta Quest), you can use `VK_KHR_multiview`. This allows your fragment shaders to render to both eyes simultaneously using `gl_ViewIndex`. While this is great for rendering, for ML preprocessing, the `sampler2DArray` approach shown above is usually more portable and efficient for tensor creation.
+b029 h3       L160   | Buffer Topologies: Layered vs. Side-by-Side
+b030 p        L162   | Depending on the XR runtime (SteamVR vs. Meta Quest), passthrough might be delivered in two formats:
+b031 li       L164   | **Layered (Recommended)**: A `VkImage` with `arrayLayers = 2`. This is most efficient for Vulkan because you can use `sampler2DArray` or Multi-view extensions.
+b032 li       L165   | **Side-by-Side (SBS)**: A single wide texture (e.g., 3840x1080) where the left half is the left eye.
+b033 p        L167   | If your target uses SBS, your preprocessing shader must "Split" the image by adjusting the UV coordinates:
+b034 code glsl     L170   (3 lines, kept as is)
+b035 h2       L175   | Task: Filling the Runtime Gaps (Privacy Masking)
+b036 p        L177   | OpenXR runtimes give you "Planes," but they don’t give you "Context." A common requirement for enterprise XR is **Privacy Masking**—identifying computer screens or whiteboards in the real world and blurring them out in the user’s view to prevent data leakage.
+b037 h3       L179   | Asynchronous Hand-off: Acquiring Passthrough
+b038 p        L181   | In XR, the passthrough image is owned by the system compositor. We "Borrow" it for a few milliseconds. To prevent the ML from stalling the UI, we must use a **Fence Handshake**.
+b039 code cpp      L184   (19 lines, kept as is)
+b040 h3       L205   | Semantic Masking with Vulkan
+b041 p        L207   | We use a lightweight Semantic Segmentation model (e.g., a MobileNetV2-UNet). The output is a "Privacy Mask" (1.0 = Sensitive, 0.0 = Safe).
+b042 li       L209   | **ML Inference**: Runs asynchronously on the passthrough feed, identifying "Screen" pixels.
+b043 li       L210   | **Vulkan Post-Processing**: We use the mask to drive a variable-rate blur kernel.
+b044 code glsl     L213   (22 lines, kept as is)
+b045 h2       L237   | Compensating for "Thinking Time": The Pose Reprojection
+b046 p        L239   | Because ML takes time (e.g., 30ms), the "Privacy Mask" we just generated is technically for where the user’s head **was** 30ms ago. If we apply it directly, the blur will "drift" or "ghost" as the user turns their head.
+b047 h3       L241   | The Homography Warp
+b048 p        L243   | We use Vulkan to perform a [**Homography Warp**](https://en.wikipedia.org/wiki/Homography_%28computer_vision%29) on the ML result. By comparing the `XrPosef` from the moment of capture `⟦P_{old}⟧` to the predicted display pose `⟦P_{new}⟧` , we can calculate a transformation matrix `⟦M⟧` that aligns the old mask with the new view.
+b049 h4       L245   | The Math of the Warp
+b050 p        L247   | The homography matrix `⟦H⟧` for a rotation `⟦R⟧` and translation `⟦\vec{t}⟧` relative to a plane with normal `⟦\vec{n}⟧` at distance `⟦d⟧` is:
+b051 p        L249   | `⟦H = K \cdot (R + \frac{\vec{t} \cdot \vec{n}^T}{d}) \cdot K^{-1}⟧`
+b052 p        L251   | For simple rotational movement (most common source of nausea), we can simplify this to:
+b053 p        L253   | `⟦H = K \cdot R_{rel} \cdot K^{-1}⟧`
+b054 p        L255   | In our Vulkan fragment shader, we use this matrix to "look back" into the ML mask:
+b055 code glsl     L258   (18 lines, kept as is)
+b056 p        L278   | This "Vulkan Time-Warp" is the secret to making high-latency ML feel like zero-latency scene understanding. It ensures the blur stays perfectly "stuck" to the real-world computer screen even during fast head movements.
+b057 h2       L280   | Custom SLAM: GPU-Accelerated Feature Extraction
+b058 p        L282   | Sometimes the runtime’s tracking isn’t enough—for example, if you need to track a specific industrial marker or a QR code that is moving independently of the room.
+b059 p        L284   | Vulkan can help the OpenXR developer by performing [**ORB Feature Extraction**](https://en.wikipedia.org/wiki/Oriented_FAST_and_rotated_BRIEF) or [**Optical Flow**](https://en.wikipedia.org/wiki/Optical_flow) at 90Hz. This is particularly useful when you need to "Augment" the runtime’s pose with your own object-specific data.
+b060 li       L286   | **Fast Corner Detection**: We use a compute shader to implement the [**FAST (Features from Accelerated Segment Test)**](https://en.wikipedia.org/wiki/Features_from_accelerated_segment_test) algorithm. Each thread looks at a circle of 16 pixels around a candidate point.
+b061 li       L287   | **Descriptor Matching**: Once features are found, we use **Subgroup Matrix Math** (as discussed in the Advanced Topics section) to compare descriptors against a library of known objects.
+b062 li       L288   | **Result**: You get a custom `XrSpace` for your specific object, fully synchronized with the OpenXR world coordinate system.
+b063 code glsl     L291   (18 lines, kept as is)
+b064 h2       L311   | Managing Thermals in the Headset
+b065 p        L313   | XR headsets are thermally fragile. Running a heavy U-Net at 90 FPS will cause the device to throttle within minutes.
+b066 h3       L315   | The Duty Cycle Strategy
+b067 p        L317   | Instead of running ML on every frame, use Vulkan to manage the **Inference Duty Cycle**.
+b068 li       L319   | **Logic**: Run ML on Frame 1, skip Frames 2-5, run on Frame 6.
+b069 li       L320   | **Smoothing**: Use the Homography Warp (Pose Reprojection) to "extrapolate" the ML mask for the skipped frames.
+b070 li       L321   | **Benefit**: You get 90Hz visual updates with only 15Hz ML power draw.
+b071 h2       L323   | Summary: The Vulkan XR Advantage
+b072 p        L325   | By leveraging Vulkan directly in your OpenXR project, you gain three critical capabilities:
+b073 li       L327   | **Asynchronous ML**: Running inference on the Compute queue without stalling the 90Hz compositor.
+b074 li       L328   | **Latency Compensation**: Using Homography Warps to align "old" ML results with "new" head poses.
+b075 li       L329   | **Stereo Efficiency**: Using texture arrays and batching to process both eyes in a single GPU pass.
+b076 p        L331   | This combination allows you to build XR applications that don’t just "show" the world, but deeply "understand" and "modify" it in real-time, going far beyond the basic features provided by the standard runtime.
+b077 p        L333   | [Previous: Complete Example](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/05_complete_example.html) \| [Next: ML Compilers on Embedded Devices](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/07_ml_compiler.html)

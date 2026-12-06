@@ -1,0 +1,93 @@
+b001 h1       L10    | Debugging Vulkan Compute for ML: Taming the Explicit
+b002 p        L12    | You’ve implemented your neural network layers as Vulkan compute shaders. Your application compiles, the validation layers are quiet, and the GPU is definitely doing **something**. But as we discussed in the introduction, ML is the land of silent failures. "It runs" is only the first 10% of the journey.
+b003 p        L14    | Debugging Vulkan compute is a unique skill set. You aren’t just looking for logic errors in your GLSL; you are looking for **orchestration errors**. In this chapter, we’re going to look at the three biggest friction points in Vulkan ML: Synchronization, Descriptor Management, and Workgroup Math.
+b004 h2       L16    | The Relay Race: Understanding Pipeline Barriers
+b005 p        L18    | The single most common bug in Vulkan ML is missing or incorrect synchronization. Neural networks are strictly sequential: Layer `⟦N⟧` must finish writing its output before Layer `⟦N+1⟧` can begin reading it.
+b006 p        L20    | In a high-level framework like PyTorch, this is handled for you. In Vulkan, the GPU is a wild horse—it will try to execute everything at once to maximize throughput unless you explicitly pull the reins.
+b007 h3       L22    | The Barrier Analogy
+b008 p        L24    | Think of your inference pipeline as a **Relay Race**.
+b009 li       L26    | **The Runners**: Your compute shaders (Convolution, ReLU, Pooling).
+b010 li       L27    | **The Baton**: The tensor data in GPU memory.
+b011 p        L29    | If the second runner (ReLU) starts running before the first runner (Convolution) has handed over the baton, they are running with empty hands. In Vulkan terms, this is a **Data Race**. The ReLU shader will read uninitialized memory, stale data from a previous frame, or a partial result that is half-written.
+b012 h3       L31    | Implementing the Handshake
+b013 p        L33    | We use `vkCmdPipelineBarrier` to implement this handshake. A proper barrier between two layers looks like this:
+b014 code cpp      L36    (17 lines, kept as is)
+b015 h3       L55    | Execution vs. Memory Barriers
+b016 p        L57    | This is the part that trips up even experienced graphics programmers.
+b017 li       L59    | **Execution Barrier**: Tells the GPU: "Don’t start the next shader until the previous one is finished."
+b018 li       L60    | **Memory Barrier**: Tells the GPU: "Ensure the data written by the first shader is actually flushed out of the L1/L2 caches and is visible to the next shader."
+b019 p        L62    | In Vulkan, `vkCmdPipelineBarrier` handles **both**. By setting the `srcStage` and `dstStage`, you handle execution. By setting the `srcAccess` and `dstAccess`, you handle memory visibility.
+b020 p        L64    | **The Common Pitfall**: Using `eShaderRead` as the `srcAccessMask`. Remember: the `src` is what you are **finishing**, and the `dst` is what you are **starting**. If you tell Vulkan to wait for a read before starting a read, you haven’t protected your writes!
+b021 h3       L66    | Global Memory Barriers for ML
+b022 p        L68    | In a deep network, you might be tempted to create a `VkBufferMemoryBarrier` for every single transition. While precise, this can lead to "Barrier Bloat" and messy code.
+b023 p        L70    | Professional ML engines often use **Global Memory Barriers**. Instead of specifying a specific buffer, you set the `bufferCount` to 0 and provide a generic `VkMemoryBarrier`.
+b024 code cpp      L73    (9 lines, kept as is)
+b025 p        L84    | While slightly less efficient (the GPU might flush more than it needs to), it is much harder to get wrong. Start with global barriers during debugging, and move to buffer-specific barriers only when you need to squeeze out the last 1% of performance.
+b026 h2       L86    | The Geometry of Parallelism: Workgroup Math
+b027 p        L88    | In the "Building the Inference Engine" chapter, we introduced workgroups. Now, let’s look at the math that causes 90% of "partial render" bugs.
+b028 p        L90    | When you dispatch a compute shader, you define a grid of threads.
+b029 p        L92    | `⟦\text{Total Threads} = \text{Workgroups} \times \text{Local Size}⟧`
+b030 h3       L94    | The "Rounding Up" Problem
+b031 p        L96    | If you have a tensor of width `⟦W = 225⟧` and you use a local workgroup size of `⟦16⟧` , how many workgroups do you need?
+b032 p        L98    | If you do simple integer division:
+b033 p        L100   | `⟦225 / 16 = 14 \text{ (Integer)}⟧`
+b034 p        L102   | `⟦14 \times 16 = 224⟧`
+b035 p        L104   | You just missed the last column of your image! Your network is now "blind" to the rightmost edge of every frame. To fix this, we must always **Round Up**:
+b036 p        L106   | `⟦\text{Workgroups} = \left\lceil \frac{\text{Tensor Dimension}}{\text{Workgroup Size}} \right\rceil = \frac{\text{Tensor Dimension} + \text{Workgroup Size} - 1}{\text{Workgroup Size}}⟧`
+b037 p        L108   | In C++:
+b038 code cpp      L111   (2 lines, kept as is)
+b039 h3       L115   | The "Out of Bounds" Safety Net
+b040 p        L117   | Rounding up creates a new problem: some threads will now be "outside" the tensor. If your shader writes to `data[index]` without checking, you will corrupt adjacent memory or trigger a GPU page fault.
+b041 p        L119   | **Every ML shader must have a boundary check:**
+b042 code glsl     L122   (10 lines, kept as is)
+b043 h2       L134   | Memory Visibility: The Cache Ghost
+b044 p        L136   | Even if your synchronization is perfect, your results might still be wrong due to **Memory Visibility**.
+b045 p        L138   | GPUs have multiple levels of cache (L1, L2). When a shader writes to a buffer, that data might stay in the L2 cache and not be written back to the actual VRAM. If your next layer is executed on a different "Compute Unit" that has its own L1 cache, it might read a "stale" version of the data from VRAM.
+b046 p        L140   | Vulkan’s barriers handle this via **Access Flags**. \* `eShaderWrite` ensures that the L1/L2 caches are **flushed** (pushed to VRAM). \* `eShaderRead` ensures that the L1/L2 caches are **invalidated** (forced to re-read from VRAM).
+b047 p        L142   | **Debugging Tip**: If your results change every time you run the app (non-deterministic), you almost certainly have a visibility bug.
+b048 h2       L144   | Descriptor Set Chaos
+b049 p        L146   | In a deep network like MobileNetV2, you might have 50+ convolution layers. Each one needs its own Weights, Bias, and Activation buffers.
+b050 p        L148   | **The Bug**: Binding "Layer 2" weights while running "Layer 3" compute dispatch. **The Cause**: High-level loops that reuse descriptor set indices.
+b051 code cpp      L151   (6 lines, kept as is)
+b052 p        L159   | Because Vulkan commands are recorded into a buffer and executed later, by the time the GPU actually runs Layer 1, the CPU has already updated `globalSet` to point to Layer 50’s weights!
+b053 p        L161   | **The Solution**:
+b054 li       L163   | **Allocate One Set Per Layer**: The safest approach. If you have 50 layers, create 50 descriptor sets at startup.
+b055 li       L164   | **Use Dynamic Offsets**: Pack all weights for the entire model into one massive `VkBuffer`. When binding, provide an offset. This is highly efficient and recommended for production engines.
+b056 li       L165   | **Use Push Descriptors**: (If supported) Update the descriptors directly in the command stream. This avoids the need for descriptor sets entirely but has limited support on older hardware.
+b057 h2       L167   | The Detective’s Toolkit: RenderDoc for ML
+b058 p        L169   | RenderDoc is the most important tool in your arsenal. It allows you to "freeze time" and look at exactly what the GPU saw at the moment of failure.
+b059 h3       L171   | How to Debug a Broken Layer
+b060 li       L173   | **Capture the Frame**: Run your app in RenderDoc and press `F12` during inference.
+b061 li       L174   | **Find the Dispatch**: Look for `vkCmdDispatch` calls. Use `VK_EXT_debug_utils` to name your layers so you don’t get lost (e.g., "Conv_Layer_5").
+b062 li       L175   | **Inspect Inputs**: Click the "Pipeline State" tab and look at the "Read" buffers. Are the weights actually there? Or is the buffer full of zeros?
+b063 li       L176   | **Inspect Outputs**: Click the "Mesh View" or "Raw Data" to see the output buffer.
+b064 li       L177   | **Pro Tip**: In the Mesh View, you can configure the format to "3D" and see your tensor as a volume. If you see a "checkerboard" of zeros, your indexing math is wrong.
+b065 li       L178   | **Pro Tip**: Use the "Byte Comparison" tool to compare the GPU buffer against a binary dump from your CPU reference.
+b066 li       L179   | **Shader Debugging**: If the data is correct but the math is wrong, you can right-click a thread and "Debug Shader". You can step through your GLSL code line-by-line, watching the registers change.
+b067 h2       L181   | Shared Memory Synchronization
+b068 p        L183   | If you are using **Shared Memory** (tiling) for optimization, you have a new category of bugs: **Intra-workgroup races**.
+b069 p        L185   | `barrier()` in GLSL only synchronizes **execution**. It ensures every thread reached that line. It does **NOT** guarantee that memory writes are visible.
+b070 code glsl     L188   (3 lines, kept as is)
+b071 p        L193   | **The Fix**: Use `memoryBarrierShared()` followed by `groupMemoryBarrier()`.
+b072 code glsl     L196   (4 lines, kept as is)
+b073 h2       L202   | Handling NaNs and Infs
+b074 p        L204   | In ML, once a single `NaN` (Not a Number) appears, it’s like a virus. It will multiply and destroy every subsequent calculation.
+b075 h3       L206   | Why do NaNs happen?
+b076 li       L208   | **Division by zero**: Common in Batch Norm if the variance is zero.
+b077 li       L209   | **Overflow**: `⟦e^x⟧` in Softmax where `⟦x⟧` is too large.
+b078 li       L210   | **Uninitialized Memory**: Reading from a buffer you forgot to clear.
+b079 h3       L212   | Debugging NaNs
+b080 p        L214   | Vulkan has a specialized extension: `VK_EXT_device_fault`. If supported by your driver, it can pinpoint the exact instruction that produced an invalid floating-point result.
+b081 p        L216   | Alternatively, you can write a "Sanity Shader" that runs after each layer:
+b082 code glsl     L219   (3 lines, kept as is)
+b083 h2       L224   | Troubleshooting Checklist
+b084 p        L226   | When your output is `NaN` or garbage:
+b085 li       L228   | **Validation Layers**: Are there any "Sync" warnings? (Enable `VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`).
+b086 li       L229   | **Descriptor Check**: Is RenderDoc showing the correct Weight buffer for the current layer?
+b087 li       L230   | **Workgroup Check**: Are you rounding up and checking bounds?
+b088 li       L231   | **Barrier Check**: Is there a barrier between EVERY layer dispatch?
+b089 li       L232   | **Layout Check**: Is your data NCHW when the shader expects NCHW?
+b090 li       L233   | **Readback Check**: Did you use a `VkFence` to wait for the GPU to finish before trying to read the result on the CPU?
+b091 p        L235   | Debugging Vulkan ML is about being **Explicit**. You cannot assume the driver will "do the right thing." You must tell it exactly when to wait, where to look, and how much to compute.
+b092 p        L237   | Next, we’ll look at how to quantify "correctness" using mathematical verification against golden references.
+b093 p        L239   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/01_introduction.html) \| [Next: Verifying Correctness](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/03_verifying_correctness.html)

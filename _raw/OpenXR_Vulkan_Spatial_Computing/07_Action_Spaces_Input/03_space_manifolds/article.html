@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Space Manifolds :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Space Manifolds</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_virtual_coordinate_systems_the_action_space">Virtual Coordinate Systems: The Action Space</a></li><li data-level="1"><a href="#_space_manifolds_from_quaternions_to_matrices">Space Manifolds: From Quaternions to Matrices</a></li><li data-level="1"><a href="#_advanced_collision_aware_posing_and_smoothing">Advanced: Collision-Aware Posing and Smoothing</a></li><li data-level="1"><a href="#_why_we_use_app_space">Why We Use "App Space"</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>While most input actions result in discrete events (like a button press), pose actions are special: they are inherently spatial. To bridge the gap between the user’s hand movement and the objects in our 3D engine, we need to create an <strong>Action Space</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Defining input through an action-based system and managing spatial coordinate systems (Action Spaces) is a mandatory architectural pattern in OpenXR. You must use these abstractions to ensure your application can run on the wide variety of controllers supported by the OpenXR ecosystem.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_virtual_coordinate_systems_the_action_space"><a class="anchor" href="#_virtual_coordinate_systems_the_action_space"></a>Virtual Coordinate Systems: The Action Space</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Think of an action space as a virtual coordinate system that "follows" the user’s hand. In OpenXR, all spatial tracking is relative. To find where a hand is, we must ask: "Where is this Hand Space relative to my World Space?"</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Grip Pose</strong>: The location of the user’s palm. Used for holding virtual objects.</p>
+</li>
+<li>
+<p><strong>Aim Pose</strong>: A ray extending from the controller’s front. Used for pointing and UI interaction.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Create a Space for our Hand Pose Action using designated initializers</span>
+XrActionSpaceCreateInfo actionSpaceInfo{
+    .type = XR_TYPE_ACTION_SPACE_CREATE_INFO,
+    .action = handPoseAction,
+    .poseInActionSpace = identityPose <span class="hljs-comment">// Can be used to apply a fixed offset</span>
+};
+
+XrSpace handSpace;
+xrCreateActionSpace(session, &amp;actionSpaceInfo, &amp;handSpace);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The runtime handles the world alignment and latency compensation for these spaces, ensuring that the "Hand Space" stays stable relative to the physical sensors.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_space_manifolds_from_quaternions_to_matrices"><a class="anchor" href="#_space_manifolds_from_quaternions_to_matrices"></a>Space Manifolds: From Quaternions to Matrices</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Every frame, we use <code>xrLocateSpace</code> to find the hand’s location. The runtime provides this as an <code>XrSpaceLocation</code>, containing a position and an orientation.</p>
+</div>
+<div class="paragraph">
+<p>Our Vulkan shaders expect a <strong>4x4 Matrix</strong>. This conversion is the "Space Manifold"—mapping the 7D tracking data into the 16D matrix format used by the GPU.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// 2. Locate the hand space relative to the world coordinate system</span>
+XrSpaceLocation location{
+    .type = XR_TYPE_SPACE_LOCATION
+};
+xrLocateSpace(handSpace, worldSpace, predictedDisplayTime, &amp;location);
+
+<span class="hljs-keyword">if</span> (location.locationFlags &amp; XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) {
+    <span class="hljs-comment">// 3. Convert XrPosef to a 4x4 transformation matrix</span>
+    vk::mat4 handTransform = xrPoseToMatrix(location.pose);
+
+    <span class="hljs-comment">// Pass this matrix to our engine's scene graph or directly to a shader</span>
+    pushConstants.modelMatrix = handTransform;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_collision_aware_posing_and_smoothing"><a class="anchor" href="#_advanced_collision_aware_posing_and_smoothing"></a>Advanced: Collision-Aware Posing and Smoothing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows you to refine these poses beyond the raw tracking data provided by OpenXR:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Collision-Aware Posing</strong>: By uploading your scene’s bounding volumes to the GPU using <strong>Structured Buffers</strong>, you can use Vulkan to "clamp" the OpenXR-provided poses in real-time, preventing virtual hands from clipping through walls.</p>
+</li>
+<li>
+<p><strong>Temporal Smoothing</strong>: While the runtime filters sensor noise, you can use Vulkan’s <strong>Subgroup Operations</strong> to implement highly efficient temporal smoothing or a predictive "heavy" feel for virtual objects.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_we_use_app_space"><a class="anchor" href="#_why_we_use_app_space"></a>Why We Use "App Space"</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In spatial computing, the <strong>App Space</strong> (or Stage Space) is the origin of our virtual world. By locating the <code>handSpace</code> relative to the <code>worldSpace</code>, we ensure that if the user walks around their room, the virtual hand stays perfectly aligned with their physical hand relative to the virtual environment.</p>
+</div>
+<div class="paragraph">
+<p>This transformation process turns a physical controller into a virtual object that moves through our world’s coordinate system. Whether the user is pointing a laser or simply waving, the engine sees it all as a single, consistent matrix.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#spaces">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_openxr_action_system.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

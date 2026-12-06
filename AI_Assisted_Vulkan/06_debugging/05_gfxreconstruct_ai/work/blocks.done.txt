@@ -1,0 +1,34 @@
+b001 h1       L10    | AI-Assisted Trace Analysis: GFXReconstruct
+b002 h2       L12    | Introduction
+b003 p        L14    | RenderDoc is built around a single frozen frame, which means it can miss bugs that only show up across multiple frames — synchronization hazards, resource lifecycle issues, and driver-specific regressions during initialization, for example.
+b004 p        L16    | **GFXReconstruct** captures and replays a full stream of Vulkan API calls, from the first `vkCreateInstance` to the final `vkDestroyDevice`. Feeding that stream to an AI assistant turns a multi-gigabyte trace file into something you can actually query, instead of scrolling through by hand.
+b005 h2       L18    | Why pair AI with GFXReconstruct
+b006 p        L20    | GFXReconstruct gives you the raw call data; the AI helps you search it. A trace can run to millions of calls, and an assistant can scan that stream for things like:
+b007 li       L22    | **Initialization hazards.** Did you enable an extension unsupported on the target hardware? The assistant can cross-reference `gfxrecon-info` output against your `vk.xml` registry context.
+b008 li       L23    | **Resource lifecycle issues.** Are you destroying a buffer before its last use in a command buffer? The assistant can parse a JSON-converted trace to find the exact call sequence where the object became invalid.
+b009 li       L24    | **Driver regression comparisons.** If a trace works on one driver but not another, the assistant can look for undefined behavior that one driver happens to tolerate and another doesn’t.
+b010 h2       L26    | The trace audit workflow
+b011 p        L28    | To let an agent like Goose reason over a GFXReconstruct trace, convert the binary capture to JSON first.
+b012 li       L30    | **Capture the trace.** Run your application with the GFXReconstruct layer enabled.
+b013 code bash     L33    (4 lines, kept as is)
+b014 p        L39    | This generates a file like `vulkan_capture_20260313_174700.gfxr`.
+b015 li       L41    | **Convert to JSON.** Use `gfxrecon-convert` to turn the binary trace into structured text. For long traces, filter to a specific frame range so you don’t blow past the model’s context window.
+b016 code bash     L44    (2 lines, kept as is)
+b017 li       L48    | **Ask the agent to audit it.** In your Goose session, ask it to check the JSON for specific hazards.
+b018 code text     L51    (5 lines, kept as is)
+b019 h2       L58    | Building a GFXReconstruct MCP server
+b020 p        L60    | If you want your assistant to query trace files without you running the CLI by hand each time, you can wrap the GFXReconstruct CLI in a small MCP server.
+b021 p        L62    | Here’s a minimal Python implementation using the MCP SDK:
+b022 code python   L65    (30 lines, kept as is)
+b023 p        L97    | Once this server is registered in your `goose/config.yaml`, you can ask things like: **"Goose, analyze the hardware requirements of 'crash.gfxr' and tell me if it uses any extensions that are missing on the M4 Max GPU."**
+b024 h2       L99    | Example: a layout hazard that only shows up on one driver
+b025 p        L101   | Say you’re porting your engine from Windows (NVIDIA) to Android (Qualcomm). It works fine on Windows, but you see flickering in the shadow maps on Android.
+b026 h3       L103   | Checking manually
+b027 p        L105   | You spend a day going over your barriers by hand. Everything looks correct, and you suspect a driver difference, but you don’t have proof yet.
+b028 h3       L107   | Using the trace
+b029 p        L109   | You capture a trace and ask the agent: **"Analyze the trace for any 'VkImageMemoryBarrier' that uses 'VK_IMAGE_LAYOUT_UNDEFINED' as the 'oldLayout' on a resource that already contains valid data."**
+b030 p        L111   | Scanning the calls, it finds that your cascaded shadow map pass resets the layout to `UNDEFINED` for the second cascade — discarding the first cascade’s data in the process. NVIDIA’s driver happened to tolerate the undefined transition; Qualcomm’s tile-based renderer correctly discarded the tile memory instead, which is why the bug only showed up there.
+b031 p        L113   | The agent points to the exact line in `ShadowRenderer.cpp` and proposes the fix: `oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL`.
+b032 h2       L115   | Summary
+b033 p        L117   | GFXReconstruct gives you the full timeline instead of a single frame, and an AI assistant makes that timeline searchable rather than something you scroll through by hand. It’s a useful tool for cross-driver bugs and multi-frame hazards that RenderDoc alone won’t catch.
+b034 p        L119   | Next: [Advanced MCP Tooling & Automation](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/07_advanced_mcp/01_introduction.html)

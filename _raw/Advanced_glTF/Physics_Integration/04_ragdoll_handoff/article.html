@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Ragdoll Handoff :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Ragdoll Handoff</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_problem_with_simply_switching_modes">The Problem with Simply Switching Modes</a></li><li data-level="1"><a href="#_the_state_machine">The State Machine</a></li><li data-level="1"><a href="#_triggering_the_handoff">Triggering the Handoff</a></li><li data-level="1"><a href="#_the_transition_frame">The Transition Frame</a></li><li data-level="1"><a href="#_reading_physics_results_back_into_the_scene_graph">Reading Physics Results Back into the Scene Graph</a></li><li data-level="1"><a href="#_the_visual_blend">The Visual Blend</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_problem_with_simply_switching_modes"><a class="anchor" href="#_the_problem_with_simply_switching_modes"></a>The Problem with Simply Switching Modes</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By the time a character dies, is knocked unconscious, or is hit by a physics impulse, you have a skeleton that is being driven by an animation system. Every frame, the animation system is looking up keyframes, blending them, and depositing the results into the scene graph’s joint transforms. The compute shader is then using those joint transforms to skin the mesh. Everything is deterministic, clean, and animator-controlled.</p>
+</div>
+<div class="paragraph">
+<p>Then something happens—a death event fires, a health counter hits zero, a collision impulse arrives—and you need to hand control of the skeleton over to the physics engine. The physics engine needs to take those joint positions, give each body segment a starting velocity, and then simulate the fall purely from the laws of physics.</p>
+</div>
+<div class="paragraph">
+<p>The naive approach is to simply set every bone body from kinematic mode to dynamic mode and let the physics engine run. In theory, this should work. In practice, it usually produces a jarring visual artifact: the character snaps to a slightly different pose, or the limbs pop outward from their constrained positions, or the ragdoll appears to explode away from its animated position. This is the <strong>ragdoll handoff problem</strong>, and it is caused by three closely related issues that we need to address explicitly.</p>
+</div>
+<div class="paragraph">
+<p>The first issue is <strong>pose initialization</strong>. If the physics bodies were being moved kinematically, they should already be at the correct world-space positions—provided you have been using <code>move_kinematic</code> correctly as we discussed in the previous section, not teleporting the bodies. But we need to verify that the physics engine’s internal state actually matches the scene graph’s current state before we flip the mode switch.</p>
+</div>
+<div class="paragraph">
+<p>The second issue is <strong>velocity initialization</strong>. A character in the middle of a running animation is not stationary. Their arms are swinging, their body is rotating, their center of mass is moving forward. If we switch to ragdoll physics and the starting velocity of every body segment is zero, the ragdoll will immediately produce a wrong result: the character will not continue moving forward, the arms will snap to hang at the sides, and the simulation will "teleport" the character into a state that doesn’t match where the animation left off.</p>
+</div>
+<div class="paragraph">
+<p>The third issue is <strong>constraint resolution</strong>. When we switch from kinematic to dynamic, the constraints between bodies become active in the solver. If the bodies are not positioned such that the constraints are already nearly satisfied, the solver’s first frame will produce large corrective forces to pull the bodies into valid positions—which looks like an explosion.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_state_machine"><a class="anchor" href="#_the_state_machine"></a>The State Machine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The cleanest way to manage the handoff is with an explicit state machine for each character’s ragdoll. The states we need are:</p>
+</div>
+<div class="paragraph">
+<p><strong>ANIMATED</strong>: The animation system is fully in control. All bone bodies are kinematic. The physics engine knows where the bodies are but does not simulate them.</p>
+</div>
+<div class="paragraph">
+<p><strong>BLENDED</strong>: A transitional state used when we want to blend from animated to ragdoll over a few frames, rather than switching instantly. The animation system is still running, but we are progressively reducing the influence of the animated pose. This state is optional but produces much better-looking results.</p>
+</div>
+<div class="paragraph">
+<p><strong>RAGDOLL</strong>: The physics engine is fully in control. All bone bodies are dynamic. The animation system is still running its logic (so we can blend back out later if needed), but we read from the physics engine’s output, not the animation system’s output.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RagdollState</span> {</span>
+    ANIMATED,
+    BLENDED,   <span class="hljs-comment">// Transitional - animation blending out, physics blending in</span>
+    RAGDOLL
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">RagdollController</span> {</span>
+    RagdollState state          = RagdollState::ANIMATED;
+    <span class="hljs-keyword">float</span>        blend_weight   = <span class="hljs-number">0.0f</span>;   <span class="hljs-comment">// 0 = full animation, 1 = full ragdoll</span>
+    <span class="hljs-keyword">float</span>        blend_duration = <span class="hljs-number">0.15f</span>;  <span class="hljs-comment">// How many seconds the transition takes</span>
+    <span class="hljs-keyword">float</span>        blend_elapsed  = <span class="hljs-number">0.0f</span>;   <span class="hljs-comment">// Time spent in BLENDED state</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>blend_weight</code> is what we passed to the animation system in Chapter 3’s cross-fade blending section—it controls how much of the final skeleton pose comes from the animation versus the physics. By linearly increasing it from 0 to 1 over <code>blend_duration</code> seconds, we get a smooth visual transition instead of a hard snap.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_triggering_the_handoff"><a class="anchor" href="#_triggering_the_handoff"></a>Triggering the Handoff</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we want to start a ragdoll transition, we call a function that initializes the transition state and captures the character’s current velocity from the animation system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">begin_ragdoll_transition</span><span class="hljs-params">(
+    RagdollController&amp; controller,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp; bodies,
+    <span class="hljs-keyword">const</span> glm::vec3&amp; character_root_velocity,
+    PhysicsWorld&amp; physics_world)</span>
+</span>{
+    <span class="hljs-keyword">if</span> (controller.state != RagdollState::ANIMATED) <span class="hljs-keyword">return</span>;
+
+    controller.state        = RagdollState::BLENDED;
+    controller.blend_elapsed = <span class="hljs-number">0.0f</span>;
+    controller.blend_weight  = <span class="hljs-number">0.0f</span>;
+
+    <span class="hljs-comment">// Critical step: set the initial linear velocity of the root body</span>
+    <span class="hljs-comment">// to match the character's current movement velocity. This prevents</span>
+    <span class="hljs-comment">// the ragdoll from starting from a dead stop.</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        <span class="hljs-comment">// For now, give every body the root's velocity.</span>
+        <span class="hljs-comment">// A more sophisticated system would compute per-bone velocities</span>
+        <span class="hljs-comment">// from the animation's joint velocities.</span>
+        physics_world.set_linear_velocity(bone_body.physics_body, character_root_velocity);
+
+        <span class="hljs-comment">// Activate the body: tell the physics engine it will be simulated next frame.</span>
+        <span class="hljs-comment">// We do NOT switch to dynamic yet — we wait until blend_weight reaches 1.</span>
+        physics_world.activate_body(bone_body.physics_body);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The velocity initialization is the most important step here. The <code>character_root_velocity</code> should come from your character controller—it is the velocity vector the character was moving at when the ragdoll trigger fired. In a typical game, this is the velocity you were applying to the character capsule each frame. Providing this as the initial ragdoll velocity ensures the character continues moving in the same direction after the handoff, rather than collapsing in place.</p>
+</div>
+<div class="paragraph">
+<p>A more accurate (and more complex) approach is to compute per-bone velocities from the animation’s joint velocity data. Many animation systems track the rate of change of each joint, and you can use that to initialize each bone body’s angular velocity independently—giving the arms their own swing momentum rather than uniform root velocity. This produces more realistic ragdolls, especially for characters in the middle of vigorous animations, but requires more work to implement correctly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_transition_frame"><a class="anchor" href="#_the_transition_frame"></a>The Transition Frame</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Each frame while in the BLENDED state, we need to advance the blend weight and, when it reaches 1, complete the mode switch:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">update_ragdoll_controller</span><span class="hljs-params">(
+    RagdollController&amp; controller,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp; bodies,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    PhysicsWorld&amp; physics_world,
+    <span class="hljs-keyword">float</span> delta_time)</span>
+</span>{
+    <span class="hljs-keyword">if</span> (controller.state == RagdollState::ANIMATED) {
+        <span class="hljs-comment">// Sync animation transforms to kinematic physics bodies every frame</span>
+        sync_animation_to_physics(nodes, bodies, physics_world);
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-keyword">if</span> (controller.state == RagdollState::BLENDED) {
+        controller.blend_elapsed += delta_time;
+        controller.blend_weight   = <span class="hljs-built_in">std</span>::min(controller.blend_elapsed / controller.blend_duration, <span class="hljs-number">1.0f</span>);
+
+        <span class="hljs-comment">// While blending, keep syncing kinematic bodies so the physics engine</span>
+        <span class="hljs-comment">// has up-to-date positions if/when it needs to read them</span>
+        sync_animation_to_physics(nodes, bodies, physics_world);
+
+        <span class="hljs-keyword">if</span> (controller.blend_weight &gt;= <span class="hljs-number">1.0f</span>) {
+            <span class="hljs-comment">// Transition complete: switch all bodies from kinematic to dynamic</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+                physics_world.set_motion_type(bone_body.physics_body, JPH::EMotionType::Dynamic);
+            }
+            controller.state = RagdollState::RAGDOLL;
+        }
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-keyword">if</span> (controller.state == RagdollState::RAGDOLL) {
+        <span class="hljs-comment">// Read back physics positions into the scene graph</span>
+        sync_physics_to_animation(nodes, bodies, physics_world);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Notice that we continue syncing the kinematic bodies during the BLENDED phase. This is important: during the blend, the physics engine may still be resolving constraint violations from the pose at the moment the transition began. Keeping the bodies moving in sync prevents the constraints from fighting each other during the transition.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_reading_physics_results_back_into_the_scene_graph"><a class="anchor" href="#_reading_physics_results_back_into_the_scene_graph"></a>Reading Physics Results Back into the Scene Graph</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once we are in RAGDOLL state, the physics engine owns the skeleton. Each frame, we need to read the simulated body positions back into our scene graph so that the joint world matrices—and therefore the compute skinning pipeline—reflect the physics output.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">sync_physics_to_animation</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp; bodies,
+    PhysicsWorld&amp; physics_world)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        Node&amp; node = nodes[bone_body.node_index];
+
+        <span class="hljs-comment">// Get the physics-simulated world position and orientation</span>
+        PhysicsPose pose = physics_world.get_body_pose(bone_body.physics_body);
+
+        <span class="hljs-comment">// Reconstruct a world matrix from position + quaternion</span>
+        node.world_matrix = pose.to_matrix();
+
+        <span class="hljs-comment">// Mark the node as Clean — we just set its world matrix directly,</span>
+        <span class="hljs-comment">// so the scene graph should not recalculate it from local transforms</span>
+        <span class="hljs-comment">// this frame.</span>
+        node.status = TransformStatus::Clean;
+    }
+
+    <span class="hljs-comment">// Nodes that are NOT physics-driven (scene props, non-ragdoll characters)</span>
+    <span class="hljs-comment">// must still be updated through the normal dirty-flag propagation.</span>
+    <span class="hljs-comment">// The scene graph's update pass should skip nodes where status is Clean.</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There is a subtle problem here that requires care: our scene graph from Chapter 2 calculates world matrices from local transforms and parent matrices, in topological order. But during ragdoll, we are writing world matrices directly—bypassing that entire calculation. We need to ensure the scene graph update loop does not overwrite our physics-derived world matrices by recalculating them from the local transforms.</p>
+</div>
+<div class="paragraph">
+<p>The <code>TransformStatus::Clean</code> status handles this if the scene graph update code is written to skip clean nodes entirely. If your scene graph always recalculates, you need to add an explicit <code>is_physics_driven</code> flag that the update loop checks before computing the world matrix.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_visual_blend"><a class="anchor" href="#_the_visual_blend"></a>The Visual Blend</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>blend_weight</code> we have been tracking in the controller is what gets passed to the character’s animation blending system. When it is 0, the character’s pose comes entirely from the animation. When it is 1, it comes entirely from the ragdoll. In between, we use linear interpolation to blend the two:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// During the BLENDED phase, capture the animation world matrices BEFORE</span>
+<span class="hljs-comment">// sync_physics_to_animation overwrites them, then blend:</span>
+<span class="hljs-keyword">if</span> (controller.state == RagdollState::BLENDED) {
+    <span class="hljs-comment">// 1. Snapshot current (animation-driven) world matrices.</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::mat4&gt; anim_matrices;
+    anim_matrices.reserve(bodies.size());
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        anim_matrices.push_back(nodes[bone_body.node_index].world_matrix);
+    }
+
+    <span class="hljs-comment">// 2. Read physics poses into the nodes.</span>
+    sync_physics_to_animation(nodes, bodies, physics_world);
+
+    <span class="hljs-comment">// 3. Blend animation and physics results.</span>
+    <span class="hljs-keyword">float</span> w = controller.blend_weight;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; bodies.size(); ++i) {
+        Node&amp; node = nodes[bodies[i].node_index];
+
+        glm::vec3 anim_pos = glm::vec3(anim_matrices[i][<span class="hljs-number">3</span>]);
+        glm::quat anim_rot = glm::quat_cast(glm::mat3(anim_matrices[i]));
+
+        PhysicsPose pose = physics_world.get_body_pose(bodies[i].physics_body);
+
+        glm::vec3 blended_pos = glm::mix(anim_pos,      pose.position,    w);
+        glm::quat blended_rot = glm::slerp(anim_rot,    pose.orientation, w);
+
+        node.world_matrix = glm::translate(glm::mat4(<span class="hljs-number">1.0f</span>), blended_pos)
+                          * glm::mat4_cast(blended_rot);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The use of <code>glm::slerp</code> (Spherical Linear intERPolation) for quaternion blending is essential here. Direct linear interpolation of quaternions does not preserve unit length and produces rotations that slow down in the middle of the blend. SLERP produces smooth, constant-speed rotation transitions that are geometrically correct.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_constraints_and_joint_limits.html" class="xref page">Previous: Constraints &amp; Joint Limits</a> | <a href="05_self_collision_filtering.html" class="xref page">Next: Self-Collision Filtering</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,52 @@
+# Synchronization/Frame_in_Flight/03_resource_lifetimes 译文 1/1（b001–b019）
+
+@@ b001
+资源生命周期：无需 deviceWaitIdle() 的安全复用
+
+@@ b002
+标记与回收
+
+@@ b003
+Vulkan 里最大的挑战之一，就是弄清楚什么时候复用或销毁一个资源才是安全的。有了时间线信号量，我们把销毁和复用看作全局计数器的函数：当计数器超过某个资源上次使用时的值，这个资源就符合回收条件了。
+
+@@ b004
+我们为瞬态资源（命令缓冲区、暂存缓冲区、描述符集）维护一个小型的分配器或空闲列表（freelist）。每次分配都会打上一个 `retireValue` 标记。
+
+@@ b006
+与提交集成
+
+@@ b007
+每当你提交引用了某个资源的工作，就给它打上本次提交在时间线上发出信号的那个值作为标记。
+
+@@ b009
+这种模式可以扩展到复杂的依赖图。你可以把 \`retireValue\` 附加到为某一帧创建的整组资源上，也可以附加到上传管理器这类子系统里的单个分配上。
+
+@@ b010
+简单引擎：垃圾回收
+
+@@ b011
+在简单引擎（`Simple Engine`）中，我们目前是用 `pendingASDeletions` 队列（位于 `renderer_rendering.cpp`）里一个简单的“销毁后帧数”计数器来处理资源的延迟销毁的。这套系统要等一个固定的帧数（`MAX_FRAMES_IN_FLIGHT + 1`）才删除加速结构。这样做虽然安全，却并不精确：如果 GPU 跑得很快，资源就可能在内存里停留得比必要的更久。
+
+@@ b012
+改用基于时间线的**垃圾回收（GC）**系统，效率会高得多。我们会给每一个 `pendingASDeletion`（以及其他任何瞬态资源，比如我们的暂存缓冲区）打上它最后一次使用时的那个精确的 `frameTimelineValue`。之后，`Renderer::ProcessDeferredDeletions` 函数只需查询 `frameTimeline` 的当前值：如果 GPU 已经到达或越过了标记值，我们就可以立即删除该资源。这就保证了 GPU 一用完，内存立刻得到回收，无论当前帧率或 CPU/GPU 负载如何。
+
+@@ b013
+陷阱与最佳实践
+
+@@ b014
+别让值泄漏：让 `nextSubmitValue` 保持单调，同时让含义保持有界（例如把帧序号和通道序号编码进去），便于调试。
+
+@@ b015
+把删除操作在 `gc()` 里合批，避免每帧出现性能尖峰。
+
+@@ b016
+避免对同一个生命周期决策混用栅栏和时间线，以免产生相互矛盾的状态。
+
+@@ b017
+对于外部的队列 / 设备（例如互操作场景），尽可能把它们的完成信号转换到你的时间线域中。
+
+@@ b018
+导航
+
+@@ b019
+上一页：[管理并发帧：重构主循环](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/02_managing_concurrent_frames.html) \| 下一页：[异步计算与执行重叠：让 GPU 并行工作](https://docs.vulkan.org/tutorial/latest/Synchronization/Async_Compute_Overlap/01_introduction.html)

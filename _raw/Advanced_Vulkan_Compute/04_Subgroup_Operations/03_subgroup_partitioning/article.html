@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subgroup Partitioning: Ballot and Match :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subgroup Partitioning: Ballot and Match</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_beyond_lockstep_execution">Beyond Lockstep Execution</a></li><li data-level="1"><a href="#_subgroup_ballot">Subgroup Ballot</a></li><li data-level="1"><a href="#_subgroup_match">Subgroup Match</a></li><li data-level="1"><a href="#_subgroup_elect">Subgroup Elect</a></li><li data-level="1"><a href="#_using_masks_for_flow_control">Using Masks for Flow Control</a></li></ul></div></aside><div class="sect1">
+<h2 id="_beyond_lockstep_execution"><a class="anchor" href="#_beyond_lockstep_execution"></a>Beyond Lockstep Execution</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous section, we saw how threads in a subgroup can share data. But what happens when threads in the same subgroup want to do different things? This is where <strong>Subgroup Partitioning</strong> comes in.</p>
+</div>
+<div class="paragraph">
+<p>On a GPU, all threads in a subgroup (the SIMD bundle) execute the same instruction at the same time. When you have an <code>if</code> statement, some threads might take the "true" branch while others take the "false" branch. The hardware handles this by "masking out" the threads that shouldn’t execute the current instruction. This is called <strong>Branch Divergence</strong>, and as we discussed in Chapter 2, it can be a major performance killer.</p>
+</div>
+<div class="paragraph">
+<p>Subgroup partitioning tools like <strong>Ballot</strong> and <strong>Match</strong> allow you to "see" these masks and use them to optimize your code.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_ballot"><a class="anchor" href="#_subgroup_ballot"></a>Subgroup Ballot</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A <strong>Ballot</strong> operation asks a boolean question to every thread in the subgroup and returns a <strong>bitmask</strong> (a sequence of bits where each bit represents a thread) where each bit represents the answer from one thread.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Does this thread have a valid result?</span>
+<span class="hljs-type">bool</span> hasResult = computeIsSuccessful();
+
+<span class="hljs-comment">// Get a bitmask of all threads in the subgroup that have a valid result</span>
+<span class="hljs-type">uint4</span> activeMask = WaveActiveBallot(hasResult);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In Slang (and Vulkan SPIR-V), a ballot returns a <code>uint4</code> (128 bits) to support subgroups up to 128 threads wide, though 32 or 64 is more common.</p>
+</div>
+<div class="paragraph">
+<p>Once you have this mask, you can use bitwise operations to make decisions:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>WaveActiveCountBits(hasResult)</code>: How many threads are active? (Slang provides a convenient shorthand for this)</p>
+</li>
+<li>
+<p><code>countbits(activeMask)</code>: Low-level bit count on the mask.</p>
+</li>
+<li>
+<p><code>WavePrefixCountBits(hasResult)</code>: What is my <strong>rank</strong> (the number of active threads with a lower index) among active threads?</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This is incredibly useful for <strong>Stream Compaction</strong>. If only 5 threads out of 32 have data to write to a buffer, they can use these operations to calculate exactly which index in the output buffer they should write to, without any atomic operations!</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_match"><a class="anchor" href="#_subgroup_match"></a>Subgroup Match</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While <code>Ballot</code> works on booleans, <strong>Match</strong> works on values. It finds all threads in the subgroup that have the <strong>same value</strong> for a given variable.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Every thread has a 'key' (e.g., a material ID or a hash)</span>
+<span class="hljs-type">uint</span> myKey = ...;
+
+<span class="hljs-comment">// Get a mask of all threads that have the same key as me</span>
+<span class="hljs-type">uint4</span> sameKeyMask = WaveMatch(myKey);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is a specialized operation (often requiring Vulkan 1.1 or specific extensions) that is a game-changer for <strong>Global Atomic Reduction</strong> (combining atomic operations from multiple threads into one).</p>
+</div>
+<div class="paragraph">
+<p>Imagine 32 threads all trying to add to the same global counter. Normally, this would result in 32 serialized atomic operations. With <code>WaveMatch</code>, the threads can identify which of them are hitting the same address, pick one <strong>"leader"</strong> thread (one thread that acts on behalf of the group) to perform a single atomic add for the whole group, and then distribute the result back.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_elect"><a class="anchor" href="#_subgroup_elect"></a>Subgroup Elect</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The simplest form of partitioning is <code>WaveIsFirstLane()</code>. it returns <code>true</code> for exactly one thread (or <strong>lane</strong>) in the subgroup (usually the one with the lowest active ID) and <code>false</code> for all others.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">if</span> (WaveIsFirstLane()) {
+    <span class="hljs-comment">// Only one thread in the subgroup performs this expensive task</span>
+    performGlobalLogging();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is perfect for tasks that only need to happen once per wave, such as writing a debug message or updating a global timestamp.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_masks_for_flow_control"><a class="anchor" href="#_using_masks_for_flow_control"></a>Using Masks for Flow Control</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By combining these operations, you can write "wave-aware" code that adapts to how the threads are branching. Instead of just letting the hardware mask out threads, you can explicitly check the <code>activeMask</code> and skip entire blocks of code if no threads are interested, or use the mask to re-order work to minimize divergence.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll look at how these same subgroup concepts apply to accessing memory and resources through <strong>Non-Uniform Indexing</strong>.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_cross_invocation_communication.html" class="xref page">Previous: Shuffles and Broadcasts</a> | <a href="04_non_uniform_indexing.html" class="xref page">Next: Non-Uniform Indexing</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

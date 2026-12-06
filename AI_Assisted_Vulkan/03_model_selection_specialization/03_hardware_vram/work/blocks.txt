@@ -1,0 +1,37 @@
+b001 h1       L10    | Hardware & VRAM Budgeting
+b002 h2       L12    | VRAM is a shared resource
+b003 p        L14    | Once you introduce a local AI assistant, you’re no longer only competing with other applications for CPU time — you’re competing with your own engine for VRAM. Treating this seriously means working out a budget rather than assuming things will fit.
+b004 h2       L16    | VRAM contention and swapping to system RAM
+b005 p        L18    | VRAM isn’t a static bucket you fill once. With a local model running, your GPU is regularly switching between two demanding workloads:
+b006 li       L20    | **The LLM inference engine**, holding the model’s weights in memory to generate output.
+b007 li       L21    | **The Vulkan application**, holding textures, buffers, and render targets.
+b008 p        L23    | If the combined requirement exceeds your physical VRAM, the OS starts moving AI weights or Vulkan resources into much slower system RAM. This is bad for both sides: token generation can drop from \~50/s to single digits, and your application’s frame rate can fall into the single digits too.
+b009 h2       L25    | Calculating your actual budget
+b010 p        L27    | The model-size number on a download page isn’t the whole picture — you also need to account for the KV cache, the model’s short-term memory for the current conversation.
+b011 code text     L30    (1 lines, kept as is)
+b012 li       L33    | **OS/Desktop:** typically 1.5–2GB on Windows/Linux.
+b013 li       L34    | **Vulkan peak:** the maximum VRAM your engine uses during a heavy debug session.
+b014 li       L35    | **Model size × quantization:** a 30B model (e.g. Qwen 3-Coder) at 4-bit (Q4_K_M) is roughly 18GB; a 12B model (e.g. Mistral-Nemo) is roughly 8GB.
+b015 li       L36    | **KV cache:** easy to overlook. At a 16k context window, this can add another 1–2GB.
+b016 p        L38    | **Example: a 24GB card.** On an RTX 4090 (24GB), with 6GB going to OS + Vulkan app and 18GB to Qwen 3-Coder (30B) at Q4_K_M, that’s `24 - (6 + 18) = 0GB` of margin. Any long conversation that grows the KV cache will push you into swapping. The fix is either a smaller model (Mistral-Nemo 12B or Llama 4 17B) or reducing the context window to something like 4,096 tokens to free up that 1–2GB.
+b017 h2       L40    | Quantization
+b018 p        L42    | Running a model at full precision (FP16) usually isn’t necessary. Quantization reduces the bits used per weight — similar in spirit to texture compression (BC7, ASTC): you trade some precision for a large reduction in memory.
+b019 p        L44    | 4-bit (Q4_K_M) or 5-bit (Q5_K_M) is a reasonable default. At 4-bit, size drops by about 75% while reasoning ability on C++ code stays close to its original level. Going below 4-bit (e.g. 2-bit) tends to cause real degradation — the model starts making mistakes on the finer details of Vulkan’s state machine because the weights no longer encode them precisely enough.
+b020 h2       L46    | Quantizing a model yourself
+b021 p        L48    | Most people download pre-quantized models from HuggingFace, but it’s worth knowing how to do this yourself so you can take a freshly released FP16 model and fit it to your hardware.
+b022 p        L50    | The main tool is **llama.cpp**:
+b023 li       L52    | **Clone and build:**
+b024 code bash     L55    (3 lines, kept as is)
+b025 li       L60    | **Convert to GGUF.** Most models ship in HuggingFace `SafeTensors` format and need converting to GGUF for local inference:
+b026 code bash     L63    (1 lines, kept as is)
+b027 li       L66    | **Quantize.** `Q4_K_M` is a reasonable balance of speed and accuracy:
+b028 code bash     L69    (1 lines, kept as is)
+b029 li       L72    | **Verify.** A 32GB FP16 model should come out to roughly 18GB. Load it into Ollama or LM Studio and check the VRAM headroom for your swapchain.
+b030 h2       L74    | If VRAM is still tight
+b031 p        L76    | A few concrete options if your hardware is limited:
+b032 li       L78    | **Limit the context window.** Set `context_length` to something like 8192 in Ollama/LM Studio — usually enough for a few files of Vulkan code, and it saves 1.5GB or so versus the default.
+b033 li       L79    | **Offload layers to CPU.** With GGUF, you can move some layers off the GPU — e.g. 10 of 60 layers — trading roughly 20% inference speed for a few GB of VRAM back.
+b034 li       L80    | **Use a second GPU.** If you have a spare 8–12GB card, put it in a second PCIe slot and point Ollama at it exclusively, keeping your primary GPU dedicated to the Vulkan application.
+b035 h2       L82    | Summary
+b036 p        L84    | Hardware budgeting is the unglamorous part of running a local AI setup, but understanding your VRAM footprint — and actively managing the KV cache and quantization — is what keeps the assistant from competing with your renderer for memory.
+b037 p        L86    | Next: [MCP & RAG Specialization](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/03_model_selection_specialization/04_rag_mcp_specialization.html)

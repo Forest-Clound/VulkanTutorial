@@ -1,0 +1,64 @@
+b001 h1       L10    | Shadows: Ray Query Integration
+b002 p        L12    | Shadows are more than just dark patches on the ground; they are fundamental to how we perceive 3D space. They provide critical visual cues about the position, shape, and scale of objects, as well as the nature of the light sources illuminating them. In this section, we’ll move from simple "flat" lighting to a more realistic model by implementing hardware-accelerated shadows using **Vulkan Ray Query**.
+b003 h2       L14    | Understanding Shadows
+b004 p        L16    | In the physical world, shadows occur when an opaque object obstructs the path of light from a source to a surface. To simulate this in computer graphics, we must solve the **visibility problem**: for any given point on a surface, is there an unobstructed line of sight to the light source?
+b005 h3       L18    | The Anatomy of a Shadow
+b006 p        L20    | Real-world light sources are rarely infinitesimal points. Because lights have physical size (area lights), shadows often consist of two distinct regions:
+b007 li       L22    | **Umbra**: The darkest part of the shadow where the light source is completely occluded.
+b008 li       L23    | **Penumbra**: The "soft" edge of the shadow where the light source is only partially occluded.
+b009 p        L25    | While our initial implementation focuses on "hard" shadows (where a point is either 100% in shadow or 100% lit), the techniques we use here support advanced **soft shadowing** by sampling the light as an area rather than a point.
+b010 h3       L27    | Shadow Mapping vs. Ray Traced Shadows
+b011 p        L29    | For decades, **Shadow Mapping** has been the industry standard. It involves rendering the scene’s depth from the light’s perspective into a texture, then comparing distances during the main render pass. However, shadow mapping comes with significant challenges:
+b012 li       L31    | **Resolution & Aliasing**: Shadows can look "blocky" if the shadow map resolution is too low.
+b013 li       L32    | **Biasing Issues**: Finding the right "bias" to prevent **shadow acne** (self-shadowing) and **peter-panning** (shadows detaching from objects) is a constant struggle.
+b014 li       L33    | **Memory Overhead**: Each light source requires its own depth texture.
+b015 p        L35    | **Ray Tracing (Ray Query)** solves these issues by performing precise geometric intersections. Instead of checking a low-resolution texture, we ask the GPU: "Does this ray hit any triangle between point A and point B?" This results in pixel-perfect accuracy and simplifies the handling of multiple light types (point, spot, directional) without managing dozens of depth maps.
+b016 h2       L37    | Ray Tracing Fundamentals
+b017 p        L39    | To perform ray tracing efficiently, we can’t just loop through every triangle in the scene for every pixel. Instead, we use **Acceleration Structures**.
+b018 li       L41    | **Bottom-Level Acceleration Structure (BLAS)**: This stores the raw geometry (vertices and indices) for a single mesh. Think of it as a spatial index for a single object.
+b019 li       L42    | **Top-Level Acceleration Structure (TLAS)**: This contains **instances** of BLASs. Each instance has its own transformation matrix, allowing us to place the same mesh multiple times in the world with minimal memory overhead.
+b020 h3       L44    | Requirements and Setup
+b021 p        L46    | Ray Query requires hardware support and specific Vulkan extensions. In our engine, we ensure these are enabled during device creation:
+b022 li       L48    | `VK_KHR_acceleration_structure`
+b023 li       L49    | `VK_KHR_ray_query`
+b024 h3       L51    | Building Acceleration Structures
+b025 p        L53    | In our engine, the `Renderer::buildAccelerationStructures` method in `renderer_ray_query.cpp` handles the creation. We build one BLAS for each unique mesh and then a TLAS that references them.
+b026 code cpp      L56    (23 lines, kept as is)
+b027 h2       L81    | Implementing Ray Query in Shaders
+b028 p        L83    | With the TLAS built and bound to a descriptor set, we can perform visibility tests directly in our PBR fragment shader (`pbr.slang`).
+b029 h3       L85    | The Visibility Test
+b030 p        L87    | We implement a helper function `traceShadowOccluded`. It initializes a `RayQuery` object, traces a ray, and checks if it hits any geometry before reaching the light.
+b031 code slang    L90    (27 lines, kept as is)
+b032 h3       L119   | Integrating with PBR Lighting
+b033 p        L121   | In the main lighting loop, we determine the occlusion status before adding a light’s contribution.
+b034 code slang    L124   (14 lines, kept as is)
+b035 h2       L140   | From Hard to Soft Shadows
+b036 p        L142   | Our engine’s Ray Query implementation in `ray_query.slang` goes beyond simple hard shadows by implementing **stochastic soft shadows**. Instead of treating the light as a single point, we treat it as an area light with a defined radius.
+b037 h3       L144   | Area Light Approximation
+b038 p        L146   | We simulate an area light by jittering the light position for each shadow ray. Using a stable random number generator and disk sampling, we pick a random point within the "radius" of the light source.
+b039 code slang    L149   (9 lines, kept as is)
+b040 h3       L160   | Averaging Multiple Samples
+b041 p        L162   | By tracing multiple rays (`shadowSampleCount`) toward different points on the area light and averaging the results, we produce a smooth transition between lit and shadowed regions (the penumbra).
+b042 code slang    L165   (9 lines, kept as is)
+b043 h2       L176   | Challenges and Best Practices
+b044 li       L178   | **Self-Shadowing (Acne)**: Even with ray tracing, floating-point precision can cause a ray to hit its own starting triangle. Always use a small `EPSILON` offset or a `TMin` value.
+b045 li       L179   | **Alpha Masking & Transmissivity**: For foliage or glass, a simple binary hit test isn’t enough. Our engine handles this by:
+b046 li       L180   | **Manual Alpha Testing**: In the `while(q.Proceed())` loop, we fetch the material’s texture and discard hits that are transparent.
+b047 li       L181   | **Transmissive Bypass**: We can flag certain materials (like glass) as non-occluding for shadow rays so they don’t cast pitch-black shadows.
+b048 li       L182   | **Performance**: Ray tracing is expensive. While Ray Query is faster than a full ray tracing pipeline for simple visibility, it still adds cost. For high-performance scenarios, consider:
+b049 li       L183   | **Denoising**: If you use multiple rays for soft shadows, you’ll need a denoiser to clean up the grain.
+b050 li       L184   | **Culling**: Don’t trace rays for lights that are too far away or behind the surface.
+b051 h2       L186   | Summary and Comparison
+b052 p        L188   | Ray Query provides a powerful and flexible way to implement shadows in a modern engine. While it requires hardware support, it offers significant advantages over traditional shadow mapping:
+b053 row      L190   | Feature | Shadow Mapping | Ray Query
+b054 row      L192   | **Precision** | Limited by texture resolution (aliasing) | Pixel-perfect (geometric intersection)
+b055 row      L193   | **Complexity** | High (biasing, multi-light management) | Low (direct visibility test)
+b056 row      L194   | **Memory** | High (depth maps per light) | Low (acceleration structures)
+b057 row      L195   | **Soft Shadows** | Complex (PCSS, blurring) | Native (area light sampling)
+b058 h2       L197   | Next Steps & Further Reading
+b059 p        L199   | Shadows are a deep topic. Now that you understand how to implement basic and soft shadows using Ray Query, you can explore more advanced areas:
+b060 li       L201   | **PCSS (Percentage Closer Soft Shadows)**: A raster-based technique for variable-penumbra shadows (where shadows get softer as the distance from the occluder increases).
+b061 li       L202   | **Ambient Occlusion (RTAO)**: Use ray tracing to calculate how much ambient light reaches a point by tracing rays in a hemisphere around the normal.
+b062 li       L203   | **Vulkan Ray Tracing Tutorial**: The [NVIDIA Vulkan Ray Tracing Tutorial](https://nvpro-samples.github.io/vk_raytracing_tutorial_KHR/) is an excellent resource for deep-diving into these extensions.
+b063 p        L205   | In the next chapter, we’ll look at how to add a Graphical User Interface (GUI) to control these lighting and shadow parameters in real-time.
+b064 p        L207   | [Previous: Vulkan Integration](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/05_vulkan_integration.html) \| [Next: Conclusion](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/06_conclusion.html)

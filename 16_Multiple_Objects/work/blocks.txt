@@ -1,0 +1,75 @@
+b001 h1       L10    | Rendering Multiple Objects
+b002 h2       L12    | Introduction
+b003 p        L14    | In this chapter, we’ll extend our Vulkan application to render multiple objects in the scene. So far, we’ve been rendering a single model, but real-world applications typically need to display many objects. This tutorial will show you how to efficiently manage and render multiple objects while reusing as many resources as possible.
+b004 h2       L16    | Overview
+b005 p        L18    | When rendering multiple objects, we need to consider which resources should be: 1. **Shared across all objects** - to minimize memory usage and state changes 2. **Duplicated for each object** - to allow for independent positioning and appearance
+b006 p        L20    | Here’s a quick reference for what typically falls into each category:
+b007 p        L22    | **Shared resources:**
+b008 li       L24    | Vertex and index buffers (when objects use the same mesh)
+b009 li       L25    | Textures and samplers (when objects use the same textures)
+b010 li       L26    | Pipeline objects and pipeline layouts
+b011 li       L27    | Render passes
+b012 li       L28    | Command pools
+b013 p        L30    | **Per-object resources:**
+b014 li       L32    | Transformation matrices (position, rotation, scale)
+b015 li       L33    | Uniform buffers containing those matrices
+b016 li       L34    | Descriptor sets that reference those uniform buffers
+b017 li       L35    | Push constants (for small, frequently changing data)
+b018 h2       L37    | Implementation
+b019 p        L39    | Let’s walk through the key changes needed to render multiple objects:
+b020 h3       L41    | Define a GameObject Structure
+b021 p        L43    | First, we’ll create a structure to hold per-object data:
+b022 code cpp      L46    (26 lines, kept as is)
+b023 p        L74    | This structure encapsulates:
+b024 li       L76    | The object’s transform (position, rotation, scale)
+b025 li       L77    | Per-object uniform buffers (one for each frame in flight)
+b026 li       L78    | Per-object descriptor sets (one for each frame in flight)
+b027 li       L79    | A helper method to calculate the model matrix
+b028 h3       L81    | Create an Array of GameObjects
+b029 p        L83    | In our application class, we’ll replace the single set of uniform buffers and descriptor sets with an array of GameObjects:
+b030 code cpp      L86    (6 lines, kept as is)
+b031 h3       L94    | Initialize the GameObjects
+b032 p        L96    | We’ll add a new method to set up our game objects with different positions, rotations, and scales:
+b033 code cpp      L99    (17 lines, kept as is)
+b034 p        L118   | This method is called from `initVulkan()` after loading the model but before creating uniform buffers.
+b035 h3       L120   | Create Uniform Buffers for Each Object
+b036 p        L122   | Instead of creating a single set of uniform buffers, we’ll create them for each object:
+b037 code cpp      L125   (22 lines, kept as is)
+b038 h3       L149   | Update the Descriptor Pool Size
+b039 p        L151   | We need to increase the descriptor pool size to accommodate all objects:
+b040 code cpp      L154   (14 lines, kept as is)
+b041 h3       L170   | Create Descriptor Sets for Each Object
+b042 p        L172   | Similarly, we’ll create descriptor sets for each object:
+b043 code cpp      L175   (47 lines, kept as is)
+b044 h3       L224   | Update Uniform Buffers for All Objects
+b045 p        L226   | We’ll modify the uniform buffer update to handle all objects:
+b046 code cpp      L229   (31 lines, kept as is)
+b047 p        L262   | Note that we’re sharing the view and projection matrices across all objects, but each object has its own model matrix.
+b048 h3       L264   | Modify the Command Buffer Recording
+b049 p        L266   | Finally, we’ll update the command buffer recording to draw each object:
+b050 code cpp      L269   (24 lines, kept as is)
+b051 h3       L295   | Update Cleanup
+b052 p        L297   | Since each `GameObject` now owns its own uniform buffers, `cleanup` needs to unmap and release them individually instead of relying on the single set of uniform buffer members from earlier chapters:
+b053 code cpp      L300   (14 lines, kept as is)
+b054 p        L316   | `mainLoop` already calls `device.waitIdle()` after the render loop exits and before `cleanup` runs, so it’s safe to unmap and release these resources here - the GPU is guaranteed to be done using them.
+b055 h2       L318   | Performance Considerations
+b056 p        L320   | When rendering multiple objects, keep these performance considerations in mind:
+b057 li       L322   | **Minimize state changes**: Group objects by material/texture to reduce binding changes.
+b058 li       L323   | **Use instancing** for many identical objects (not covered in this tutorial).
+b059 li       L324   | **Consider push constants** for small, frequently changing data instead of uniform buffers.
+b060 li       L325   | **Batch draw calls** where possible to reduce CPU overhead.
+b061 li       L326   | **Use indirect drawing** for large numbers of objects (not covered here).
+b062 h2       L328   | Conclusion
+b063 p        L330   | You’ve now learned how to render multiple objects in Vulkan by:
+b064 li       L332   | Creating a structure to hold per-object data
+b065 li       L333   | Duplicating the necessary resources with (uniform buffers, descriptor sets) for each object
+b066 li       L334   | Sharing resources that can be reused (vertex/index buffers, pipeline, textures)
+b067 li       L335   | Updating the rendering loop to draw each object with its own transformation
+b068 p        L337   | This approach gives you the flexibility to position, rotate, and scale objects independently while maintaining good performance by sharing resources where appropriate.
+b069 p        L339   | In a real-world application, you might extend this system with:
+b070 li       L341   | Object hierarchies (parent-child relationships)
+b071 li       L342   | Different meshes and materials for different objects
+b072 li       L343   | Frustum culling to avoid rendering objects outside the camera view
+b073 li       L344   | Level-of-detail systems for objects at different distances
+b074 p        L346   | The foundation you’ve built here will serve as a solid starting point for these more advanced techniques.
+b075 p        L348   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/36_multiple_objects.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

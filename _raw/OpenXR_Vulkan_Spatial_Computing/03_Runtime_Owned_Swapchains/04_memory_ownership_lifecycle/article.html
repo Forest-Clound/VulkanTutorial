@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Memory Ownership Lifecycle :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Memory Ownership Lifecycle</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_three_step_dance_syncing_with_the_compositor">The Three-Step Dance: Syncing with the Compositor</a></li><li data-level="1"><a href="#_1_wait_xrwaitswapchainimage">1. Wait (xrWaitSwapchainImage)</a></li><li data-level="1"><a href="#_2_acquire_xracquireswapchainimage">2. Acquire (xrAcquireSwapchainImage)</a></li><li data-level="1"><a href="#_3_synchronization_and_layout_transitions">3. Synchronization and Layout Transitions</a></li><li data-level="1"><a href="#_4_release_xrreleaseswapchainimage">4. Release (xrReleaseSwapchainImage)</a></li><li data-level="1"><a href="#_advanced_coordinating_asynchronous_compute">Advanced: Coordinating Asynchronous Compute</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a standard desktop Vulkan application, we use <code>vkAcquireNextImageKHR</code> to get an image index from the swapchain. When we are done, we call <code>vkQueuePresentKHR</code>. In OpenXR, this is replaced by a more explicit three-step lifecycle: <strong>Wait</strong>, <strong>Acquire</strong>, and <strong>Release</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>The Wait-Acquire-Release cycle is the core synchronization mechanism for OpenXR frame processing. Implementing this correctly is mandatory for any high-performance spatial engine.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_three_step_dance_syncing_with_the_compositor"><a class="anchor" href="#_the_three_step_dance_syncing_with_the_compositor"></a>The Three-Step Dance: Syncing with the Compositor</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Unlike a desktop window, which can handle images whenever the GPU is ready, an XR headset is a rigid, time-sensitive display. The compositor manages high-frequency tasks like <strong>Asynchronous Reprojection</strong> while keeping our engine’s rendering pipeline efficient through a three-step lifecycle:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Wait</strong>: "Is there an image available for me to start drawing into?"</p>
+</li>
+<li>
+<p><strong>Acquire</strong>: "Give me the index of that image and lock it for my use."</p>
+</li>
+<li>
+<p><strong>Release</strong>: "I’m done drawing; you can have it back now."</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This dance ensures that the engine and the compositor never attempt to access the same memory at the same time, preventing "tearing" or "stuttering."</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_wait_xrwaitswapchainimage"><a class="anchor" href="#_1_wait_xrwaitswapchainimage"></a>1. Wait (<code>xrWaitSwapchainImage</code>)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The first step is <code>xrWaitSwapchainImage</code>. This call is a blocking operation that waits until the XR runtime is ready for the application to begin writing to the next image in the swapchain.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">XrSwapchainImageWaitInfo waitInfo{
+    .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+    .timeout = XR_INFINITE_DURATION
+};
+xrWaitSwapchainImage(xrSwapchain, &amp;waitInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Pacing and Exhaustion</strong>: If your engine is rendering faster than the headset’s refresh rate, <code>xrWaitSwapchainImage</code> will block your engine thread, acting as a natural pacing mechanism. However, if you don’t release images in a timely manner, this call will block indefinitely, causing your entire engine to stall.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_acquire_xracquireswapchainimage"><a class="anchor" href="#_2_acquire_xracquireswapchainimage"></a>2. Acquire (<code>xrAcquireSwapchainImage</code>)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once the wait is satisfied, we call <code>xrAcquireSwapchainImage</code>. This function identifies which specific image index in our swapchain we should render into.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">uint32_t</span> imageIndex;
+XrSwapchainImageAcquireInfo acquireInfo{
+    .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO
+};
+xrAcquireSwapchainImage(xrSwapchain, &amp;acquireInfo, &amp;imageIndex);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>After this call, our application formally "owns" the image at <code>imageIndex</code>. This is the Vulkan-level guarantee that the compositor is no longer reading from this specific piece of VRAM.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_3_synchronization_and_layout_transitions"><a class="anchor" href="#_3_synchronization_and_layout_transitions"></a>3. Synchronization and Layout Transitions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Even though OpenXR manages the ownership, we are still responsible for Vulkan-side synchronization. We use <strong>Synchronization 2</strong> (Vulkan 1.3) to transition the image to <code>VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL</code> before use.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">vk::ImageMemoryBarrier2 barrier{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = {},
+    .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .oldLayout = vk::ImageLayout::eUndefined,
+    .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .image = framebuffers[imageIndex].image,
+    .subresourceRange = {
+        .aspectMask = vk::ImageAspectFlagBits::eColor,
+        .baseMipLevel = <span class="hljs-number">0</span>,
+        .levelCount = <span class="hljs-number">1</span>,
+        .baseArrayLayer = <span class="hljs-number">0</span>,
+        .layerCount = <span class="hljs-number">1</span>
+    }
+};
+
+vk::DependencyInfo depInfo{
+    .imageMemoryBarrierCount = <span class="hljs-number">1</span>,
+    .pImageMemoryBarriers = &amp;barrier
+};
+commandBuffer.pipelineBarrier2(depInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_4_release_xrreleaseswapchainimage"><a class="anchor" href="#_4_release_xrreleaseswapchainimage"></a>4. Release (<code>xrReleaseSwapchainImage</code>)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Finally, once our command buffer has been submitted to the GPU, we call <code>xrReleaseSwapchainImage</code>. This tells the XR runtime: "I am finished writing to this image; you may take it back for composition."</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">XrSwapchainImageReleaseInfo releaseInfo{
+    .type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO
+};
+xrReleaseSwapchainImage(xrSwapchain, &amp;releaseInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Asynchronous Reprojection</strong>: After you <code>Release</code> the image, the runtime takes it into its own high-priority queue. If your engine misses its next frame deadline, the runtime will take the <strong>last</strong> released image and "warp" it based on the user’s latest head movement, maintaining comfort even during performance dips.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_coordinating_asynchronous_compute"><a class="anchor" href="#_advanced_coordinating_asynchronous_compute"></a>Advanced: Coordinating Asynchronous Compute</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While OpenXR manages the acquisition cycle, Vulkan’s <strong>Timeline Semaphores</strong> allow you to create a granular synchronization relationship with your own asynchronous compute or physics queues.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Granular Release</strong>: You can ensure that an image is only released after both the render pass and a secondary compute pass (such as real-time audio synthesis based on the frame data) are complete.</p>
+</li>
+<li>
+<p><strong>Latency Monitoring</strong>: You can use Vulkan <strong>Query Pools</strong> to monitor your own GPU timing and ensure you are releasing resources fast enough to avoid stalling the engine.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrWaitSwapchainImage">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="03_raii_resource_integration.html" class="xref page">Previous</a> | <a href="05_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

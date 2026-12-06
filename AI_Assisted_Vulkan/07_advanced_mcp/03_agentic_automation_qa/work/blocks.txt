@@ -1,0 +1,48 @@
+b001 h1       L10    | Agentic Automation & Performance Audits
+b002 h2       L12    | Introduction: Automated system verification
+b003 p        L14    | Vulkan development involves a lot of ongoing correctness and performance work, not just the initial implementation. This section covers using AI agents (like **Goose**) for higher-level, cross-file tasks — the kind that involve tracing something across your whole engine rather than a single file open in the IDE.
+b004 p        L16    | An agent working this way can help surface inefficiencies and hard-to-reproduce failures that are easy to miss when you’re focused on one file at a time. It’s not infallible, and its suggestions still need review, but it can do the tedious cross-referencing work faster than doing it by hand.
+b005 h2       L18    | What’s different about an autonomous agent here
+b006 p        L20    | Unlike an IDE assistant answering questions about the file you have open, an autonomous agent can hold your build system state, test logs, and source code together in context at once. That makes it useful for two kinds of tasks:
+b007 li       L22    | **Reading CI/CD logs.** Nightly "headless" build logs can be long and hard to parse by eye. An agent can go through them and try to identify the actual cause of a failure on specific hardware.
+b008 li       L23    | **Scanning for inefficiencies.** It can look across your command buffer recording logic for redundant state changes or synchronization barriers that are broader than they need to be.
+b009 p        L25    | Treat its output as a starting point for investigation, not a verified diagnosis — check the specific claim against the log or the code before acting on it.
+b010 h2       L27    | Example: tracking down a nightly test failure
+b011 p        L29    | Vulkan engines often run automated test suites on remote hardware farms. When a test fails on specific hardware (say, a Mali GPU runner), the logs can run tens of thousands of lines, which makes manual debugging slow.
+b012 p        L31    | A typical workflow: a nightly run fails, you point the agent at the log and ask it to investigate, and it uses your Context Bridge setup to check the hardware limits of the specific device that failed.
+b013 p        L33    | In one case, the agent found that the failing runner reported a `maxComputeWorkGroupInvocations` limit that a bloom shader exceeded — the shader was hardcoded to 512 threads per group, but the device only supports 256. It proposed refactoring the shader to use a specialization constant for the workgroup size, updated the C++ side to set that constant at runtime, and triggered a new CI build to check the fix. This kind of result is worth double-checking rather than merging blind, but it saved the time of manually diffing hardware limit tables against shader constants.
+b014 h2       L35    | Running an agent in CI
+b015 p        L37    | Agentic automation doesn’t have to stay on your local machine — you can run it in your CI/CD pipeline too. Using **Goose** in a headless environment (like a GitHub Actions runner), you can automate a first pass at diagnosing build failures.
+b016 h3       L39    | Configuring the GitHub Action
+b017 p        L41    | This workflow triggers an agent-based diagnosis when your build job fails:
+b018 code yaml     L44    (25 lines, kept as is)
+b019 h3       L71    | The diagnosis script
+b020 p        L73    | `agentic_ci_diagnosis.sh` gives the agent the build log and the PR diff, and asks it to identify the cause of the failure:
+b021 code bash     L76    (20 lines, kept as is)
+b022 p        L98    | Treat the resulting PR comment or branch as a proposed fix to review, not something to auto-merge — that’s true of any agent-generated change, but especially one produced from a truncated log excerpt.
+b023 h3       L100   | GitHub Copilot Autofix
+b024 p        L102   | Separately from a Goose-based CI step, **GitHub Copilot Autofix** can catch a different category of issue: static-analysis findings from CodeQL, such as an unchecked `vkMapMemory` result or a potential buffer overflow in a descriptor update.
+b025 li       L104   | **Configure code scanning.** Add a GitHub Actions workflow at `.github/workflows/codeql.yml` to run CodeQL, which produces the alerts Copilot Autofix works from.
+b026 code yaml     L107   (24 lines, kept as is)
+b027 li       L133   | **Enable Autofix in repository settings.** Go to **Settings > Code security and analysis** and toggle **GitHub Copilot Autofix** on.
+b028 li       L134   | **Review a suggested fix.** When CodeQL flags something on a pull request, Copilot Autofix appends a "Propose a fix" section to the alert. Click **"Fix with Copilot"** to review the suggested change before committing it to your branch — review it the same way you would any other suggested patch.
+b029 p        L136   | Goose in CI and Copilot Autofix cover different ground: Goose is better suited to larger, multi-file changes you explicitly ask it to investigate, while Autofix reacts to specific static-analysis alerts as they come up. Neither replaces normal code review.
+b030 h3       L138   | Semantic merge conflict resolution
+b031 p        L140   | Merge conflicts in a graphics engine often touch synchronization logic or resource management in ways a text-based merge tool can’t reason about safely. An agent can look at what each branch is actually trying to do and propose a merge that keeps both changes intact — though as with any merge, it’s worth checking the result for race conditions or ordering issues the agent may have missed.
+b032 code bash     L143   (8 lines, kept as is)
+b033 p        L153   | You can also ask an agent to check, before merging, whether two branches are likely to conflict at a semantic level — pipeline incompatibilities or synchronization hazards that wouldn’t show up as a textual conflict.
+b034 h2       L155   | Running a GPU state audit
+b035 p        L157   | A performance audit here means looking for redundant work, not correctness bugs. You can pair **Goose** with the **RenderDoc CLI (`rdc-cli`)** to automate a first pass over a captured frame.
+b036 h3       L159   | Step 1: Capture and export
+b037 p        L161   | Generate a RenderDoc capture (`.rdc`) of your frame, then export the command list to a text format the agent can read:
+b038 code bash     L164   (2 lines, kept as is)
+b039 h3       L168   | Step 2: Running the audit
+b040 p        L170   | Point Goose at `output_state.txt` with a specific question:
+b041 code text     L173   (5 lines, kept as is)
+b042 h3       L180   | Step 3: Reviewing the findings
+b043 p        L182   | In one run, the agent found the shadow pipeline was being bound three times per frame because draw calls were sorted by material rather than pipeline state, and recommended reordering the `DrawBucket` sort to group by pipeline first. It also flagged a depth-buffer barrier using `BOTTOM_OF_PIPE_BIT` that was stalling the GPU, and suggested narrowing it to `LATE_FRAGMENT_TESTS_BIT` so the next pass could start its vertex work earlier. Both are worth confirming against a profiler before assuming they’re correct, but they’re reasonable starting points for a specific investigation you’d otherwise do by scanning the state dump manually.
+b044 p        L184   | Once you’ve reviewed the findings, you can ask Goose to apply the refactor directly to `Renderer.cpp`.
+b045 h2       L186   | Summary
+b046 p        L188   | Agent-driven automation is useful for the data-heavy, cross-file verification work that’s tedious to do manually: reading long CI logs, scanning command buffer state for waste, or checking a design against hardware limits. It doesn’t replace review, and its output should be checked rather than merged on trust, but it can meaningfully cut down the time spent on that kind of lookup and cross-referencing across a large engine.
+b047 p        L190   | In the next section, we move to deployment, covering how these AI-assisted workflows apply to Android, iOS, and embedded targets.
+b048 p        L192   | Next: [Desktop, Mobile, and Embedded Deployment](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/08_deployment/01_introduction.html)

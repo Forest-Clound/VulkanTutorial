@@ -1,0 +1,107 @@
+b001 h1       L10    | Vulkan Compute Pipeline Review
+b002 h2       L12    | Introduction
+b003 p        L14    | You’ve worked with Vulkan compute pipelines before. You know how to create compute shaders, dispatch work groups, and synchronize operations. But ML inference has specific patterns and requirements that differ from typical compute workloads. This chapter reviews Vulkan compute pipelines with an ML focus, highlighting the aspects that matter most for neural network operations.
+b004 p        L16    | Think of this as a focused refresher. We’re not teaching Vulkan compute from scratch—we’re showing you how to think about compute pipelines when your goal is running ML inference. The patterns you learn here will apply to every ML operation you implement.
+b005 h2       L18    | The ML Compute Workload
+b006 p        L20    | Before diving into Vulkan specifics, let’s understand what makes ML inference different from other compute workloads.
+b007 h3       L22    | Characteristics of ML Operations
+b008 p        L24    | ML inference has distinctive characteristics that shape how we use Vulkan compute:
+b009 p        L26    | **Large, Regular Data**: Neural networks operate on tensors—multi-dimensional arrays of numbers. A single 224×224×3 image is 150,528 floats. Intermediate activations can be much larger. This data is highly regular and structured, which is perfect for GPU parallelism.
+b010 p        L28    | **Embarrassingly Parallel Operations**: Many ML operations are element-wise or have minimal dependencies between elements. ReLU activation applies the same function to every element independently. Matrix multiplication has well-understood parallelization patterns. This parallelism is what makes GPUs so effective for ML.
+b011 p        L30    | **Sequential Dependencies**: Despite the parallelism within operations, neural networks are sequences of dependent operations. Layer 2 can’t start until layer 1 completes. This creates a tension between maximizing parallelism within operations and managing dependencies between operations.
+b012 p        L32    | **Memory-Intensive**: ML inference moves a lot of data. Weights are loaded from memory, inputs are read, intermediate results are written, outputs are produced. Memory bandwidth often becomes the bottleneck, not compute. Efficient memory access patterns matter enormously.
+b013 p        L34    | **Predictable Access Patterns**: Unlike some compute workloads with irregular memory access, ML operations typically have predictable, structured access patterns. Convolutions read from regular windows, matrix multiplications access rows and columns systematically. This predictability allows for effective optimization.
+b014 h3       L36    | Implications for Vulkan Implementation
+b015 p        L38    | These characteristics guide our Vulkan implementation decisions:
+b016 p        L40    | We’ll use large work groups to maximize parallelism within operations. We’ll carefully manage memory layout to ensure coalesced access. We’ll use pipeline barriers to enforce dependencies between operations while allowing parallelism within them. We’ll reuse memory aggressively to minimize footprint.
+b017 p        L42    | Understanding these patterns helps you make informed decisions as we implement specific operations.
+b018 h2       L44    | Descriptor Set Layouts for Tensors
+b019 p        L46    | Descriptor sets are how shaders access GPU memory. For ML inference, we need descriptor layouts that efficiently represent tensors and weights.
+b020 h3       L48    | The Basic Pattern
+b021 p        L50    | A typical ML operation reads input tensors, reads weights, and writes output tensors. The descriptor set layout reflects this:
+b022 code cpp      L53    (23 lines, kept as is)
+b023 p        L78    | We use storage buffers rather than uniform buffers because tensors are large—often megabytes. Uniform buffers have size limits (typically 64KB), while storage buffers can be gigabytes.
+b024 h3       L80    | Multiple Inputs and Outputs
+b025 p        L82    | Some operations have multiple inputs or outputs. Batch normalization reads input, weights, biases, running mean, and running variance. Residual connections add two tensors. Your descriptor layout needs to accommodate these patterns:
+b026 code cpp      L85    (6 lines, kept as is)
+b027 p        L93    | The key insight: descriptor layouts should match the operation’s data flow. Each input tensor gets a binding, each output tensor gets a binding, weights get bindings. Keep it simple and explicit.
+b028 h3       L95    | Push Constants for Metadata
+b029 p        L97    | Tensors have shapes—dimensions that define their structure. A 224×224×3 image has height=224, width=224, channels=3. Your shader needs this information to index into the tensor correctly.
+b030 p        L99    | Push constants are perfect for this metadata:
+b031 code cpp      L102   (12 lines, kept as is)
+b032 p        L116   | Push constants are fast—they’re embedded directly in the command buffer. For small amounts of data like tensor shapes, they’re ideal.
+b033 h2       L118   | Work Group Sizing
+b034 p        L120   | Work group size is one of the most important performance decisions you’ll make. It affects parallelism, resource usage, and memory access patterns.
+b035 h3       L122   | The Basics
+b036 p        L124   | A work group is a collection of shader invocations that execute together and can share data through shared memory. When you dispatch a compute shader, you specify how many work groups to launch and how many invocations are in each work group.
+b037 p        L126   | For ML operations, you typically want each invocation to compute one or more output elements. The work group size determines how many invocations run together.
+b038 h3       L128   | Typical Sizes for ML Operations
+b039 p        L130   | For element-wise operations (ReLU, sigmoid, etc.), a common pattern is:
+b040 code slang    L133   (1 lines, kept as is)
+b041 p        L136   | This creates work groups of 256 invocations. Why 256? It’s a good balance:
+b042 li       L138   | Large enough to keep the GPU busy (modern GPUs can run thousands of invocations concurrently)
+b043 li       L139   | Small enough to fit within hardware limits (most GPUs support at least 1024 invocations per work group)
+b044 li       L140   | A power of 2, which often aligns well with hardware architecture
+b045 p        L142   | For 2D operations like convolutions, you might use:
+b046 code slang    L145   (1 lines, kept as is)
+b047 p        L148   | This creates 16×16 = 256 invocations per work group, organized in a 2D pattern that matches the 2D structure of images.
+b048 h3       L150   | Dispatch Sizing
+b049 p        L152   | When you dispatch work, you specify how many work groups to launch. For a tensor with N elements and work groups of size 256, you need:
+b050 code cpp      L155   (2 lines, kept as is)
+b051 p        L159   | The rounding up ensures you have enough invocations to cover all elements. Your shader needs to check bounds to avoid processing beyond the tensor size:
+b052 code slang    L162   (2 lines, kept as is)
+b053 h3       L166   | Optimizing Work Group Size
+b054 p        L168   | The optimal work group size depends on your operation and hardware. General guidelines:
+b055 p        L170   | **For element-wise operations**: 128-256 invocations works well. These operations are simple, so you want many invocations to keep the GPU busy.
+b056 p        L172   | **For operations using shared memory**: Size depends on how much shared memory you need. If each invocation needs 4 bytes of shared memory and you have 48KB available, you can have up to 12,288 invocations per work group. But practical limits are lower—1024 is a common maximum.
+b057 p        L174   | **For 2D operations**: 16×16 or 32×32 work well. They match the 2D structure of images and provide good parallelism (256 or 1024 invocations).
+b058 p        L176   | Profiling is essential. Try different sizes and measure performance. The optimal size varies by GPU architecture and operation complexity.
+b059 h2       L178   | Memory Access Patterns
+b060 p        L180   | How you access memory dramatically affects performance. GPUs are designed for coalesced access—adjacent threads accessing adjacent memory locations. Violating this pattern can reduce performance by 10x or more.
+b061 h3       L182   | Coalesced Access
+b062 p        L184   | Imagine 32 threads (a warp on NVIDIA GPUs, a wavefront on AMD) executing together. If thread 0 reads address 0, thread 1 reads address 4, thread 2 reads address 8, etc., the GPU can coalesce these into a single memory transaction. This is fast.
+b063 p        L186   | If threads access random addresses, each becomes a separate transaction. This is slow.
+b064 p        L188   | For ML operations, coalesced access usually means:
+b065 p        L190   | **Element-wise operations**: Each thread processes one element, and threads process consecutive elements:
+b066 code slang    L193   (4 lines, kept as is)
+b067 p        L199   | **Matrix operations**: Access patterns depend on layout. Row-major matrices have consecutive elements in rows, column-major in columns. Your access pattern should match the layout.
+b068 h3       L201   | Tensor Layouts
+b069 p        L203   | Tensors can be stored in different layouts. For a 4D tensor (batch, channels, height, width), common layouts are:
+b070 p        L205   | **NCHW (channels first)**: Elements are ordered as batch, then channels, then height, then width. All values for channel 0 come first, then all values for channel 1, etc.
+b071 p        L207   | **NHWC (channels last)**: Elements are ordered as batch, then height, then width, then channels. All channels for position (0,0) come first, then all channels for position (0,1), etc.
+b072 p        L209   | The layout affects access patterns. For convolutions, NCHW often works better because you’re reading all channels at each spatial position. For element-wise operations, layout matters less.
+b073 p        L211   | Choose a layout and stick with it throughout your inference pipeline. Converting between layouts is expensive.
+b074 h3       L213   | Shared Memory for Reuse
+b075 p        L215   | Some operations read the same data multiple times. Convolutions read overlapping windows—the same input pixel contributes to multiple output pixels. Loading data into shared memory once and reusing it is much faster than reading from global memory repeatedly.
+b076 p        L217   | Shared memory is fast (on-chip) but limited (typically 48-96KB per work group). Use it for data that’s reused within a work group:
+b077 code slang    L220   (11 lines, kept as is)
+b078 p        L233   | We’ll see concrete examples when we implement convolutions.
+b079 h2       L235   | Pipeline Creation
+b080 p        L237   | Creating compute pipelines for ML operations follows the standard Vulkan pattern, but with ML-specific considerations.
+b081 h3       L239   | Pipeline Cache
+b082 p        L241   | ML inference often uses many different operations, each with its own pipeline. Creating pipelines is expensive. Use a pipeline cache to amortize this cost:
+b083 code cpp      L244   (9 lines, kept as is)
+b084 p        L255   | You can even save the cache to disk and load it on subsequent runs, making startup faster.
+b085 h3       L257   | Specialization Constants
+b086 p        L259   | Some shader parameters are known at pipeline creation time but vary between pipelines. Specialization constants let you parameterize shaders without recompiling:
+b087 code slang    L262   (2 lines, kept as is)
+b088 code cpp      L267   (21 lines, kept as is)
+b089 p        L290   | This lets you create multiple pipelines with different work group sizes from the same shader, without recompiling.
+b090 h2       L292   | Command Buffer Recording
+b091 p        L294   | Recording commands for ML inference follows a pattern: bind pipeline, bind descriptor sets, push constants, dispatch, barrier, repeat.
+b092 h3       L296   | The Basic Pattern
+b093 code cpp      L299   (33 lines, kept as is)
+b094 p        L334   | This pattern repeats for each layer: bind, dispatch, barrier, next layer.
+b095 h3       L336   | Minimizing Overhead
+b096 p        L338   | Command buffer recording has overhead. For inference, you typically record once and replay many times:
+b097 code cpp      L341   (19 lines, kept as is)
+b098 p        L362   | This amortizes recording overhead across many inferences.
+b099 h2       L364   | Summary
+b100 p        L366   | This chapter reviewed Vulkan compute pipelines with an ML focus. Key takeaways:
+b101 p        L368   | ML operations are characterized by large regular data, embarrassing parallelism within operations, sequential dependencies between operations, memory-intensive access patterns, and predictable access. These characteristics guide our Vulkan implementation.
+b102 p        L370   | Descriptor sets for ML typically have bindings for input tensors, weights, and output tensors, using storage buffers for large data and push constants for metadata like tensor shapes.
+b103 p        L372   | Work group sizing matters enormously for performance. Typical sizes are 128-256 for element-wise operations, 16×16 or 32×32 for 2D operations. Profiling is essential to find optimal sizes.
+b104 p        L374   | Memory access patterns determine performance. Coalesced access (adjacent threads accessing adjacent memory) is critical. Tensor layout (NCHW vs NHWC) affects access patterns. Shared memory enables reuse of frequently accessed data.
+b105 p        L376   | Pipeline creation follows standard Vulkan patterns but benefits from pipeline caches and specialization constants. Command buffer recording follows a bind-dispatch-barrier pattern that repeats for each layer.
+b106 p        L378   | With this foundation, we’re ready to implement specific ML operations. The next chapter covers element-wise operations—the simplest ML operations and a good starting point for implementation.
+b107 p        L380   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/01_introduction.html) \| [Next: Element-Wise Operations](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/03_element_wise_operations.html)

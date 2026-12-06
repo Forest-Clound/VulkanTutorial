@@ -1,0 +1,17 @@
+<!--
+captured with html_to_md.py
+title: Semantic Occlusion: Depth-Aware Real/Virtual Compositing
+title_source: article heading
+lang: en
+container: <article> class="doc", 1 <article> elements in the page, 1005 characters of text
+-->
+
+# Semantic Occlusion: Depth-Aware Real/Virtual Compositing
+
+In previous chapters, we learned how to ingest the physical world’s geometry. But simply having that geometry isn’t enough for a convincing experience. If you place a virtual robot on your floor, it should be hidden when your real-world coffee table is between you and the robot. This is the challenge of **Semantic Occlusion**.
+
+In this chapter, we will explore how to bridge the gap between real and virtual worlds through depth-aware occlusion and **Semantic Segmentation**. We’ll learn how to use ML models to label reality at a pixel level—distinguishing "Human Hand" from "Table"—and how to use the Vulkan **Stencil Buffer** and **Depth-Aware Compositing** to ensure virtual objects "tuck behind" real-world ones with sub-pixel precision.
+
+By the end of this chapter, you’ll be able to implement stable, flicker-free masking that makes virtual assets feel like they truly occupy the same physical space as the user’s hands and furniture.
+
+[Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/17_ML_Inference_Spatial/04_incorporating_into_the_engine.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/18_Semantic_Occlusion/02_ml_driven_segmentation.html)

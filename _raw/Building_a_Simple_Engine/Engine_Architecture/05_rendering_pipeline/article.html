@@ -1,0 +1,1800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine Architecture: Rendering Pipeline :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Engine Architecture: Rendering Pipeline</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_rendering_pipeline">Rendering Pipeline</a><ul><li data-level="2"><a href="#_rendering_pipeline_overview">Rendering Pipeline Overview</a></li><li data-level="2"><a href="#_rendering_pipeline_challenges">Rendering Pipeline Challenges</a></li><li data-level="2"><a href="#_rendering_pipeline_architecture">Rendering Pipeline Architecture</a></li><li data-level="2"><a href="#_scene_culling">Scene Culling</a></li><li data-level="2"><a href="#_render_pass_management">Render Pass Management</a></li><li data-level="2"><a href="#_rendergraphs_and_synchronization">Rendergraphs and Synchronization</a></li><li data-level="2"><a href="#_rendergraph_data_structure_architecture_and_resource_representation">Rendergraph: Data Structure Architecture and Resource Representation</a></li><li data-level="2"><a href="#_rendergraph_resource_registration_and_pass_definition_interface">Rendergraph: Resource Registration and Pass Definition Interface</a></li><li data-level="2"><a href="#_rendergraph_dependency_analysis_and_execution_ordering">Rendergraph: Dependency Analysis and Execution Ordering</a></li><li data-level="2"><a href="#_rendergraph_automatic_synchronization_and_resource_allocation">Rendergraph: Automatic Synchronization and Resource Allocation</a></li><li data-level="2"><a href="#_rendergraph_execution_engine_and_command_recording">Rendergraph: Execution Engine and Command Recording</a></li><li data-level="2"><a href="#_image_layout_transition_barrier_configuration_and_resource_specification">Image Layout Transition: Barrier Configuration and Resource Specification</a></li><li data-level="2"><a href="#_image_layout_transition_pipeline_stage_and_access_mask_determination">Image Layout Transition: Pipeline Stage and Access Mask Determination</a></li><li data-level="2"><a href="#_image_layout_transition_barrier_execution_and_gpu_synchronization">Image Layout Transition: Barrier Execution and GPU Synchronization</a></li><li data-level="2"><a href="#_frame_rendering_cpu_gpu_synchronization_and_frame_pacing">Frame Rendering: CPU-GPU Synchronization and Frame Pacing</a></li><li data-level="2"><a href="#_frame_rendering_swapchain_image_acquisition_and_resource_preparation">Frame Rendering: Swapchain Image Acquisition and Resource Preparation</a></li><li data-level="2"><a href="#_frame_rendering_gpu_work_submission_and_inter_queue_synchronization">Frame Rendering: GPU Work Submission and Inter-Queue Synchronization</a></li><li data-level="2"><a href="#_frame_rendering_presentation_coordination_and_display_integration">Frame Rendering: Presentation Coordination and Display Integration</a></li><li data-level="2"><a href="#_deferred_renderer_setup_g_buffer_resource_configuration">Deferred Renderer Setup: G-Buffer Resource Configuration</a></li><li data-level="2"><a href="#_deferred_renderer_setup_geometry_pass_configuration_and_multiple_render_target_setup">Deferred Renderer Setup: Geometry Pass Configuration and Multiple Render Target Setup</a></li><li data-level="2"><a href="#_deferred_renderer_setup_lighting_pass_configuration_and_screen_space_processing">Deferred Renderer Setup: Lighting Pass Configuration and Screen-Space Processing</a></li><li data-level="2"><a href="#_implementing_specific_render_passes">Implementing Specific Render Passes</a></li><li data-level="2"><a href="#_command_generation_and_execution">Command Generation and Execution</a></li><li data-level="2"><a href="#_advanced_rendering_techniques">Advanced Rendering Techniques</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_rendering_pipeline"><a class="anchor" href="#_rendering_pipeline"></a>Rendering Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A well-designed rendering pipeline is essential for creating a flexible and efficient rendering engine. In this section, we’ll explore how to structure your rendering pipeline to support various rendering techniques and effects.</p>
+</div>
+<div class="sect2">
+<h3 id="_rendering_pipeline_overview"><a class="anchor" href="#_rendering_pipeline_overview"></a>Rendering Pipeline Overview</h3>
+<div class="paragraph">
+<p>The following diagram provides a high-level overview of a modern Vulkan rendering pipeline:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/rendering_pipeline_flowchart.png" alt="Flowchart showing the stages of a modern Vulkan rendering pipeline" width="600">
+</div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p><strong>Diagram Legend:</strong></p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Boxes</strong>: Represent the different stages of the rendering pipeline</p>
+</li>
+<li>
+<p><strong>Arrows</strong>: Show the flow of data and execution between stages</p>
+</li>
+<li>
+<p><strong>Colors</strong>: Different colors indicate different types of operations (processing, management, execution)</p>
+</li>
+<li>
+<p><strong>Supporting Components</strong>: Rendergraphs and Synchronization primitives are shown as connected to the main pipeline flow</p>
+</li>
+</ul>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>The rendering pipeline consists of several key stages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Scene Culling</strong> - Determine which objects are visible and need to be rendered.</p>
+</li>
+<li>
+<p><strong>Render Pass Management</strong> - Organize rendering into passes with specific purposes.</p>
+</li>
+<li>
+<p><strong>Command Generation</strong> - Generate commands for the GPU to execute.</p>
+</li>
+<li>
+<p><strong>Execution</strong> - Submit commands to the GPU for execution.</p>
+</li>
+<li>
+<p><strong>Post-Processing</strong> - Apply effects to the rendered image.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Supporting components like Rendergraphs help manage dependencies between render passes, while Synchronization primitives ensure correct execution order. Different rendering techniques (Deferred, Forward+, PBR) can be implemented within this pipeline architecture.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendering_pipeline_challenges"><a class="anchor" href="#_rendering_pipeline_challenges"></a>Rendering Pipeline Challenges</h3>
+<div class="paragraph">
+<p>When designing a rendering pipeline, you’ll need to address several challenges:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Flexibility</strong> - Support different rendering techniques and effects.</p>
+</li>
+<li>
+<p><strong>Performance</strong> - Efficiently utilize the GPU and minimize state changes.</p>
+</li>
+<li>
+<p><strong>Extensibility</strong> - Allow for easy addition of new rendering features.</p>
+</li>
+<li>
+<p><strong>Maintainability</strong> - Keep the code organized and easy to understand.</p>
+</li>
+<li>
+<p><strong>Platform Independence</strong> - Abstract away platform-specific details.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendering_pipeline_architecture"><a class="anchor" href="#_rendering_pipeline_architecture"></a>Rendering Pipeline Architecture</h3>
+<div class="paragraph">
+<p>Earlier we outlined the major stages of a modern pipeline. Rather than repeating that list, we’ll now dive into each stage, focusing on responsibilities, data flow, and practical implementation patterns that keep the engine flexible and performant.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_scene_culling"><a class="anchor" href="#_scene_culling"></a>Scene Culling</h3>
+<div class="paragraph">
+<p>Before rendering, we need to determine which objects are visible to the camera. This process is called culling and can significantly improve performance by reducing the number of objects that need to be rendered.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">CullingSystem</span> {</span>
+<span class="hljs-keyword">private</span>:
+    Camera* camera;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Entity*&gt; visibleEntities;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">CullingSystem</span><span class="hljs-params">(Camera* cam)</span> : <span class="hljs-title">camera</span><span class="hljs-params">(cam)</span> </span>{}
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetCamera</span><span class="hljs-params">(Camera* cam)</span> </span>{
+        camera = cam;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CullScene</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Entity*&gt;&amp; allEntities)</span> </span>{
+        visibleEntities.clear();
+
+        <span class="hljs-keyword">if</span> (!camera) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-comment">// Get camera frustum</span>
+        Frustum frustum = camera-&gt;GetFrustum();
+
+        <span class="hljs-comment">// Check each entity against the frustum</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> entity : allEntities) {
+            <span class="hljs-keyword">if</span> (!entity-&gt;IsActive()) <span class="hljs-keyword">continue</span>;
+
+            <span class="hljs-keyword">auto</span> meshComponent = entity-&gt;GetComponent&lt;MeshComponent&gt;();
+            <span class="hljs-keyword">if</span> (!meshComponent) <span class="hljs-keyword">continue</span>;
+
+            <span class="hljs-keyword">auto</span> transformComponent = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+            <span class="hljs-keyword">if</span> (!transformComponent) <span class="hljs-keyword">continue</span>;
+
+            <span class="hljs-comment">// Get bounding box of the mesh</span>
+            BoundingBox boundingBox = meshComponent-&gt;GetBoundingBox();
+
+            <span class="hljs-comment">// Transform bounding box by entity transform</span>
+            boundingBox.Transform(transformComponent-&gt;GetTransformMatrix());
+
+            <span class="hljs-comment">// Check if bounding box is visible</span>
+            <span class="hljs-keyword">if</span> (frustum.Intersects(boundingBox)) {
+                visibleEntities.push_back(entity);
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Entity*&gt;&amp; <span class="hljs-title">GetVisibleEntities</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> visibleEntities;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_render_pass_management"><a class="anchor" href="#_render_pass_management"></a>Render Pass Management</h3>
+<div class="paragraph">
+<p>Modern rendering techniques often require multiple passes, each with a specific purpose. A render pass manager helps organize these passes and their dependencies.</p>
+</div>
+<div class="paragraph">
+<p>In this tutorial, we use Vulkan’s dynamic rendering feature with vk::raii instead of traditional render passes. Dynamic rendering simplifies the rendering process by allowing us to begin and end rendering operations with a single command, without explicitly creating VkRenderPass and VkFramebuffer objects.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraphs_and_synchronization"><a class="anchor" href="#_rendergraphs_and_synchronization"></a>Rendergraphs and Synchronization</h3>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The rendergraph described in this section is an architectural pattern, not something
+wired into the Simple Engine code in the attached examples. Treat the sections below as a
+guide to a design you could add to the engine yourself, not a description of what
+<code>attachments/simple_engine</code> currently does at runtime - the engine issues its render passes
+directly, without going through a rendergraph abstraction.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>A rendergraph is a higher-level abstraction that represents the entire rendering process as a directed acyclic graph (DAG), where nodes are render passes and edges represent dependencies between them. This approach offers several advantages over traditional render pass management:</p>
+</div>
+<div class="sect3">
+<h4 id="_what_is_a_rendergraph"><a class="anchor" href="#_what_is_a_rendergraph"></a>What is a Rendergraph?</h4>
+<div class="paragraph">
+<p>A rendergraph is a data structure that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Describes Resources</strong>: Tracks all resources (textures, buffers) used in rendering.</p>
+</li>
+<li>
+<p><strong>Defines Operations</strong>: Specifies what operations (render passes) will be performed.</p>
+</li>
+<li>
+<p><strong>Manages Dependencies</strong>: Automatically determines the dependencies between operations.</p>
+</li>
+<li>
+<p><strong>Handles Synchronization</strong>: Automatically inserts necessary synchronization primitives.</p>
+</li>
+<li>
+<p><strong>Optimizes Memory</strong>: Can perform memory aliasing and other optimizations.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraph_data_structure_architecture_and_resource_representation"><a class="anchor" href="#_rendergraph_data_structure_architecture_and_resource_representation"></a>Rendergraph: Data Structure Architecture and Resource Representation</h3>
+<div class="paragraph">
+<p>First, we need to  establish the fundamental data structures that represent rendering resources and passes within the rendergraph system.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// A comprehensive rendergraph implementation for automated dependency management</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Rendergraph</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Resource description and management structure</span>
+    <span class="hljs-comment">// Represents Image resource used during rendering (textures)</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Resource</span> {</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> name;                     <span class="hljs-comment">// Human-readable identifier for debugging and referencing</span>
+        vk::Format format;                    <span class="hljs-comment">// Pixel format (RGBA8, Depth24Stencil8, etc.)</span>
+        vk::Extent2D extent;                  <span class="hljs-comment">// Dimensions in pixels for 2D resources</span>
+        vk::ImageUsageFlags usage;            <span class="hljs-comment">// How this resource will be used (color attachment, texture, etc.)</span>
+        vk::ImageLayout initialLayout;        <span class="hljs-comment">// Expected layout when the frame begins</span>
+        vk::ImageLayout finalLayout;          <span class="hljs-comment">// Required layout when the frame ends</span>
+
+        <span class="hljs-comment">// Actual GPU resources - populated during compilation</span>
+        vk::raii::Image image = <span class="hljs-literal">nullptr</span>;      <span class="hljs-comment">// The GPU image object</span>
+        vk::raii::DeviceMemory memory = <span class="hljs-literal">nullptr</span>;  <span class="hljs-comment">// Backing memory allocation</span>
+        vk::raii::ImageView view = <span class="hljs-literal">nullptr</span>;   <span class="hljs-comment">// Shader-accessible view of the image</span>
+    };
+
+    <span class="hljs-comment">// Render pass representation within the graph structure</span>
+    <span class="hljs-comment">// Each pass represents a distinct rendering operation with defined inputs and outputs</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Pass</span> {</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> name;                     <span class="hljs-comment">// Descriptive name for debugging and profiling</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; inputs;      <span class="hljs-comment">// Resources this pass reads from (dependencies)</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; outputs;     <span class="hljs-comment">// Resources this pass writes to (products)</span>
+        <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(vk::raii::CommandBuffer&amp;)&gt; executeFunc;  <span class="hljs-comment">// The actual rendering code</span>
+    };
+
+    <span class="hljs-comment">// Core data storage for the rendergraph system</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, Resource&gt; resources;  <span class="hljs-comment">// All resources referenced in the graph</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Pass&gt; passes;                             <span class="hljs-comment">// All rendering passes in definition order</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">size_t</span>&gt; executionOrder;                   <span class="hljs-comment">// Computed optimal execution sequence</span>
+
+    <span class="hljs-comment">// Automatic synchronization management</span>
+    <span class="hljs-comment">// These objects ensure correct GPU execution order without manual barriers</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Semaphore&gt; semaphores;          <span class="hljs-comment">// GPU synchronization primitives</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::pair&lt;<span class="hljs-keyword">size_t</span>, <span class="hljs-keyword">size_t</span>&gt;&gt; semaphoreSignalWaitPairs;  <span class="hljs-comment">// (signaling pass, waiting pass)</span>
+
+    vk::raii::Device&amp; device;  <span class="hljs-comment">// Vulkan device for resource creation</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">Rendergraph</span><span class="hljs-params">(vk::raii::Device&amp; dev)</span> : <span class="hljs-title">device</span><span class="hljs-params">(dev)</span> </span>{}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The data structure architecture reflects the core philosophy of rendergraphs: treating rendering as a series of transformations on resources rather than imperative GPU commands. The Resource structure encapsulates everything needed to create and manage GPU resources, while the Pass structure defines rendering operations in terms of their resource dependencies rather than their implementation details.</p>
+</div>
+<div class="paragraph">
+<p>This approach enables powerful optimizations like automatic memory aliasing (where multiple resources share the same memory if their lifetimes don’t overlap) and optimal resource layout transitions. The separation between resource description and actual GPU objects allows the rendergraph to make informed decisions about resource management during the compilation phase.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraph_resource_registration_and_pass_definition_interface"><a class="anchor" href="#_rendergraph_resource_registration_and_pass_definition_interface"></a>Rendergraph: Resource Registration and Pass Definition Interface</h3>
+<div class="paragraph">
+<p>Now for the public interface for building the rendergraph by registering resources and defining rendering passes with their dependencies.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">    <span class="hljs-comment">// Resource registration interface for declaring all resources used during rendering</span>
+    <span class="hljs-comment">// This method establishes resource metadata without creating actual GPU resources</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddResource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name, vk::Format format, vk::Extent2D extent,
+                    vk::ImageUsageFlags usage, vk::ImageLayout initialLayout,
+                    vk::ImageLayout finalLayout)</span> </span>{
+        Resource resource;
+        resource.name = name;                    <span class="hljs-comment">// Store human-readable identifier</span>
+        resource.format = format;                <span class="hljs-comment">// Define pixel format and bit depth</span>
+        resource.extent = extent;                <span class="hljs-comment">// Set resource dimensions</span>
+        resource.usage = usage;                  <span class="hljs-comment">// Specify intended usage patterns</span>
+        resource.initialLayout = initialLayout; <span class="hljs-comment">// Define starting layout state</span>
+        resource.finalLayout = finalLayout;     <span class="hljs-comment">// Define required ending state</span>
+
+        resources[name] = resource;              <span class="hljs-comment">// Register in the global resource map</span>
+    }
+
+    <span class="hljs-comment">// Pass registration interface for defining rendering operations and their dependencies</span>
+    <span class="hljs-comment">// This method establishes the logical structure of rendering without immediate execution</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddPass</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name,
+                <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;&amp; inputs,
+                <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;&amp; outputs,
+                <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(vk::raii::CommandBuffer&amp;)&gt; executeFunc)</span> </span>{
+        Pass pass;
+        pass.name = name;                        <span class="hljs-comment">// Assign descriptive identifier</span>
+        pass.inputs = inputs;                    <span class="hljs-comment">// List all resources this pass reads</span>
+        pass.outputs = outputs;                  <span class="hljs-comment">// List all resources this pass writes</span>
+        pass.executeFunc = executeFunc;          <span class="hljs-comment">// Store the actual rendering implementation</span>
+
+        passes.push_back(pass);                  <span class="hljs-comment">// Add to the ordered pass list</span>
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The registration interface enables declarative rendergraph construction where developers specify what they want to achieve rather than how to achieve it. This high-level approach allows the rendergraph to analyze the entire rendering pipeline before making resource allocation and scheduling decisions.</p>
+</div>
+<div class="paragraph">
+<p>The deferred execution model (where passes store function objects rather than immediate GPU commands) enables powerful compile-time optimizations. The rendergraph can reorder passes, merge compatible operations, and optimize resource usage based on the complete dependency graph rather than making local decisions for each pass.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraph_dependency_analysis_and_execution_ordering"><a class="anchor" href="#_rendergraph_dependency_analysis_and_execution_ordering"></a>Rendergraph: Dependency Analysis and Execution Ordering</h3>
+<div class="paragraph">
+<p>Now we implement the core algorithmic logic that analyzes pass dependencies and computes an optimal execution order for the rendering pipeline.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">    <span class="hljs-comment">// Rendergraph compilation - transforms declarative descriptions into executable pipeline</span>
+    <span class="hljs-comment">// This method performs dependency analysis, resource allocation, and execution planning</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Compile</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Dependency Graph Construction</span>
+        <span class="hljs-comment">// Build bidirectional dependency relationships between passes</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">size_t</span>&gt;&gt; <span class="hljs-title">dependencies</span><span class="hljs-params">(passes.size())</span></span>;  <span class="hljs-comment">// What each pass depends on</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">size_t</span>&gt;&gt; <span class="hljs-title">dependents</span><span class="hljs-params">(passes.size())</span></span>;    <span class="hljs-comment">// What depends on each pass</span>
+
+        <span class="hljs-comment">// Track which pass produces each resource (write-after-write dependencies)</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-keyword">size_t</span>&gt; resourceWriters;
+
+        <span class="hljs-comment">// Resource Production Registration</span>
+        <span class="hljs-comment">// Register every pass's outputs *before* looking at any inputs, in its own pass over</span>
+        <span class="hljs-comment">// `passes`. Producers and consumers can appear in any order in the `passes` vector -</span>
+        <span class="hljs-comment">// a pass added later might produce a resource a pass added earlier consumes - so</span>
+        <span class="hljs-comment">// dependency discovery below must not assume producers come first positionally.</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; passes.size(); ++i) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; output : passes[i].outputs) {
+                resourceWriters[output] = i;                    <span class="hljs-comment">// Record this pass as producer</span>
+            }
+        }
+
+        <span class="hljs-comment">// Dependency Discovery Through Resource Usage Analysis</span>
+        <span class="hljs-comment">// Now that every producer is known, analyze each pass's inputs to determine data flow</span>
+        <span class="hljs-comment">// relationships, regardless of where the producer sits in the passes vector.</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; passes.size(); ++i) {
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; pass = passes[i];
+
+            <span class="hljs-comment">// Process input dependencies - this pass must wait for producers</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; input : pass.inputs) {
+                <span class="hljs-keyword">auto</span> it = resourceWriters.find(input);
+                <span class="hljs-keyword">if</span> (it != resourceWriters.end()) {
+                    <span class="hljs-comment">// Found the pass that produces this input - create dependency link</span>
+                    dependencies[i].push_back(it-&gt;second);      <span class="hljs-comment">// This pass depends on the producer</span>
+                    dependents[it-&gt;second].push_back(i);        <span class="hljs-comment">// Producer has this as dependent</span>
+                }
+            }
+        }
+
+        <span class="hljs-comment">// Topological Sort for Optimal Execution Order</span>
+        <span class="hljs-comment">// Use depth-first search to compute valid execution sequence while detecting cycles</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">bool</span>&gt; <span class="hljs-title">visited</span><span class="hljs-params">(passes.size(), <span class="hljs-literal">false</span>)</span></span>;       <span class="hljs-comment">// Track completed nodes</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">bool</span>&gt; <span class="hljs-title">inStack</span><span class="hljs-params">(passes.size(), <span class="hljs-literal">false</span>)</span></span>;       <span class="hljs-comment">// Track current recursion path</span>
+
+        <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(<span class="hljs-keyword">size_t</span>)&gt; visit = [&amp;](<span class="hljs-keyword">size_t</span> node) {
+            <span class="hljs-keyword">if</span> (inStack[node]) {
+                <span class="hljs-comment">// Cycle detection - circular dependency found</span>
+                <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Cycle detected in rendergraph"</span>);
+            }
+
+            <span class="hljs-keyword">if</span> (visited[node]) {
+                <span class="hljs-keyword">return</span>;  <span class="hljs-comment">// Already processed this node and its dependencies</span>
+            }
+
+            inStack[node] = <span class="hljs-literal">true</span>;   <span class="hljs-comment">// Mark as currently being processed</span>
+
+            <span class="hljs-comment">// Recursively process all passes this one depends on first (post-order traversal),</span>
+            <span class="hljs-comment">// so a producer is always pushed onto executionOrder before its consumers.</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> dependency : dependencies[node]) {
+                visit(dependency);
+            }
+
+            inStack[node] = <span class="hljs-literal">false</span>;  <span class="hljs-comment">// Remove from current path</span>
+            visited[node] = <span class="hljs-literal">true</span>;   <span class="hljs-comment">// Mark as completely processed</span>
+            executionOrder.push_back(node);  <span class="hljs-comment">// Add to execution sequence</span>
+        };
+
+        <span class="hljs-comment">// Process all unvisited nodes to handle disconnected graph components</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; passes.size(); ++i) {
+            <span class="hljs-keyword">if</span> (!visited[i]) {
+                visit(i);
+            }
+        }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The dependency analysis represents the mathematical core of the rendergraph system, transforming an abstract description of rendering operations into a concrete execution plan. The bidirectional dependency tracking enables efficient graph traversal algorithms and provides the information needed for automatic synchronization.</p>
+</div>
+<div class="paragraph">
+<p>The topological sort algorithm ensures that passes execute in dependency order while detecting impossible circular dependencies that would represent logical errors in the rendering pipeline design. This compile-time validation catches many common rendering pipeline bugs before they manifest as runtime GPU synchronization issues.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraph_automatic_synchronization_and_resource_allocation"><a class="anchor" href="#_rendergraph_automatic_synchronization_and_resource_allocation"></a>Rendergraph: Automatic Synchronization and Resource Allocation</h3>
+<div class="paragraph">
+<p>Next create the GPU synchronization objects needed for correct execution ordering and allocate the actual Vulkan resources for all registered resources.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">        <span class="hljs-comment">// Automatic Synchronization Object Creation</span>
+        <span class="hljs-comment">// Generate semaphores for all dependencies identified during analysis</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; passes.size(); ++i) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> dep : dependencies[i]) {
+                <span class="hljs-comment">// Create a GPU semaphore for this dependency relationship</span>
+                <span class="hljs-comment">// The dependent pass will wait on this semaphore before executing</span>
+                semaphores.emplace_back(device.createSemaphore({}));
+                semaphoreSignalWaitPairs.emplace_back(dep, i);    <span class="hljs-comment">// (producer, consumer) pair</span>
+            }
+        }
+
+        <span class="hljs-comment">// Physical Resource Allocation and Creation</span>
+        <span class="hljs-comment">// Transform resource descriptions into actual GPU objects</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [name, resource] : resources) {
+            <span class="hljs-comment">// Configure image creation parameters based on resource description</span>
+            vk::ImageCreateInfo imageInfo;
+            imageInfo.setImageType(vk::ImageType::e2D)                    <span class="hljs-comment">// 2D texture/render target</span>
+                     .setFormat(resource.format)                          <span class="hljs-comment">// Pixel format from description</span>
+                     .setExtent({resource.extent.width, resource.extent.height, <span class="hljs-number">1</span>})  <span class="hljs-comment">// Dimensions</span>
+                     .setMipLevels(<span class="hljs-number">1</span>)                                      <span class="hljs-comment">// Single mip level for simplicity</span>
+                     .setArrayLayers(<span class="hljs-number">1</span>)                                    <span class="hljs-comment">// Single layer (not array texture)</span>
+                     .setSamples(vk::SampleCountFlagBits::e1)              <span class="hljs-comment">// No multisampling</span>
+                     .setTiling(vk::ImageTiling::eOptimal)                 <span class="hljs-comment">// GPU-optimal memory layout</span>
+                     .setUsage(resource.usage)                             <span class="hljs-comment">// Usage flags from registration</span>
+                     .setSharingMode(vk::SharingMode::eExclusive)          <span class="hljs-comment">// Single queue family access</span>
+                     .setInitialLayout(vk::ImageLayout::eUndefined);       <span class="hljs-comment">// Initial layout (will be transitioned)</span>
+
+            resource.image = device.createImage(imageInfo);               <span class="hljs-comment">// Create the GPU image object</span>
+
+            <span class="hljs-comment">// Allocate backing memory for the image</span>
+            vk::MemoryRequirements memRequirements = resource.image.getMemoryRequirements();
+
+            vk::MemoryAllocateInfo allocInfo;
+            allocInfo.setAllocationSize(memRequirements.size)             <span class="hljs-comment">// Required memory size</span>
+                     .setMemoryTypeIndex(FindMemoryType(memRequirements.memoryTypeBits,
+                                                       vk::MemoryPropertyFlagBits::eDeviceLocal));  <span class="hljs-comment">// GPU-local memory</span>
+
+            resource.memory = device.allocateMemory(allocInfo);           <span class="hljs-comment">// Allocate GPU memory</span>
+            resource.image.bindMemory(*resource.memory, <span class="hljs-number">0</span>);               <span class="hljs-comment">// Bind memory to image</span>
+
+            <span class="hljs-comment">// Create image view for shader access</span>
+            vk::ImageViewCreateInfo viewInfo;
+            viewInfo.setImage(*resource.image)                            <span class="hljs-comment">// Reference the created image</span>
+                    .setViewType(vk::ImageViewType::e2D)                   <span class="hljs-comment">// 2D view type</span>
+                    .setFormat(resource.format)                            <span class="hljs-comment">// Match image format</span>
+                    .setSubresourceRange({vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>});  <span class="hljs-comment">// Full image access</span>
+
+            resource.view = device.createImageView(viewInfo);             <span class="hljs-comment">// Create shader-accessible view</span>
+        }
+    }
+
+    <span class="hljs-comment">// Resource access interface for retrieving compiled resources</span>
+    <span class="hljs-function">Resource* <span class="hljs-title">GetResource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = resources.find(name);
+        <span class="hljs-keyword">return</span> (it != resources.end()) ? &amp;it-&gt;second : <span class="hljs-literal">nullptr</span>;
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendergraph_execution_engine_and_command_recording"><a class="anchor" href="#_rendergraph_execution_engine_and_command_recording"></a>Rendergraph: Execution Engine and Command Recording</h3>
+<div class="paragraph">
+<p>Finally, implement the execution engine that coordinates pass execution with proper synchronization and resource transitions.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">    <span class="hljs-comment">// Rendergraph execution engine - coordinates pass execution with automatic synchronization</span>
+    <span class="hljs-comment">// This method transforms the compiled rendergraph into actual GPU work</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Execute</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer, vk::Queue <span class="hljs-built_in">queue</span>)</span> </span>{
+        <span class="hljs-comment">// Execution state management for dynamic synchronization</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::CommandBuffer&gt; cmdBuffers;           <span class="hljs-comment">// Command buffer storage</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Semaphore&gt; waitSemaphores;           <span class="hljs-comment">// Synchronization dependencies for current pass</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::PipelineStageFlags&gt; waitStages;      <span class="hljs-comment">// Pipeline stages to wait on</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Semaphore&gt; signalSemaphores;         <span class="hljs-comment">// Semaphores to signal after current pass</span>
+
+        <span class="hljs-comment">// Ordered Pass Execution with Automatic Dependency Management</span>
+        <span class="hljs-comment">// Execute each pass in the computed dependency-safe order</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> passIdx : executionOrder) {
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; pass = passes[passIdx];
+
+            <span class="hljs-comment">// Synchronization Setup - Collect Dependencies for Current Pass</span>
+            <span class="hljs-comment">// Determine what this pass must wait for before executing</span>
+            waitSemaphores.clear();
+            waitStages.clear();
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; semaphoreSignalWaitPairs.size(); ++i) {
+                <span class="hljs-keyword">if</span> (semaphoreSignalWaitPairs[i].second == passIdx) {
+                    <span class="hljs-comment">// This pass depends on the completion of another pass</span>
+                    waitSemaphores.push_back(*semaphores[i]);                           <span class="hljs-comment">// Wait for dependency completion</span>
+                    waitStages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);  <span class="hljs-comment">// Wait at output stage</span>
+                }
+            }
+
+            <span class="hljs-comment">// Collect semaphores that this pass will signal for dependent passes</span>
+            signalSemaphores.clear();
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; semaphoreSignalWaitPairs.size(); ++i) {
+                <span class="hljs-keyword">if</span> (semaphoreSignalWaitPairs[i].first == passIdx) {
+                    <span class="hljs-comment">// Other passes depend on this pass's completion</span>
+                    signalSemaphores.push_back(*semaphores[i]);                         <span class="hljs-comment">// Signal completion for dependents</span>
+                }
+            }
+
+            <span class="hljs-comment">// Command Buffer Preparation and Resource Layout Transitions</span>
+            <span class="hljs-comment">// Set up command recording and transition resources to appropriate layouts</span>
+            commandBuffer.begin({});                                                   <span class="hljs-comment">// Begin command recording</span>
+
+            <span class="hljs-comment">// Transition input resources to shader-readable layouts</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; input : pass.inputs) {
+                <span class="hljs-keyword">auto</span>&amp; resource = resources[input];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(resource.initialLayout)                           <span class="hljs-comment">// Current resource layout</span>
+                       .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)          <span class="hljs-comment">// Target layout for reading</span>
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                <span class="hljs-comment">// No queue family transfer</span>
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)                                      <span class="hljs-comment">// Target image</span>
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>})  <span class="hljs-comment">// Full image range</span>
+                       .setSrcAccessMask(vk::AccessFlagBits::eMemoryWrite)             <span class="hljs-comment">// Previous write access</span>
+                       .setDstAccessMask(vk::AccessFlagBits::eShaderRead);             <span class="hljs-comment">// Required read access</span>
+
+                <span class="hljs-comment">// Insert pipeline barrier for safe layout transition</span>
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eAllCommands,                           <span class="hljs-comment">// Wait for all previous work</span>
+                    vk::PipelineStageFlagBits::eFragmentShader,                        <span class="hljs-comment">// Enable fragment shader access</span>
+                    vk::DependencyFlagBits::eByRegion,                                 <span class="hljs-comment">// Region-local dependency</span>
+                    <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">1</span>, &amp;barrier                               <span class="hljs-comment">// Image barrier only</span>
+                );
+            }
+
+            <span class="hljs-comment">// Transition output resources to render target layouts</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; output : pass.outputs) {
+                <span class="hljs-keyword">auto</span>&amp; resource = resources[output];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(resource.initialLayout)                           <span class="hljs-comment">// Current layout state</span>
+                       .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)         <span class="hljs-comment">// Optimal for color output</span>
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>})
+                       .setSrcAccessMask(vk::AccessFlagBits::eMemoryRead)              <span class="hljs-comment">// Previous read access</span>
+                       .setDstAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);   <span class="hljs-comment">// Required write access</span>
+
+                <span class="hljs-comment">// Insert barrier for safe transition to writable state</span>
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eAllCommands,
+                    vk::PipelineStageFlagBits::eColorAttachmentOutput,                 <span class="hljs-comment">// Enable color attachment writes</span>
+                    vk::DependencyFlagBits::eByRegion,
+                    <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">1</span>, &amp;barrier
+                );
+            }
+
+            <span class="hljs-comment">// Pass Execution - Execute the Actual Rendering Logic</span>
+            <span class="hljs-comment">// Call the user-provided rendering function with prepared command buffer</span>
+            pass.executeFunc(commandBuffer);                                           <span class="hljs-comment">// Execute pass-specific rendering</span>
+
+            <span class="hljs-comment">// Final Layout Transitions - Prepare Resources for Subsequent Use</span>
+            <span class="hljs-comment">// Transition output resources to their final required layouts</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; output : pass.outputs) {
+                <span class="hljs-keyword">auto</span>&amp; resource = resources[output];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)         <span class="hljs-comment">// Current writable layout</span>
+                       .setNewLayout(resource.finalLayout)                             <span class="hljs-comment">// Required final layout</span>
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>})
+                       .setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite)    <span class="hljs-comment">// Previous write operations</span>
+                       .setDstAccessMask(vk::AccessFlagBits::eMemoryRead);             <span class="hljs-comment">// Enable subsequent reads</span>
+
+                <span class="hljs-comment">// Insert final barrier for layout transition</span>
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eColorAttachmentOutput,                 <span class="hljs-comment">// After color writes complete</span>
+                    vk::PipelineStageFlagBits::eAllCommands,                           <span class="hljs-comment">// Before any subsequent work</span>
+                    vk::DependencyFlagBits::eByRegion,
+                    <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-number">1</span>, &amp;barrier
+                );
+            }
+
+            <span class="hljs-comment">// Command Submission with Synchronization</span>
+            <span class="hljs-comment">// Submit command buffer with appropriate dependency and signaling semaphores</span>
+            commandBuffer.end();                                                       <span class="hljs-comment">// Finalize command recording</span>
+
+            vk::SubmitInfo submitInfo;
+            submitInfo.setWaitSemaphoreCount(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(waitSemaphores.size()))      <span class="hljs-comment">// Dependencies to wait for</span>
+                      .setPWaitSemaphores(waitSemaphores.data())                                 <span class="hljs-comment">// Dependency semaphores</span>
+                      .setPWaitDstStageMask(waitStages.data())                                   <span class="hljs-comment">// Pipeline stages to wait at</span>
+                      .setCommandBufferCount(<span class="hljs-number">1</span>)                                                  <span class="hljs-comment">// Single command buffer</span>
+                      .setPCommandBuffers(&amp;*commandBuffer)                                      <span class="hljs-comment">// Command buffer to execute</span>
+                      .setSignalSemaphoreCount(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(signalSemaphores.size()))  <span class="hljs-comment">// Semaphores to signal</span>
+                      .setPSignalSemaphores(signalSemaphores.data());                           <span class="hljs-comment">// Signal semaphores</span>
+
+            <span class="hljs-built_in">queue</span>.submit(<span class="hljs-number">1</span>, &amp;submitInfo, <span class="hljs-literal">nullptr</span>);                                              <span class="hljs-comment">// Submit to GPU queue</span>
+        }
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The execution engine represents the culmination of the rendergraph system, where all the analysis and preparation work pays off in coordinated GPU execution. The automatic synchronization ensures that passes execute in the correct order without manual barrier management, while the automatic layout transitions handle the complex state management that Vulkan requires for optimal performance.</p>
+</div>
+<div class="paragraph">
+<p>This execution model demonstrates the power of the rendergraph abstraction: complex multi-pass rendering with dozens of resources and dependencies gets reduced to a simple <code>Execute()</code> call, with all the synchronization and resource management handled automatically based on the declarative pass and resource descriptions.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">FindMemoryType</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> typeFilter, vk::MemoryPropertyFlags properties)</span> </span>{
+        <span class="hljs-comment">// Implementation to find suitable memory type</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>; <span class="hljs-comment">// Placeholder</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect3">
+<h4 id="_vulkan_synchronization"><a class="anchor" href="#_vulkan_synchronization"></a>Vulkan Synchronization</h4>
+<div class="paragraph">
+<p>Synchronization in Vulkan is one of the most complicated topics.  Vulkan provides several synchronization primitives to ensure correct execution order and memory visibility:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Semaphores</strong>: Used for synchronization between queue operations (GPU-GPU synchronization).</p>
+</li>
+<li>
+<p><strong>Fences</strong>: Used for synchronization between CPU and GPU.</p>
+</li>
+<li>
+<p><strong>Events</strong>: Used for fine-grained synchronization within a command buffer.</p>
+</li>
+<li>
+<p><strong>Barriers</strong>: Used to synchronize access to resources and perform layout transitions.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Proper synchronization is crucial in Vulkan because:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>No Implicit Synchronization</strong>: Unlike OpenGL, Vulkan doesn’t provide implicit synchronization between operations.</p>
+</li>
+<li>
+<p><strong>Parallel Execution</strong>: Modern GPUs execute commands in parallel, which can lead to race conditions without proper synchronization.</p>
+</li>
+<li>
+<p><strong>Memory Visibility</strong>: Changes made by one operation may not be visible to another without proper barriers.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The vulkan tutorial includes a more detailed discussion of synchronization, the proper uses of the primitives described above.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html" class="xref page">Synchronization</a></p>
+</li>
+<li>
+<p><a href="../../03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html" class="xref page">Frames In Flight</a></p>
+</li>
+<li>
+<p><a href="../../11_Compute_Shader.html" class="xref page">Compute Shader</a></p>
+</li>
+<li>
+<p><a href="../../17_Multithreading.html" class="xref page">Multithreading</a></p>
+</li>
+</ul>
+</div>
+<div class="sect4">
+<h5 id="_pipeline_barriers"><a class="anchor" href="#_pipeline_barriers"></a>Pipeline Barriers</h5>
+<div class="paragraph">
+<p>Pipeline barriers are one of the most important synchronization primitives in Vulkan. They ensure that operations before the barrier are complete before operations after the barrier begin, and they can also perform layout transitions for images. Let’s examine how to implement proper image layout transitions through a comprehensive breakdown of the process.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_image_layout_transition_barrier_configuration_and_resource_specification"><a class="anchor" href="#_image_layout_transition_barrier_configuration_and_resource_specification"></a>Image Layout Transition: Barrier Configuration and Resource Specification</h3>
+<div class="paragraph">
+<p>First, we establish the basic barrier structure and identify which image resource needs to transition between layouts.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// Comprehensive image layout transition implementation</span>
+<span class="hljs-comment">// This function demonstrates proper synchronization and layout management in Vulkan</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">TransitionImageLayout</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer,
+                          vk::Image image,
+                          vk::Format format,
+                          vk::ImageLayout oldLayout,
+                          vk::ImageLayout newLayout)</span> </span>{
+
+    <span class="hljs-comment">// Configure the basic image memory barrier structure</span>
+    <span class="hljs-comment">// This barrier will coordinate memory access and layout transitions</span>
+    vk::ImageMemoryBarrier barrier;
+    barrier.setOldLayout(oldLayout)                                        <span class="hljs-comment">// Current image layout state</span>
+           .setNewLayout(newLayout)                                        <span class="hljs-comment">// Target layout after transition</span>
+           .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                <span class="hljs-comment">// No queue family ownership transfer</span>
+           .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                <span class="hljs-comment">// Same queue family throughout</span>
+           .setImage(image)                                                <span class="hljs-comment">// Target image for the transition</span>
+           .setSubresourceRange({vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>}); <span class="hljs-comment">// Full color image range</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The image memory barrier serves as the fundamental mechanism for coordinating both memory access patterns and image layout transitions in Vulkan. Unlike OpenGL where these operations happen automatically, Vulkan requires explicit specification of when and how image layouts change. The queue family settings using VK_QUEUE_FAMILY_IGNORED indicate that we’re not transferring ownership between different queue families, which simplifies the synchronization requirements.</p>
+</div>
+<div class="paragraph">
+<p>The subresource range specification defines exactly which portions of the image are affected by this barrier. In this case, we’re transitioning the entire color aspect of the image across all mip levels and array layers, which is the most common scenario for basic texture operations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_image_layout_transition_pipeline_stage_and_access_mask_determination"><a class="anchor" href="#_image_layout_transition_pipeline_stage_and_access_mask_determination"></a>Image Layout Transition: Pipeline Stage and Access Mask Determination</h3>
+<div class="paragraph">
+<p>Next, we analyze the specific layout transition being performed and determine the appropriate pipeline stages and memory access patterns for optimal synchronization.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">    <span class="hljs-comment">// Initialize pipeline stage tracking for synchronization timing</span>
+    <span class="hljs-comment">// These stages define when operations must complete and when new operations can begin</span>
+    vk::PipelineStageFlags sourceStage;      <span class="hljs-comment">// When previous operations must finish</span>
+    vk::PipelineStageFlags destinationStage; <span class="hljs-comment">// When subsequent operations can start</span>
+
+    <span class="hljs-comment">// Configure synchronization for undefined-to-transfer layout transitions</span>
+    <span class="hljs-comment">// This pattern is common when preparing images for data uploads</span>
+    <span class="hljs-keyword">if</span> (oldLayout == vk::ImageLayout::eUndefined &amp;&amp;
+        newLayout == vk::ImageLayout::eTransferDstOptimal) {
+
+        <span class="hljs-comment">// Configure memory access permissions for upload preparation</span>
+        barrier.setSrcAccessMask(vk::AccessFlagBits::eNone)                <span class="hljs-comment">// No previous access to synchronize</span>
+               .setDstAccessMask(vk::AccessFlagBits::eTransferWrite);      <span class="hljs-comment">// Enable transfer write operations</span>
+
+        <span class="hljs-comment">// Set pipeline stage synchronization points for upload workflow</span>
+        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;               <span class="hljs-comment">// No previous work to wait for</span>
+        destinationStage = vk::PipelineStageFlagBits::eTransfer;           <span class="hljs-comment">// Transfer operations can proceed</span>
+
+    <span class="hljs-comment">// Configure synchronization for transfer-to-shader layout transitions</span>
+    <span class="hljs-comment">// This pattern prepares uploaded images for shader sampling</span>
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (oldLayout == vk::ImageLayout::eTransferDstOptimal &amp;&amp;
+               newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
+
+        <span class="hljs-comment">// Configure memory access transition from writing to reading</span>
+        barrier.setSrcAccessMask(vk::AccessFlagBits::eTransferWrite)       <span class="hljs-comment">// Previous transfer writes must complete</span>
+               .setDstAccessMask(vk::AccessFlagBits::eShaderRead);         <span class="hljs-comment">// Enable shader read access</span>
+
+        <span class="hljs-comment">// Set pipeline stage synchronization for shader usage workflow</span>
+        sourceStage = vk::PipelineStageFlagBits::eTransfer;                <span class="hljs-comment">// Transfer operations must complete</span>
+        destinationStage = vk::PipelineStageFlagBits::eFragmentShader;     <span class="hljs-comment">// Fragment shaders can access</span>
+
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Handle unsupported transition combinations</span>
+        <span class="hljs-comment">// Production code would include additional common transition patterns</span>
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::invalid_argument(<span class="hljs-string">"Unsupported layout transition!"</span>);
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline stage and access mask configuration represents the heart of Vulkan’s explicit synchronization model. By specifying exactly which operations must complete before the barrier (source stage) and which operations can begin after the barrier (destination stage), we create precise control over GPU execution timing without unnecessary stalls.</p>
+</div>
+<div class="paragraph">
+<p>The access mask patterns define the memory visibility requirements for each transition. The transition from "no access" to "transfer write" enables efficient image upload without waiting for non-existent previous operations. The transition from "transfer write" to "shader read" ensures that uploaded data is fully written and visible before shaders attempt to sample from the texture.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_image_layout_transition_barrier_execution_and_gpu_synchronization"><a class="anchor" href="#_image_layout_transition_barrier_execution_and_gpu_synchronization"></a>Image Layout Transition: Barrier Execution and GPU Synchronization</h3>
+<div class="paragraph">
+<p>Finally, we submit the configured barrier to the GPU command stream, ensuring that the layout transition and synchronization occur at the correct point in the rendering pipeline.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">    <span class="hljs-comment">// Execute the pipeline barrier with configured synchronization</span>
+    <span class="hljs-comment">// This commits the layout transition and memory synchronization to the command buffer</span>
+    commandBuffer.pipelineBarrier(
+        sourceStage,                                                       <span class="hljs-comment">// Wait for these operations to complete</span>
+        destinationStage,                                                  <span class="hljs-comment">// Before allowing these operations to begin</span>
+        vk::DependencyFlagBits::eByRegion,                                 <span class="hljs-comment">// Enable region-local optimizations</span>
+        <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>,                                                        <span class="hljs-comment">// No memory barriers needed</span>
+        <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>,                                                        <span class="hljs-comment">// No buffer barriers needed</span>
+        <span class="hljs-number">1</span>, &amp;barrier                                                        <span class="hljs-comment">// Apply our image memory barrier</span>
+    );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline barrier submission represents the culmination of our synchronization planning, where the configured barrier becomes part of the GPU’s command stream. The <code>ByRegion</code> dependency flag enables GPU optimizations for cases where different regions of the image can be processed independently, potentially improving performance on tile-based renderers and other advanced GPU architectures.</p>
+</div>
+<div class="paragraph">
+<p>The parameter structure clearly separates different types of barriers (memory, buffer, and image), allowing the GPU driver to apply the most efficient synchronization strategy for each resource type. In our case, we only need image barrier synchronization, so the other barrier arrays remain empty, avoiding unnecessary overhead.</p>
+</div>
+<div class="sect3">
+<h4 id="_semaphores_and_fences"><a class="anchor" href="#_semaphores_and_fences"></a>Semaphores and Fences</h4>
+<div class="paragraph">
+<p>Semaphores and fences are used for coarser-grained synchronization between different stages of the rendering pipeline and between CPU and GPU operations. Let’s examine how to properly coordinate frame rendering using these synchronization primitives through a comprehensive breakdown of the frame rendering process.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_frame_rendering_cpu_gpu_synchronization_and_frame_pacing"><a class="anchor" href="#_frame_rendering_cpu_gpu_synchronization_and_frame_pacing"></a>Frame Rendering: CPU-GPU Synchronization and Frame Pacing</h3>
+<div class="paragraph">
+<p>First, we ensure proper coordination between CPU frame preparation and GPU execution, preventing the CPU from getting too far ahead of the GPU and managing resource contention.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-comment">// Comprehensive frame rendering with proper synchronization</span>
+<span class="hljs-comment">// This function demonstrates the complete cycle of frame rendering coordination</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RenderFrame</span><span class="hljs-params">(vk::raii::Device&amp; device, vk::Queue graphicsQueue, vk::Queue presentQueue)</span> </span>{
+
+    <span class="hljs-comment">// Synchronize with previous frame completion</span>
+    <span class="hljs-comment">// Prevent CPU from submitting work faster than GPU can process it</span>
+    vk::Result result = device.waitForFences(<span class="hljs-number">1</span>, &amp;*inFlightFence, VK_TRUE, UINT64_MAX);
+
+    <span class="hljs-comment">// Reset fence for this frame's completion tracking</span>
+    <span class="hljs-comment">// Prepare the fence to signal when this frame's GPU work completes</span>
+    device.resetFences(<span class="hljs-number">1</span>, &amp;*inFlightFence);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The fence-based synchronization serves as the primary mechanism for CPU-GPU coordination in frame rendering. By waiting for the previous frame’s fence, we ensure that the GPU has completed processing the previous frame before beginning work on the current frame. This prevents the CPU from overwhelming the GPU with work and helps maintain stable frame pacing.</p>
+</div>
+<div class="paragraph">
+<p>The fence reset operation prepares the synchronization object for the current frame. Fences are binary signals that transition from unsignaled to signaled state when associated GPU work completes, so they must be explicitly reset before reuse. The timeout value UINT64_MAX effectively means "wait indefinitely," which is appropriate for frame synchronization where we must ensure completion.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_frame_rendering_swapchain_image_acquisition_and_resource_preparation"><a class="anchor" href="#_frame_rendering_swapchain_image_acquisition_and_resource_preparation"></a>Frame Rendering: Swapchain Image Acquisition and Resource Preparation</h3>
+<div class="paragraph">
+<p>Next, we acquire the next available swapchain image for rendering, coordinating with the presentation engine to ensure proper image availability.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)">    <span class="hljs-comment">// Acquire next available image from the swapchain</span>
+    <span class="hljs-comment">// This operation coordinates with the presentation engine and display system</span>
+    <span class="hljs-keyword">uint32_t</span> imageIndex;
+    result = device.acquireNextImageKHR(*swapchain,                        <span class="hljs-comment">// Target swapchain for acquisition</span>
+                                       UINT64_MAX,                         <span class="hljs-comment">// Wait indefinitely for image availability</span>
+                                       *imageAvailableSemaphore,          <span class="hljs-comment">// Semaphore signaled when image is available</span>
+                                       <span class="hljs-literal">nullptr</span>,                           <span class="hljs-comment">// No fence needed for this operation</span>
+                                       &amp;imageIndex);                      <span class="hljs-comment">// Receives index of acquired image</span>
+
+    <span class="hljs-comment">// Record command buffer for this frame's rendering</span>
+    <span class="hljs-comment">// Command buffer recording happens here with acquired image as render target</span>
+    <span class="hljs-comment">// ... (command recording implementation would go here)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The swapchain image acquisition represents a critical synchronization point between the rendering system and the presentation engine. The operation may block if no images are currently available (for example, if all swapchain images are being displayed or processed), making it essential for frame pacing. The semaphore signaled by this operation will be used later to ensure that rendering doesn’t begin until the acquired image is truly available for modification.</p>
+</div>
+<div class="paragraph">
+<p>The indefinite timeout ensures that acquisition will eventually succeed even under heavy load or when dealing with variable refresh rate displays. The acquired image index determines which swapchain image becomes the render target for this frame, affecting descriptor set bindings and render pass configuration in the subsequent command recording phase.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_frame_rendering_gpu_work_submission_and_inter_queue_synchronization"><a class="anchor" href="#_frame_rendering_gpu_work_submission_and_inter_queue_synchronization"></a>Frame Rendering: GPU Work Submission and Inter-Queue Synchronization</h3>
+<div class="paragraph">
+<p>Next, we submit the recorded rendering commands to the GPU with proper synchronization to coordinate between image acquisition, rendering, and presentation operations.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">    <span class="hljs-comment">// Configure GPU work submission with comprehensive synchronization</span>
+    <span class="hljs-comment">// This submission coordinates image availability, rendering, and presentation readiness</span>
+    vk::SubmitInfo submitInfo;
+    vk::PipelineStageFlags waitStages[] = {vk::PipelineStageFlagBits::eColorAttachmentOutput};
+
+    submitInfo.setWaitSemaphoreCount(<span class="hljs-number">1</span>)                                    <span class="hljs-comment">// Wait for one semaphore before execution</span>
+              .setPWaitSemaphores(&amp;*imageAvailableSemaphore)               <span class="hljs-comment">// Don't start until image is available</span>
+              .setPWaitDstStageMask(waitStages)                            <span class="hljs-comment">// Specifically wait before color output</span>
+              .setCommandBufferCount(<span class="hljs-number">1</span>)                                    <span class="hljs-comment">// Submit one command buffer</span>
+              .setPCommandBuffers(&amp;*commandBuffer)                        <span class="hljs-comment">// The recorded rendering commands</span>
+              .setSignalSemaphoreCount(<span class="hljs-number">1</span>)                                  <span class="hljs-comment">// Signal one semaphore when complete</span>
+              .setPSignalSemaphores(&amp;*renderFinishedSemaphore);            <span class="hljs-comment">// Notify when rendering is finished</span>
+
+    <span class="hljs-comment">// Submit work to GPU with fence-based completion tracking</span>
+    <span class="hljs-comment">// The fence allows CPU to know when this frame's GPU work has completed</span>
+    graphicsQueue.submit(<span class="hljs-number">1</span>, &amp;submitInfo, *inFlightFence);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The submission configuration demonstrates Vulkan’s explicit synchronization model for coordinating multiple GPU operations. The wait semaphore ensures that rendering commands don’t execute until the swapchain image is actually available for modification. The wait stage mask specifies exactly which part of the graphics pipeline must wait—in this case, color attachment output—allowing earlier pipeline stages to proceed if they don’t depend on the swapchain image.</p>
+</div>
+<div class="paragraph">
+<p>The signal semaphore communicates completion of rendering work to other operations that depend on the rendered result, such as presentation. The fence provides CPU-visible completion notification, enabling the frame pacing logic we saw in earlier. This three-way synchronization (wait semaphore, signal semaphore, and fence) creates a complete coordination system for the frame rendering pipeline.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_frame_rendering_presentation_coordination_and_display_integration"><a class="anchor" href="#_frame_rendering_presentation_coordination_and_display_integration"></a>Frame Rendering: Presentation Coordination and Display Integration</h3>
+<div class="paragraph">
+<p>Finally, we coordinate with the presentation engine to display the rendered frame, ensuring that presentation waits for rendering completion and handles the transition from rendering to display.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)">    <span class="hljs-comment">// Present the rendered image to the display</span>
+    <span class="hljs-comment">// This operation transfers the completed frame from rendering to display system</span>
+    vk::PresentInfoKHR presentInfo;
+    presentInfo.setWaitSemaphoreCount(<span class="hljs-number">1</span>)                                   <span class="hljs-comment">// Wait for rendering completion</span>
+               .setPWaitSemaphores(&amp;*renderFinishedSemaphore)              <span class="hljs-comment">// Don't present until rendering finishes</span>
+               .setSwapchainCount(<span class="hljs-number">1</span>)                                       <span class="hljs-comment">// Present to one swapchain</span>
+               .setPSwapchains(&amp;*swapchain)                                <span class="hljs-comment">// Target swapchain for presentation</span>
+               .setPImageIndices(&amp;imageIndex);                             <span class="hljs-comment">// Present the image we rendered to</span>
+
+    <span class="hljs-comment">// Submit presentation request to the presentation engine</span>
+    result = presentQueue.presentKHR(&amp;presentInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The presentation phase completes the frame rendering cycle by coordinating the transfer from rendering to display. The wait semaphore ensures that presentation doesn’t begin until all rendering operations have completed, preventing the display of partially rendered frames. This synchronization is crucial because presentation and rendering may occur on different GPU queues with different timing characteristics.</p>
+</div>
+<div class="paragraph">
+<p>The presentation operation itself is asynchronous—it queues the presentation request and returns immediately, allowing the CPU to begin preparing the next frame. The presentation engine handles the actual coordination with the display hardware, including timing synchronization with refresh rates and managing the transition of the swapchain image from "rendering" to "displaying" to "available for reuse" states.</p>
+</div>
+<div class="sect3">
+<h4 id="_how_rendergraphs_help_with_synchronization"><a class="anchor" href="#_how_rendergraphs_help_with_synchronization"></a>How Rendergraphs Help with Synchronization</h4>
+<div class="paragraph">
+<p>Rendergraphs simplify synchronization by:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Automatic Dependency Tracking</strong>: The rendergraph knows which passes depend on which resources, so it can automatically insert the necessary synchronization primitives.</p>
+</li>
+<li>
+<p><strong>Optimal Barrier Placement</strong>: The rendergraph can analyze the entire rendering process and place barriers only where needed, reducing overhead.</p>
+</li>
+<li>
+<p><strong>Layout Transitions</strong>: The rendergraph can automatically handle image layout transitions based on how resources are used.</p>
+</li>
+<li>
+<p><strong>Resource Aliasing</strong>: The rendergraph can reuse memory for resources that aren’t used simultaneously, reducing memory usage.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_dynamic_rendering_and_its_integration_with_rendergraphs"><a class="anchor" href="#_dynamic_rendering_and_its_integration_with_rendergraphs"></a>Dynamic Rendering and Its Integration with Rendergraphs</h4>
+<div class="paragraph">
+<p>Dynamic rendering is a modern Vulkan feature that simplifies the rendering process and works particularly well with rendergraphs. Before diving into implementation examples, let’s understand what dynamic rendering is and how it relates to our rendering pipeline architecture.</p>
+</div>
+<div class="sect4">
+<h5 id="_benefits_of_dynamic_rendering"><a class="anchor" href="#_benefits_of_dynamic_rendering"></a>Benefits of Dynamic Rendering</h5>
+<div class="paragraph">
+<p>Dynamic rendering offers several advantages over traditional render passes:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Simplified API</strong>: No need to create and manage VkRenderPass and VkFramebuffer objects, reducing code complexity.</p>
+</li>
+<li>
+<p><strong>More Flexible Rendering</strong>: Easier to change render targets and attachment formats at runtime.</p>
+</li>
+<li>
+<p><strong>Improved Compatibility</strong>: Works better with modern rendering techniques that don’t fit well into the traditional render pass model.</p>
+</li>
+<li>
+<p><strong>Reduced State Management</strong>: Fewer objects to track and synchronize.</p>
+</li>
+<li>
+<p><strong>Easier Debugging</strong>: Simpler rendering code is easier to debug and maintain.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>With dynamic rendering, we specify all rendering states (render targets,
+load/store operations, etc.) directly within the vkCmdBeginRendering call,
+rather than setting it up ahead of time in a VkRenderPass object. This allows for more dynamic rendering workflows and simplifies the implementation of techniques like deferred rendering.</p>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_dynamic_rendering_in_rendergraphs"><a class="anchor" href="#_dynamic_rendering_in_rendergraphs"></a>Dynamic Rendering in Rendergraphs</h5>
+<div class="paragraph">
+<p>When combined with rendergraphs, dynamic rendering becomes even more powerful. The rendergraph handles the resource dependencies and synchronization, while dynamic rendering simplifies the actual rendering process. This combination provides both flexibility and performance.</p>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_example_implementing_a_deferred_renderer_with_a_rendergraph_and_dynamic_rendering"><a class="anchor" href="#_example_implementing_a_deferred_renderer_with_a_rendergraph_and_dynamic_rendering"></a>Example: Implementing a Deferred Renderer with a Rendergraph and Dynamic Rendering</h5>
+<div class="paragraph">
+<p>Deferred rendering represents a sophisticated rendering technique that separates geometry processing from lighting calculations, enabling efficient handling of complex lighting scenarios. Let’s examine how to implement this technique using rendergraphs and dynamic rendering through a comprehensive breakdown of the setup process.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_deferred_renderer_setup_g_buffer_resource_configuration"><a class="anchor" href="#_deferred_renderer_setup_g_buffer_resource_configuration"></a>Deferred Renderer Setup: G-Buffer Resource Configuration</h3>
+<div class="paragraph">
+<p>First, we establish the G-Buffer (Geometry Buffer) resources that will store intermediate geometry information for the deferred lighting pass.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-comment">// Comprehensive deferred renderer setup demonstrating rendergraph resource management</span>
+<span class="hljs-comment">// This implementation shows how to efficiently organize multi-pass rendering workflows</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetupDeferredRenderer</span><span class="hljs-params">(Rendergraph&amp; graph, <span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height)</span> </span>{
+
+    <span class="hljs-comment">// Configure position buffer for world-space vertex positions</span>
+    <span class="hljs-comment">// High precision format preserves positional accuracy for lighting calculations</span>
+    graph.AddResource(<span class="hljs-string">"GBuffer_Position"</span>, vk::Format::eR16G16B16A16Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    <span class="hljs-comment">// Configure normal buffer for surface orientation data</span>
+    <span class="hljs-comment">// High precision normals enable accurate lighting and reflection calculations</span>
+    graph.AddResource(<span class="hljs-string">"GBuffer_Normal"</span>, vk::Format::eR16G16B16A16Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    <span class="hljs-comment">// Configure albedo buffer for surface color information</span>
+    <span class="hljs-comment">// Standard 8-bit precision sufficient for color data with gamma encoding</span>
+    graph.AddResource(<span class="hljs-string">"GBuffer_Albedo"</span>, vk::Format::eR8G8B8A8Unorm, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    <span class="hljs-comment">// Configure depth buffer for occlusion and depth testing</span>
+    <span class="hljs-comment">// High precision depth enables accurate depth reconstruction in lighting pass</span>
+    graph.AddResource(<span class="hljs-string">"Depth"</span>, vk::Format::eD32Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthStencilAttachmentOptimal);
+
+    <span class="hljs-comment">// Configure final color buffer for the completed lighting result</span>
+    <span class="hljs-comment">// Standard color format with transfer capability for presentation or post-processing</span>
+    graph.AddResource(<span class="hljs-string">"FinalColor"</span>, vk::Format::eR8G8B8A8Unorm, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferSrcOptimal);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The G-Buffer resource configuration represents the foundation of deferred rendering, where each buffer stores specific geometric information that will be consumed during lighting calculations. The format choices reflect a balance between precision requirements and memory efficiency: positions and normals use 16-bit floating point for accurate lighting calculations, while albedo uses 8-bit integers for color data where gamma correction naturally reduces precision requirements.</p>
+</div>
+<div class="paragraph">
+<p>The usage flag combinations enable each resource to serve dual roles: first as render targets during the geometry pass, then as input textures during the lighting pass. This dual usage pattern is characteristic of deferred rendering workflows, where the same data moves through multiple pipeline stages with different access patterns.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_deferred_renderer_setup_geometry_pass_configuration_and_multiple_render_target_setup"><a class="anchor" href="#_deferred_renderer_setup_geometry_pass_configuration_and_multiple_render_target_setup"></a>Deferred Renderer Setup: Geometry Pass Configuration and Multiple Render Target Setup</h3>
+<div class="paragraph">
+<p>Next, we configure the geometry pass that populates the G-Buffer with geometric information from the scene’s 3D models.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)">    <span class="hljs-comment">// Configure geometry pass for G-Buffer population</span>
+    <span class="hljs-comment">// This pass renders all geometry and stores intermediate data for lighting calculations</span>
+    graph.AddPass(<span class="hljs-string">"GeometryPass"</span>,
+                 {},                                                        <span class="hljs-comment">// No input dependencies - first pass in pipeline</span>
+                 {<span class="hljs-string">"GBuffer_Position"</span>, <span class="hljs-string">"GBuffer_Normal"</span>, <span class="hljs-string">"GBuffer_Albedo"</span>, <span class="hljs-string">"Depth"</span>},  <span class="hljs-comment">// Outputs all G-Buffer components</span>
+                 [&amp;](vk::raii::CommandBuffer&amp; cmd) {
+
+                     <span class="hljs-comment">// Configure multiple render target attachments for G-Buffer output</span>
+                     <span class="hljs-comment">// Each attachment corresponds to a different geometric property</span>
+                     <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::RenderingAttachmentInfoKHR, <span class="hljs-number">3</span>&gt; colorAttachments;
+
+                     <span class="hljs-comment">// Configure position attachment - world space vertex positions</span>
+                     colorAttachments[<span class="hljs-number">0</span>].setImageView(<span class="hljs-comment">/* GBuffer_Position view */</span>)    <span class="hljs-comment">// Target position buffer</span>
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)  <span class="hljs-comment">// Optimal for writes</span>
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       <span class="hljs-comment">// Clear to known state</span>
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    <span class="hljs-comment">// Preserve for lighting pass</span>
+
+                     <span class="hljs-comment">// Configure normal attachment - surface normals in world space</span>
+                     colorAttachments[<span class="hljs-number">1</span>].setImageView(<span class="hljs-comment">/* GBuffer_Normal view */</span>)      <span class="hljs-comment">// Target normal buffer</span>
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       <span class="hljs-comment">// Clear to default normal</span>
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    <span class="hljs-comment">// Preserve for lighting</span>
+
+                     <span class="hljs-comment">// Configure albedo attachment - surface color and material properties</span>
+                     colorAttachments[<span class="hljs-number">2</span>].setImageView(<span class="hljs-comment">/* GBuffer_Albedo view */</span>)      <span class="hljs-comment">// Target albedo buffer</span>
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       <span class="hljs-comment">// Clear to default color</span>
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    <span class="hljs-comment">// Preserve for lighting</span>
+
+                     <span class="hljs-comment">// Configure depth attachment for occlusion culling</span>
+                     vk::RenderingAttachmentInfoKHR depthAttachment;
+                     depthAttachment.setImageView(<span class="hljs-comment">/* Depth view */</span>)                   <span class="hljs-comment">// Target depth buffer</span>
+                                   .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)  <span class="hljs-comment">// Optimal for depth ops</span>
+                                   .setLoadOp(vk::AttachmentLoadOp::eClear)           <span class="hljs-comment">// Clear to far plane</span>
+                                   .setStoreOp(vk::AttachmentStoreOp::eStore)         <span class="hljs-comment">// Preserve for lighting pass</span>
+                                   .setClearValue({<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>});                        <span class="hljs-comment">// Clear to maximum depth</span>
+
+                     <span class="hljs-comment">// Assemble complete rendering configuration</span>
+                     vk::RenderingInfoKHR renderingInfo;
+                     renderingInfo.setRenderArea({{<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {width, height}})          <span class="hljs-comment">// Full screen rendering</span>
+                                  .setLayerCount(<span class="hljs-number">1</span>)                                   <span class="hljs-comment">// Single layer rendering</span>
+                                  .setColorAttachmentCount(colorAttachments.size())  <span class="hljs-comment">// Number of G-Buffer targets</span>
+                                  .setPColorAttachments(colorAttachments.data())     <span class="hljs-comment">// G-Buffer attachment array</span>
+                                  .setPDepthAttachment(&amp;depthAttachment);            <span class="hljs-comment">// Depth testing configuration</span>
+
+                     <span class="hljs-comment">// Execute geometry rendering with dynamic rendering</span>
+                     cmd.beginRendering(renderingInfo);                              <span class="hljs-comment">// Begin G-Buffer population</span>
+
+                     <span class="hljs-comment">// Bind geometry pipeline and render all scene objects</span>
+                     <span class="hljs-comment">// Each draw call populates position, normal, and albedo for visible fragments</span>
+                     <span class="hljs-comment">// ... (geometry rendering implementation would go here)</span>
+
+                     cmd.endRendering();                                             <span class="hljs-comment">// Complete G-Buffer population</span>
+                 });</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The geometry pass configuration demonstrates the power of deferred rendering’s separation of concerns, where geometric complexity is handled independently of lighting complexity. The multiple render target setup enables simultaneous output to all G-Buffer components in a single rendering pass, maximizing GPU efficiency compared to multiple separate passes.</p>
+</div>
+<div class="paragraph">
+<p>The dynamic rendering approach eliminates the need to pre-configure render pass objects, providing flexibility to adjust G-Buffer formats or attachment counts based on runtime requirements. This flexibility is particularly valuable for techniques like adaptive quality settings or optional G-Buffer components for different material types.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_deferred_renderer_setup_lighting_pass_configuration_and_screen_space_processing"><a class="anchor" href="#_deferred_renderer_setup_lighting_pass_configuration_and_screen_space_processing"></a>Deferred Renderer Setup: Lighting Pass Configuration and Screen-Space Processing</h3>
+<div class="paragraph">
+<p>Now we should set up the lighting pass that reads from the G-Buffer and performs all lighting calculations in screen space, producing the final rendered image.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)">    <span class="hljs-comment">// Configure lighting pass for screen-space illumination calculations</span>
+    <span class="hljs-comment">// This pass reads G-Buffer data and computes final lighting for each pixel</span>
+    graph.AddPass(<span class="hljs-string">"LightingPass"</span>,
+                 {<span class="hljs-string">"GBuffer_Position"</span>, <span class="hljs-string">"GBuffer_Normal"</span>, <span class="hljs-string">"GBuffer_Albedo"</span>, <span class="hljs-string">"Depth"</span>},  <span class="hljs-comment">// Read all G-Buffer components</span>
+                 {<span class="hljs-string">"FinalColor"</span>},                                            <span class="hljs-comment">// Output final lit result</span>
+                 [&amp;](vk::raii::CommandBuffer&amp; cmd) {
+
+                     <span class="hljs-comment">// Configure single color output for final lighting result</span>
+                     vk::RenderingAttachmentInfoKHR colorAttachment;
+                     colorAttachment.setImageView(<span class="hljs-comment">/* FinalColor view */</span>)             <span class="hljs-comment">// Target final color buffer</span>
+                                   .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)  <span class="hljs-comment">// Optimal for color writes</span>
+                                   .setLoadOp(vk::AttachmentLoadOp::eClear)          <span class="hljs-comment">// Clear to background color</span>
+                                   .setStoreOp(vk::AttachmentStoreOp::eStore)        <span class="hljs-comment">// Preserve final result</span>
+                                   .setClearValue({<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>});        <span class="hljs-comment">// Clear to black background</span>
+
+                     <span class="hljs-comment">// Configure lighting pass rendering without depth testing</span>
+                     <span class="hljs-comment">// Depth testing unnecessary since we're processing each pixel exactly once</span>
+                     vk::RenderingInfoKHR renderingInfo;
+                     renderingInfo.setRenderArea({{<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {width, height}})          <span class="hljs-comment">// Full screen processing</span>
+                                  .setLayerCount(<span class="hljs-number">1</span>)                                   <span class="hljs-comment">// Single layer output</span>
+                                  .setColorAttachmentCount(<span class="hljs-number">1</span>)                        <span class="hljs-comment">// Single color output</span>
+                                  .setPColorAttachments(&amp;colorAttachment);           <span class="hljs-comment">// Final color attachment</span>
+
+                     <span class="hljs-comment">// Execute screen-space lighting calculations</span>
+                     cmd.beginRendering(renderingInfo);                              <span class="hljs-comment">// Begin lighting pass</span>
+
+                     <span class="hljs-comment">// Bind lighting pipeline and draw full-screen quad</span>
+                     <span class="hljs-comment">// Fragment shader reads G-Buffer textures and computes lighting for each pixel</span>
+                     <span class="hljs-comment">// All scene lights are processed in a single screen-space pass</span>
+                     <span class="hljs-comment">// ... (lighting calculation implementation would go here)</span>
+
+                     cmd.endRendering();                                             <span class="hljs-comment">// Complete lighting calculations</span>
+                 });
+
+    <span class="hljs-comment">// Compile the complete rendergraph for execution</span>
+    <span class="hljs-comment">// This analyzes dependencies and generates optimal execution plan</span>
+    graph.Compile();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The lighting pass represents the core advantage of deferred rendering: decoupling lighting complexity from geometric complexity. By processing lighting in screen space, the cost becomes proportional to screen resolution rather than scene complexity, enabling efficient handling of scenes with many lights or complex lighting models.</p>
+</div>
+<div class="paragraph">
+<p>The single render target configuration reflects the unified nature of the lighting pass, where all lighting contributions are accumulated into the final color buffer. This approach enables advanced lighting techniques like physically-based rendering or global illumination algorithms that would be prohibitively expensive in forward rendering scenarios with complex geometry.</p>
+</div>
+<div class="sect3">
+<h4 id="_best_practices_for_rendergraphs_and_synchronization"><a class="anchor" href="#_best_practices_for_rendergraphs_and_synchronization"></a>Best Practices for Rendergraphs and Synchronization</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Minimize Synchronization</strong>: Use the rendergraph to minimize the number of synchronization points.</p>
+</li>
+<li>
+<p><strong>Batch Similar Operations</strong>: Group similar operations together to reduce state changes.</p>
+</li>
+<li>
+<p><strong>Use Appropriate Access Flags</strong>: Be specific about which access types you need to synchronize.</p>
+</li>
+<li>
+<p><strong>Avoid Redundant Barriers</strong>: Let the rendergraph eliminate redundant barriers.</p>
+</li>
+<li>
+<p><strong>Consider Memory Aliasing</strong>: Use the rendergraph’s memory aliasing capabilities to reduce memory usage.</p>
+</li>
+<li>
+<p><strong>Profile and Optimize</strong>: Use GPU profiling tools to identify synchronization bottlenecks.</p>
+</li>
+<li>
+<p><strong>Handle Platform Differences</strong>: Different GPUs may have different synchronization requirements.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)"><span class="hljs-comment">// Forward declarations</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RenderPass</span>;</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RenderTarget</span>;</span>
+
+<span class="hljs-comment">// Render pass manager</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RenderPassManager</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;RenderPass&gt;&gt; renderPasses;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;RenderPass*&gt; sortedPasses;
+    <span class="hljs-keyword">bool</span> dirty = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-keyword">typename</span>... Args&gt;
+    T* <span class="hljs-title">AddRenderPass</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name, Args&amp;&amp;... args)</span> </span>{
+        <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">std</span>::is_base_of&lt;RenderPass, T&gt;::value, <span class="hljs-string">"T must derive from RenderPass"</span>);
+
+        <span class="hljs-keyword">auto</span> it = renderPasses.find(name);
+        <span class="hljs-keyword">if</span> (it != renderPasses.end()) {
+            <span class="hljs-keyword">return</span> <span class="hljs-keyword">dynamic_cast</span>&lt;T*&gt;(it-&gt;second.get());
+        }
+
+        <span class="hljs-keyword">auto</span> pass = <span class="hljs-built_in">std</span>::make_unique&lt;T&gt;(<span class="hljs-built_in">std</span>::forward&lt;Args&gt;(args)...);
+        T* passPtr = pass.get();
+        renderPasses[name] = <span class="hljs-built_in">std</span>::move(pass);
+        dirty = <span class="hljs-literal">true</span>;
+
+        <span class="hljs-keyword">return</span> passPtr;
+    }
+
+    <span class="hljs-function">RenderPass* <span class="hljs-title">GetRenderPass</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = renderPasses.find(name);
+        <span class="hljs-keyword">if</span> (it != renderPasses.end()) {
+            <span class="hljs-keyword">return</span> it-&gt;second.get();
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveRenderPass</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = renderPasses.find(name);
+        <span class="hljs-keyword">if</span> (it != renderPasses.end()) {
+            renderPasses.erase(it);
+            dirty = <span class="hljs-literal">true</span>;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Execute</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>{
+        <span class="hljs-keyword">if</span> (dirty) {
+            SortPasses();
+            dirty = <span class="hljs-literal">false</span>;
+        }
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> pass : sortedPasses) {
+            pass-&gt;Execute(commandBuffer);
+        }
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SortPasses</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Topologically sort render passes based on dependencies</span>
+        sortedPasses.clear();
+
+        <span class="hljs-comment">// Create a copy of render passes for sorting</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, RenderPass*&gt; passMap;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; [name, pass] : renderPasses) {
+            passMap[name] = pass.get();
+        }
+
+        <span class="hljs-comment">// Perform topological sort</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_set</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; visited;
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_set</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; visiting;
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; [name, pass] : passMap) {
+            <span class="hljs-keyword">if</span> (visited.find(name) == visited.end()) {
+                TopologicalSort(name, passMap, visited, visiting);
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">TopologicalSort</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name,
+                         <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, RenderPass*&gt;&amp; passMap,
+                         <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_set</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;&amp; visited,
+                         <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_set</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;&amp; visiting)</span> </span>{
+        visiting.insert(name);
+
+        <span class="hljs-keyword">auto</span> pass = passMap.at(name);
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; dep : pass-&gt;GetDependencies()) {
+            <span class="hljs-keyword">if</span> (visited.find(dep) == visited.end()) {
+                <span class="hljs-keyword">if</span> (visiting.find(dep) != visiting.end()) {
+                    <span class="hljs-comment">// Circular dependency detected</span>
+                    <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Circular dependency detected in render passes"</span>);
+                }
+                TopologicalSort(dep, passMap, visited, visiting);
+            }
+        }
+
+        visiting.erase(name);
+        visited.insert(name);
+        sortedPasses.push_back(pass);
+    }
+};
+
+<span class="hljs-comment">// Base render pass class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RenderPass</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> name;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; dependencies;
+    RenderTarget* target = <span class="hljs-literal">nullptr</span>;
+    <span class="hljs-keyword">bool</span> enabled = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">RenderPass</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; passName)</span> : <span class="hljs-title">name</span><span class="hljs-params">(passName)</span> </span>{}
+    <span class="hljs-keyword">virtual</span> ~RenderPass() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; <span class="hljs-title">GetName</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> name; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddDependency</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; dependency)</span> </span>{
+        dependencies.push_back(dependency);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;&amp; <span class="hljs-title">GetDependencies</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> dependencies;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetRenderTarget</span><span class="hljs-params">(RenderTarget* renderTarget)</span> </span>{
+        target = renderTarget;
+    }
+
+    <span class="hljs-function">RenderTarget* <span class="hljs-title">GetRenderTarget</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> target;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetEnabled</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> isEnabled)</span> </span>{
+        enabled = isEnabled;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsEnabled</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> enabled;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Execute</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>{
+        <span class="hljs-keyword">if</span> (!enabled) <span class="hljs-keyword">return</span>;
+
+        BeginPass(commandBuffer);
+        Render(commandBuffer);
+        EndPass(commandBuffer);
+    }
+
+<span class="hljs-keyword">protected</span>:
+    <span class="hljs-comment">// With dynamic rendering, BeginPass typically calls vkCmdBeginRendering</span>
+    <span class="hljs-comment">// instead of vkCmdBeginRenderPass</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">BeginPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-comment">// With dynamic rendering, EndPass typically calls vkCmdEndRendering</span>
+    <span class="hljs-comment">// instead of vkCmdEndRenderPass</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">EndPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>= <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-comment">// Render target class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RenderTarget</span> {</span>
+<span class="hljs-keyword">private</span>:
+    vk::raii::Image colorImage = <span class="hljs-literal">nullptr</span>;
+    vk::raii::DeviceMemory colorMemory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::ImageView colorImageView = <span class="hljs-literal">nullptr</span>;
+
+    vk::raii::Image depthImage = <span class="hljs-literal">nullptr</span>;
+    vk::raii::DeviceMemory depthMemory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::ImageView depthImageView = <span class="hljs-literal">nullptr</span>;
+
+    <span class="hljs-keyword">uint32_t</span> width;
+    <span class="hljs-keyword">uint32_t</span> height;
+
+<span class="hljs-keyword">public</span>:
+    RenderTarget(<span class="hljs-keyword">uint32_t</span> w, <span class="hljs-keyword">uint32_t</span> h) : width(w), height(h) {
+        <span class="hljs-comment">// Create color and depth images</span>
+        CreateColorResources();
+        CreateDepthResources();
+
+        <span class="hljs-comment">// Note: With dynamic rendering, we don't need to create VkRenderPass</span>
+        <span class="hljs-comment">// or VkFramebuffer objects. Instead, we just create the images and</span>
+        <span class="hljs-comment">// image views that will be used directly with vkCmdBeginRendering.</span>
+    }
+
+    <span class="hljs-comment">// No need for explicit destructor with RAII objects</span>
+
+    <span class="hljs-function">vk::ImageView <span class="hljs-title">GetColorImageView</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> *colorImageView; }
+    <span class="hljs-function">vk::ImageView <span class="hljs-title">GetDepthImageView</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> *depthImageView; }
+
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">GetWidth</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> width; }
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">GetHeight</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> height; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateColorResources</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Implementation to create color image, memory, and view</span>
+        <span class="hljs-comment">// With dynamic rendering, we just need to create the image and image view</span>
+        <span class="hljs-comment">// that will be used with vkCmdBeginRendering</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateDepthResources</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Implementation to create depth image, memory, and view</span>
+        <span class="hljs-comment">// With dynamic rendering, we just need to create the image and image view</span>
+        <span class="hljs-comment">// that will be used with vkCmdBeginRendering</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    vk::<span class="hljs-function">raii::Device&amp; <span class="hljs-title">GetDevice</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get device from somewhere (e.g., singleton or parameter)</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">static</span> vk::raii::Device device = <span class="hljs-literal">nullptr</span>; <span class="hljs-comment">// Placeholder</span>
+        <span class="hljs-keyword">return</span> device;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_specific_render_passes"><a class="anchor" href="#_implementing_specific_render_passes"></a>Implementing Specific Render Passes</h3>
+<div class="paragraph">
+<p>Now let’s implement some specific render passes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)"><span class="hljs-comment">// Geometry pass for deferred rendering</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">GeometryPass</span> :</span> <span class="hljs-keyword">public</span> RenderPass {
+<span class="hljs-keyword">private</span>:
+    CullingSystem* cullingSystem;
+
+    <span class="hljs-comment">// G-buffer textures</span>
+    RenderTarget* gBuffer;
+
+<span class="hljs-keyword">public</span>:
+    GeometryPass(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name, CullingSystem* culling)
+        : RenderPass(name), cullingSystem(culling) {
+        <span class="hljs-comment">// Create G-buffer render target</span>
+        gBuffer = <span class="hljs-keyword">new</span> RenderTarget(<span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>); <span class="hljs-comment">// Example resolution</span>
+        SetRenderTarget(gBuffer);
+    }
+
+    ~GeometryPass() <span class="hljs-keyword">override</span> {
+        <span class="hljs-keyword">delete</span> gBuffer;
+    }
+
+<span class="hljs-keyword">protected</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">BeginPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Begin rendering with dynamic rendering</span>
+        vk::RenderingInfoKHR renderingInfo;
+
+        <span class="hljs-comment">// Set up color attachment</span>
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(gBuffer-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}));
+
+        <span class="hljs-comment">// Set up depth attachment</span>
+        vk::RenderingAttachmentInfoKHR depthAttachment;
+        depthAttachment.setImageView(gBuffer-&gt;GetDepthImageView())
+                       .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearDepthStencilValue(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>));
+
+        <span class="hljs-comment">// Configure rendering info</span>
+        renderingInfo.setRenderArea(vk::Rect2D({<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {gBuffer-&gt;GetWidth(), gBuffer-&gt;GetHeight()}))
+                     .setLayerCount(<span class="hljs-number">1</span>)
+                     .setColorAttachmentCount(<span class="hljs-number">1</span>)
+                     .setPColorAttachments(&amp;colorAttachment)
+                     .setPDepthAttachment(&amp;depthAttachment);
+
+        <span class="hljs-comment">// Begin dynamic rendering</span>
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Get visible entities</span>
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; visibleEntities = cullingSystem-&gt;GetVisibleEntities();
+
+        <span class="hljs-comment">// Render each entity to G-buffer</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> entity : visibleEntities) {
+            <span class="hljs-keyword">auto</span> meshComponent = entity-&gt;GetComponent&lt;MeshComponent&gt;();
+            <span class="hljs-keyword">auto</span> transformComponent = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+
+            <span class="hljs-keyword">if</span> (meshComponent &amp;&amp; transformComponent) {
+                <span class="hljs-comment">// Bind pipeline for G-buffer rendering</span>
+                <span class="hljs-comment">// ...</span>
+
+                <span class="hljs-comment">// Set model matrix</span>
+                <span class="hljs-comment">// ...</span>
+
+                <span class="hljs-comment">// Draw mesh</span>
+                <span class="hljs-comment">// ...</span>
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">EndPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// End dynamic rendering</span>
+        commandBuffer.endRendering();
+    }
+};
+
+<span class="hljs-comment">// Lighting pass for deferred rendering</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">LightingPass</span> :</span> <span class="hljs-keyword">public</span> RenderPass {
+<span class="hljs-keyword">private</span>:
+    GeometryPass* geometryPass;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Light*&gt; lights;
+
+<span class="hljs-keyword">public</span>:
+    LightingPass(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name, GeometryPass* gPass)
+        : RenderPass(name), geometryPass(gPass) {
+        <span class="hljs-comment">// Add dependency on geometry pass</span>
+        AddDependency(gPass-&gt;GetName());
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddLight</span><span class="hljs-params">(Light* light)</span> </span>{
+        lights.push_back(light);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveLight</span><span class="hljs-params">(Light* light)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::find(lights.begin(), lights.end(), light);
+        <span class="hljs-keyword">if</span> (it != lights.end()) {
+            lights.erase(it);
+        }
+    }
+
+<span class="hljs-keyword">protected</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">BeginPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Begin rendering with dynamic rendering</span>
+        vk::RenderingInfoKHR renderingInfo;
+
+        <span class="hljs-comment">// Set up color attachment for the lighting pass</span>
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(GetRenderTarget()-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}));
+
+        <span class="hljs-comment">// Configure rendering info</span>
+        renderingInfo.setRenderArea(vk::Rect2D({<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {GetRenderTarget()-&gt;GetWidth(), GetRenderTarget()-&gt;GetHeight()}))
+                     .setLayerCount(<span class="hljs-number">1</span>)
+                     .setColorAttachmentCount(<span class="hljs-number">1</span>)
+                     .setPColorAttachments(&amp;colorAttachment);
+
+        <span class="hljs-comment">// Begin dynamic rendering</span>
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Bind G-buffer textures from the geometry pass</span>
+        <span class="hljs-keyword">auto</span> gBuffer = geometryPass-&gt;GetRenderTarget();
+
+        <span class="hljs-comment">// Set up descriptor sets for G-buffer textures</span>
+        <span class="hljs-comment">// With dynamic rendering, we access the G-buffer textures directly as shader resources</span>
+        <span class="hljs-comment">// rather than as subpass inputs</span>
+
+        <span class="hljs-comment">// Render full-screen quad with lighting shader</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-comment">// For each light</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> light : lights) {
+            <span class="hljs-comment">// Set light properties</span>
+            <span class="hljs-comment">// ...</span>
+
+            <span class="hljs-comment">// Draw light volume</span>
+            <span class="hljs-comment">// ...</span>
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">EndPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// End dynamic rendering</span>
+        commandBuffer.endRendering();
+    }
+};
+
+<span class="hljs-comment">// Post-process effect base class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PostProcessEffect</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~PostProcessEffect() = <span class="hljs-keyword">default</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Apply</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>= <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-comment">// Post-processing pass</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PostProcessPass</span> :</span> <span class="hljs-keyword">public</span> RenderPass {
+<span class="hljs-keyword">private</span>:
+    LightingPass* lightingPass;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;PostProcessEffect*&gt; effects;
+
+<span class="hljs-keyword">public</span>:
+    PostProcessPass(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name, LightingPass* lPass)
+        : RenderPass(name), lightingPass(lPass) {
+        <span class="hljs-comment">// Add dependency on lighting pass</span>
+        AddDependency(lPass-&gt;GetName());
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddEffect</span><span class="hljs-params">(PostProcessEffect* effect)</span> </span>{
+        effects.push_back(effect);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveEffect</span><span class="hljs-params">(PostProcessEffect* effect)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::find(effects.begin(), effects.end(), effect);
+        <span class="hljs-keyword">if</span> (it != effects.end()) {
+            effects.erase(it);
+        }
+    }
+
+<span class="hljs-keyword">protected</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">BeginPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Begin rendering with dynamic rendering</span>
+        vk::RenderingInfoKHR renderingInfo;
+
+        <span class="hljs-comment">// Set up color attachment for the post-processing pass</span>
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(GetRenderTarget()-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}));
+
+        <span class="hljs-comment">// Configure rendering info</span>
+        renderingInfo.setRenderArea(vk::Rect2D({<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {GetRenderTarget()-&gt;GetWidth(), GetRenderTarget()-&gt;GetHeight()}))
+                     .setLayerCount(<span class="hljs-number">1</span>)
+                     .setColorAttachmentCount(<span class="hljs-number">1</span>)
+                     .setPColorAttachments(&amp;colorAttachment);
+
+        <span class="hljs-comment">// Begin dynamic rendering</span>
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// With dynamic rendering, each effect can set up its own rendering state</span>
+        <span class="hljs-comment">// and access input textures directly as shader resources</span>
+
+        <span class="hljs-comment">// Apply each post-process effect</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> effect : effects) {
+            effect-&gt;Apply(commandBuffer);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">EndPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// End dynamic rendering</span>
+        commandBuffer.endRendering();
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_command_generation_and_execution"><a class="anchor" href="#_command_generation_and_execution"></a>Command Generation and Execution</h3>
+<div class="paragraph">
+<p>Once we have our render passes set up, we need to generate and execute commands:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 20 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Renderer</span> {</span>
+<span class="hljs-keyword">private</span>:
+    vk::raii::Device device = <span class="hljs-literal">nullptr</span>;
+    vk::Queue graphicsQueue;
+    vk::raii::CommandPool commandPool = <span class="hljs-literal">nullptr</span>;
+
+    RenderPassManager renderPassManager;
+    CullingSystem cullingSystem;
+
+    <span class="hljs-comment">// Current frame resources</span>
+    vk::raii::CommandBuffer commandBuffer = <span class="hljs-literal">nullptr</span>;
+    vk::raii::Fence fence = <span class="hljs-literal">nullptr</span>;
+    vk::raii::Semaphore imageAvailableSemaphore = <span class="hljs-literal">nullptr</span>;
+    vk::raii::Semaphore renderFinishedSemaphore = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-keyword">public</span>:
+    Renderer(vk::raii::Device&amp; dev, vk::Queue <span class="hljs-built_in">queue</span>) : device(dev), graphicsQueue(<span class="hljs-built_in">queue</span>) {
+        <span class="hljs-comment">// Create command pool</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-comment">// Create synchronization objects</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-comment">// Set up render passes</span>
+        SetupRenderPasses();
+    }
+
+    <span class="hljs-comment">// No need for explicit destructor with RAII objects</span>
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetCamera</span><span class="hljs-params">(Camera* camera)</span> </span>{
+        cullingSystem.SetCamera(camera);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Entity*&gt;&amp; entities)</span> </span>{
+        <span class="hljs-comment">// Wait for previous frame to finish</span>
+        fence.wait(UINT64_MAX);
+        fence.reset();
+
+        <span class="hljs-comment">// Reset command buffer</span>
+        commandBuffer.reset();
+
+        <span class="hljs-comment">// Perform culling</span>
+        cullingSystem.CullScene(entities);
+
+        <span class="hljs-comment">// Record commands</span>
+        vk::CommandBufferBeginInfo beginInfo;
+        commandBuffer.begin(beginInfo);
+
+        <span class="hljs-comment">// Execute render passes</span>
+        renderPassManager.Execute(commandBuffer);
+
+        commandBuffer.end();
+
+        <span class="hljs-comment">// Submit command buffer</span>
+        vk::SubmitInfo submitInfo;
+
+        <span class="hljs-comment">// With vk::raii, we need to dereference the command buffer</span>
+        vk::CommandBuffer rawCommandBuffer = *commandBuffer;
+        submitInfo.setCommandBufferCount(<span class="hljs-number">1</span>);
+        submitInfo.setPCommandBuffers(&amp;rawCommandBuffer);
+
+        <span class="hljs-comment">// Set up wait and signal semaphores</span>
+        vk::PipelineStageFlags waitStages[] = { vk::PipelineStageFlagBits::eColorAttachmentOutput };
+
+        <span class="hljs-comment">// With vk::raii, we need to dereference the semaphores</span>
+        vk::Semaphore rawImageAvailableSemaphore = *imageAvailableSemaphore;
+        vk::Semaphore rawRenderFinishedSemaphore = *renderFinishedSemaphore;
+
+        submitInfo.setWaitSemaphoreCount(<span class="hljs-number">1</span>);
+        submitInfo.setPWaitSemaphores(&amp;rawImageAvailableSemaphore);
+        submitInfo.setPWaitDstStageMask(waitStages);
+        submitInfo.setSignalSemaphoreCount(<span class="hljs-number">1</span>);
+        submitInfo.setPSignalSemaphores(&amp;rawRenderFinishedSemaphore);
+
+        <span class="hljs-comment">// With vk::raii, we need to dereference the fence</span>
+        vk::Fence rawFence = *fence;
+        graphicsQueue.submit(<span class="hljs-number">1</span>, &amp;submitInfo, rawFence);
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetupRenderPasses</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Create geometry pass</span>
+        <span class="hljs-keyword">auto</span> geometryPass = renderPassManager.AddRenderPass&lt;GeometryPass&gt;(<span class="hljs-string">"GeometryPass"</span>, &amp;cullingSystem);
+
+        <span class="hljs-comment">// Create lighting pass</span>
+        <span class="hljs-keyword">auto</span> lightingPass = renderPassManager.AddRenderPass&lt;LightingPass&gt;(<span class="hljs-string">"LightingPass"</span>, geometryPass);
+
+        <span class="hljs-comment">// Create post-process pass</span>
+        <span class="hljs-keyword">auto</span> postProcessPass = renderPassManager.AddRenderPass&lt;PostProcessPass&gt;(<span class="hljs-string">"PostProcessPass"</span>, lightingPass);
+
+        <span class="hljs-comment">// Add post-process effects</span>
+        <span class="hljs-comment">// ...</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_rendering_techniques"><a class="anchor" href="#_advanced_rendering_techniques"></a>Advanced Rendering Techniques</h3>
+<div class="paragraph">
+<p>For detailed information about advanced rendering techniques such as Deferred Rendering, Forward+ Rendering, and Physically Based Rendering (PBR), please refer to the <a href="../Appendix/appendix.html#advanced-rendering-techniques" class="xref page">Advanced Rendering Techniques</a> section in the Appendix. This section includes references to valuable resources for further reading.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>A well-designed rendering pipeline is essential for creating a flexible and efficient rendering engine. By implementing the techniques described in this section, you can create a system that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Efficiently culls invisible objects</p>
+</li>
+<li>
+<p>Organizes rendering into passes with clear dependencies</p>
+</li>
+<li>
+<p>Supports advanced rendering techniques like deferred rendering and PBR</p>
+</li>
+<li>
+<p>Can be easily extended with new effects and features</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore event systems, which provide a flexible way for different parts of your engine to communicate with each other.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_resource_management.html" class="xref page">Previous: Resource Management</a> | <a href="06_event_systems.html" class="xref page">Next: Event Systems</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

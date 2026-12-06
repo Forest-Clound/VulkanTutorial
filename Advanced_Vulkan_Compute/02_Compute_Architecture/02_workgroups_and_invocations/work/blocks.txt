@@ -1,0 +1,34 @@
+b001 h1       L10    | Workgroups and Invocations: The 3D Lattice
+b002 h2       L12    | Introduction
+b003 p        L14    | In the basic compute tutorial, we used a simple one-dimensional dispatch. While that works for simple tasks, it doesn’t represent how the GPU actually schedules work. To write high-performance kernels, you need to understand how Vulkan’s 3D grid system maps to the physical silicon of the GPU.
+b004 p        L16    | The grid system is more than just a convenient way to index into textures; it defines how your workload is subdivided and scheduled across the hardware.
+b005 h2       L18    | The Three-Tier Hierarchy
+b006 p        L20    | When you define a compute dispatch, you are working with a hierarchy of units. Getting these dimensions right is the first step toward high performance.
+b007 li       L22    | **Global Dispatch Grid**: This is the entire workload, defined in `vkCmdDispatch(x, y, z)`.
+b008 li       L23    | **Workgroups**: The global grid is subdivided into workgroups. The GPU’s hardware scheduler assigns these workgroups to physical compute units.
+b009 li       L24    | **Invocations**: Each workgroup contains multiple individual threads, defined by the `local_size` in your shader.
+b010 h3       L26    | Workgroup Locality
+b011 p        L28    | In the previous section, we mentioned that a workgroup cannot be split across multiple physical **Compute Units** (CU, on AMD/Intel) or **Streaming Multiprocessors** (SM, on NVIDIA). This means that all invocations within a workgroup are physically executed on the same hardware block.
+b012 p        L30    | This locality is a key design constraint. It allows invocations in the same workgroup to share a fast, local memory known as **LDS** (Local Data Store) or **groupshared** memory, but it also means that the size of your workgroup is limited by the physical resources of a single CU/SM. If your workgroup size is too large, the GPU simply won’t be able to schedule it.
+b013 h2       L32    | The Math of Indexing
+b014 p        L34    | Vulkan provides several built-in variables to help you find your place in the grid. In Slang, these are typically passed as parameters to the entry point using semantics like `SV_DispatchThreadID`, `SV_GroupThreadID`, and `SV_GroupID`.
+b015 p        L36    | Let’s look at how these relate in a typical shader:
+b016 code slang    L39    (13 lines, kept as is)
+b017 p        L54    | Using a 2D or 3D grid makes spatial tasks (like image processing or physics simulations) much cleaner. Instead of manually calculating a 1D index, you can use `.xy` or `.xyz` coordinates that match your data structure.
+b018 h2       L56    | Choosing Optimal Sizes
+b019 p        L58    | A common mistake is choosing workgroup sizes based solely on what "fits" your data. For example, if you’re processing a 10x10 image, you might choose a workgroup size of (10, 10, 1).
+b020 p        L60    | However, GPUs execute invocations in bundles of 32 or 64—known as **Subgroups**, **Warps** (NVIDIA), or **Wavefronts** (AMD). If your workgroup size is not a multiple of the hardware’s native bundle size, you are leaving silicon idle. This is called **internal fragmentation**.
+b021 h3       L62    | The Rule of 32/64
+b022 li       L64    | **NVIDIA** GPUs typically prefer multiples of **32** (Warps).
+b023 li       L65    | **AMD** GPUs typically prefer multiples of **64** (Wavefronts), though modern RDNA architectures can also handle 32.
+b024 li       L66    | **Intel** GPUs have variable sizes (8, 16, 32).
+b025 li       L67    | **Mobile** GPUs vary the most: Arm Mali and Qualcomm Adreno may report a subgroup size anywhere from 4 to 128, and the maximum invocations per workgroup can be as low as 128 (versus 1024 on desktop). Never hard-code these — query them at runtime, as explained in [Compute on Android](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute.html).
+b026 p        L69    | A safe, portable choice for many **desktop** workloads is a workgroup size of **64** or **256** (e.g., `16x16` or `8x8x4`). This ensures that most hardware can keep its **SIMD** (Single Instruction, Multiple Data) lanes full. On mobile, prefer smaller groups that respect the device’s reported `maxComputeWorkGroupInvocations` and a multiple of its actual `subgroupSize`.
+b027 h2       L71    | Dispatching the Work
+b028 p        L73    | When you call `vkCmdDispatch(groupCountX, groupCountY, groupCountZ)`, you are defining how many times the `local_size` block is repeated.
+b029 p        L75    | If you have an image of size `width` x `height` and a workgroup size of `16x16`, your dispatch would look like this:
+b030 code cpp      L78    (3 lines, kept as is)
+b031 p        L83    | Note the use of "rounding up" (`(width + 15) / 16`). This ensures that if your image size isn’t a perfect multiple of 16, you don’t miss the last few pixels. Inside the shader, you would then use a bounds check: `if (x < width && y < height)`.
+b032 h2       L85    | What’s Next?
+b033 p        L87    | Understanding how workgroups map to hardware is the foundation of GPU compute. But mapping work to hardware is only part of the story; we also need to keep that hardware busy. In the next section, we’ll talk about **Occupancy** and how to hide the massive latency of VRAM.
+b034 p        L89    | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/01_introduction.html) \| [Next: Occupancy and Latency Hiding](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/03_occupancy_and_latency_hiding.html)

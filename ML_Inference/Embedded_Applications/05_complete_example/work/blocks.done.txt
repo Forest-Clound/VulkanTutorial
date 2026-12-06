@@ -1,0 +1,66 @@
+b001 h1       L10    | Complete Embedded Application: The Smart Wildlife Camera
+b002 p        L12    | You have mastered cross-compilation, built zero-copy camera pipelines, and tuned your energy consumption using PID controllers. Now, it is time to bring it all together.
+b003 p        L14    | In this final case study, we are going to build a **Smart Wildlife Camera**. This is a battery-powered, headless system designed to be bolted to a tree in a remote forest. It must sit silently for days, wake up only when it detects motion, classify the species it sees using a quantized neural network, and log the results to a hardened telemetry database.
+b004 h2       L16    | The Mission Requirements
+b005 p        L18    | To be successful in the field, our camera must meet several competing physical and logical constraints:
+b006 li       L20    | **Platform**: Raspberry Pi 5 (8GB) with a Sony IMX219 [MIPI CSI](https://mipi.org/specifications/csi-2) Camera.
+b007 li       L21    | **Operating Environment**: Headless (no display), passive cooling (sealed IP67 case), solar-recharged battery.
+b008 li       L22    | **Inference Goal**: Classify 50 species of local wildlife at `⟦\ge 15⟧` FPS.
+b009 li       L23    | **Energy Goal**: `⟦< 1.5W⟧` average draw to survive a 48-hour mission on a 10,000mAh power bank.
+b010 li       L24    | **Reliability**: Must auto-start on boot, survive kernel panics, and handle power fluctuations autonomously.
+b011 h2       L26    | System Architecture: The "Asynchronous Triple-Thread"
+b012 p        L28    | In an embedded product, we avoid the "Big Loop" pattern. A single stalled thread (e.g., waiting for an I/O write to a slow SD card) shouldn’t stop the camera from seeing. We use three independent service threads coordinated by **Lock-Free Queues**.
+b013 p        L30    | Wildlife Camera Software Architecture
+b014 code          L33    (13 lines, kept as is)
+b015 li       L48    | **The Capture Thread (V4L2)**: Grabs YUV frames and manages the `dmabuf` queue. It provides the "Pulse" of the system.
+b016 li       L49    | **The Inference Thread (Vulkan)**: Performs motion detection, format conversion, and ML inference on the GPU. It is the "Brain."
+b017 li       L50    | **The Persistence Thread (SQLite)**: Writes metadata to the SD card and manages cloud telemetry (via LTE/LoRa). It is the "Memory."
+b018 h2       L52    | Phase 1: The Zero-Copy "Heart"
+b019 p        L54    | We implement the pipeline from Chapter 3. The camera hardware writes directly into memory that our Vulkan compute shaders can access. We wrap the V4L2 and Vulkan logic into a robust `FrameManager` class.
+b020 code cpp      L57    (33 lines, kept as is)
+b021 h2       L92    | Phase 2: The Power-Aware Motion Trigger
+b022 p        L94    | To survive for days, we don’t run the heavy MobileNetV2 model on every frame. We run a **Lightweight Motion Detector** compute shader first. This shader costs `⟦< 0.1ms⟧` of GPU time.
+b023 code glsl     L97    (15 lines, kept as is)
+b024 p        L114   | If the `motionCounter` is below a threshold (e.g., less than 0.5% of the pixels changed), the **Inference Thread** immediately goes back to sleep using `vkWaitForFences`. This allows the SoC to stay in a low-power state `⟦95\%⟧` of the time, only "waking up" the heavy neural network when an animal is actually present.
+b025 h2       L116   | Phase 3: The Hardened Main Loop (Watchdog)
+b026 p        L118   | Our `main()` function is designed for a "Field Device." In a remote forest, if the application hangs due to a driver race condition, there is no human to press the reset button. The **Hardware Watchdog**, managed via the [Linux Watchdog API](https://www.kernel.org/doc/Documentation/watchdog/watchdog-api.txt), is our insurance policy.
+b027 h3       L120   | Watchdog Logic: The "Heartbeat" Math
+b028 p        L122   | The kernel watchdog expects a "Heartbeat" (a write to `/dev/watchdog`) every `⟦T_{heart}⟧` seconds. If the application crashes or deadlocks, the write stops, and the hardware forces a hard reset after `⟦T_{timeout}⟧` seconds.
+b029 code cpp      L125   (27 lines, kept as is)
+b030 h2       L154   | Phase 4: Self-Healing State Machine
+b031 p        L156   | In the real world, things fail. A MIPI CSI camera might occasionally drop a frame or return a "Buffer Timeout" due to electrical noise. Instead of crashing, our app uses a **Self-Healing State Machine**.
+b032 code cpp      L159   (28 lines, kept as is)
+b033 h2       L189   | Phase 5: Runtime Performance Profiling
+b034 p        L191   | In the field, you can’t attach a debugger. You need **Live Telemetry** to understand why the system might be slowing down. We implement a lightweight profiling hook that logs the timing of each stage to our SQLite database.
+b035 code cpp      L194   (12 lines, kept as is)
+b036 h3       L208   | Analyzing the Roofline in the Field
+b037 p        L210   | By looking at the ratio of `preprocMs` to `inferenceMs`, you can identify bottlenecks: \* **High Preproc**: Your format conversion or normalization is unoptimized. Look into using `VK_KHR_sampler_ycbcr_conversion`. \* **High Inference**: Your model is too heavy for the SoC. Consider further quantization (INT8 or INT4) or pruning.
+b038 h2       L212   | Phase 6: Model Versioning and A/B Testing
+b039 p        L214   | One of the most powerful features of our engine is the ability to swap models at runtime without restarting the application. This allows for **A/B Testing** in the field.
+b040 li       L216   | **Staging**: Download a new `.onnx` model to a temporary folder.
+b041 li       L217   | **Validation**: Verify the hash and run a single "Warmup" inference on the GPU.
+b042 li       L218   | **Atomic Swap**: Update the `ModelPointer` in the inference thread.
+b043 code cpp      L221   (8 lines, kept as is)
+b044 h2       L231   | SQLite Telemetry: Logging the Truth
+b045 p        L233   | SD cards have limited write cycles and are slow. We don’t log raw images unless motion is high-confidence. We log observations to an ACID-compliant [SQLite](https://www.sqlite.org/docs.html) database.
+b046 h3       L235   | Optimization for SD Cards
+b047 p        L237   | We use several SQLite "Pragmas" to ensure we don’t destroy the SD card with tiny random writes: 1. **WAL Mode**: Write-Ahead Logging allows concurrent reads and writes. 2. **Synchronous=NORMAL**: Reduces the number of `fsync` calls while maintaining power-loss safety. 3. **Page Size = 4096**: Matches the flash NAND block size to minimize "Write Amplification."
+b048 code sql      L240   (10 lines, kept as is)
+b049 h2       L252   | Production Hardening: The Linux OS
+b050 p        L254   | A product isn’t just an app; it’s the whole OS. For our wildlife camera, we apply several Linux-level hardening steps:
+b051 li       L256   | **Read-Only RootFS**: We mount the system partition as read-only. This prevents SD card corruption during sudden power loss (e.g., battery dies).
+b052 li       L257   | **OOM Killer Tuning**: We set `/proc/self/oom_score_adj` to `-1000` for our camera app. If the system runs out of memory, the kernel will kill background services like `sshd` before it touches our AI pipeline.
+b053 li       L258   | **No Swap**: We disable the swap file entirely. In an ML app, swapping to an SD card is so slow that the watchdog would trigger before the first page was read.
+b054 li       L259   | **CPU Pinning**: We use `pthread_setaffinity_np` to pin our threads to specific "Little" cores on the SoC, leaving the "Big" cores for the heavy bursts of ML work.
+b055 li       L260   | **OverlayFS**: We use a RAM-backed [OverlayFS](https://www.kernel.org/doc/Documentation/filesystems/overlayfs.txt) for `/var/log` and `/tmp`. This ensures that even if the camera writes thousands of log messages, it never touches the physical SD card, preventing write-wear.
+b056 h2       L262   | Field Reliability: Handling Power Fluctuations
+b057 p        L264   | In the field, solar power can be unstable. A professional embedded app must handle "Brownouts" gracefully.
+b058 li       L266   | **Early Warning**: Use a GPIO interrupt from your power management IC (PMIC) to signal when voltage drops below 3.3V.
+b059 li       L267   | **Safe Shutdown**: In your C++ signal handler, immediately close the SQLite database and call `sync()` to flush the SD card buffers before the power dies completely.
+b060 h2       L269   | Summary
+b061 p        L271   | By bringing together zero-copy vision, multi-threaded orchestration, and hardware-level reliability, you have built more than just a script—you have built a **Professional Edge AI Product**.
+b062 li       L273   | **You understand the Hardware**: Talking directly to sensors and kernel watchdogs.
+b063 li       L274   | **You understand the Physics**: Managing energy and thermals as primary constraints.
+b064 li       L275   | **You understand the Discipline**: Building self-healing systems that survive in the field.
+b065 p        L277   | In the final technical chapter, we will move from static world cameras to the world of **Stereo 3D Vision and OpenXR**.
+b066 p        L279   | [Previous: Power Optimization](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/04_power_optimization.html) \| [Next: Scene Understanding in OpenXR](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/06_scene_understanding_openxr.html)

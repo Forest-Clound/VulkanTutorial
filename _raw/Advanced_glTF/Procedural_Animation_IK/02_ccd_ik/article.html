@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cyclic Coordinate Descent IK :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Cyclic Coordinate Descent IK</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_understanding_the_problem_geometrically">Understanding the Problem Geometrically</a></li><li data-level="1"><a href="#_the_ccd_algorithm_step_by_step">The CCD Algorithm Step by Step</a></li><li data-level="1"><a href="#_implementing_ccd">Implementing CCD</a></li><li data-level="1"><a href="#_adding_joint_limits_to_ccd">Adding Joint Limits to CCD</a></li><li data-level="1"><a href="#_ccds_strengths_and_weaknesses">CCD’s Strengths and Weaknesses</a></li></ul></div></aside><div class="sect1">
+<h2 id="_understanding_the_problem_geometrically"><a class="anchor" href="#_understanding_the_problem_geometrically"></a>Understanding the Problem Geometrically</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before we look at any algorithm, it helps to understand what we are actually asking the computer to solve. Imagine a three-link chain: a thigh connected to a shin connected to a foot. Each joint can rotate. The foot (the <strong>end effector</strong>) is currently somewhere in the air, and we want it to land exactly on a target point on the ground. The question is: what rotations do we need to apply to the thigh and shin joints to make that happen?</p>
+</div>
+<div class="paragraph">
+<p>If you have ever tried to solve this with a direct analytical formula, you quickly discover the problem. For a two-bone chain (think: a simple arm with a shoulder and elbow), there is a closed-form solution—it involves a bit of trigonometry and produces either two solutions (elbow up or elbow down) or no solution if the target is out of reach. But for a three-bone chain, or a five-bone spine, there is no clean closed form. The system becomes <strong>underdetermined</strong>: there are more degrees of freedom (rotation axes) than constraints (the three coordinates of the target), which means there are infinitely many poses that place the end effector at the target, and we need an algorithm to pick among them.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cyclic Coordinate Descent</strong>, or CCD, solves this with a beautifully simple heuristic: instead of trying to solve the whole chain at once, it rotates one joint at a time to bring the end effector as close as possible to the target, then moves to the next joint, then the next, cycling through the chain repeatedly until the end effector is close enough or we have run out of iterations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_ccd_algorithm_step_by_step"><a class="anchor" href="#_the_ccd_algorithm_step_by_step"></a>The CCD Algorithm Step by Step</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s trace through one iteration of CCD for a leg chain. Assume we have joints <code>[thigh, knee, ankle]</code> and a target position on the ground. CCD works from the end of the chain backward toward the root.</p>
+</div>
+<div class="paragraph">
+<p><strong>Step 1 — Start at the joint closest to the end effector.</strong> For a leg chain, this is the ankle. Compute two vectors: one from the ankle to the current end effector position (the toe), and one from the ankle to the target position. Rotate the ankle joint so that the first vector aligns with the second. Because the ankle is the joint closest to the end effector, rotating it produces the most direct movement of the effector toward the target.</p>
+</div>
+<div class="paragraph">
+<p><strong>Step 2 — Move to the next joint inward.</strong> Now consider the knee. Again, compute the vector from the knee to the end effector’s <strong>new</strong> position (it moved when we rotated the ankle), and the vector from the knee to the target. Rotate the knee to align them. The knee has a longer lever arm than the ankle—rotating it sweeps the end effector through a larger arc—so this step often produces a large correction.</p>
+</div>
+<div class="paragraph">
+<p><strong>Step 3 — Move to the root joint.</strong> Repeat for the thigh. By now, the end effector may already be very close to the target—the algorithm’s convergence property means that each pass through the chain reduces the error.</p>
+</div>
+<div class="paragraph">
+<p><strong>Step 4 — Check convergence.</strong> Compute the distance from the end effector to the target. If it is below some threshold (typically a millimeter or less in world space), stop. If not, start another pass from the ankle and repeat.</p>
+</div>
+<div class="paragraph">
+<p>The genius of CCD is that each individual rotation step is trivially computed: it is just the quaternion that rotates one vector onto another. The algorithm’s convergence is not guaranteed in the worst case, but in practice for humanoid skeletons with reasonable joint limits, it converges in two to five iterations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_ccd"><a class="anchor" href="#_implementing_ccd"></a>Implementing CCD</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s write a self-contained CCD solver. It takes the joint chain (as a list of node indices into our scene graph), the target world position, and the maximum number of iterations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">IKChain</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; joints;  <span class="hljs-comment">// Ordered from root to end effector</span>
+    <span class="hljs-keyword">uint32_t</span> effector_node;        <span class="hljs-comment">// The node whose position we are trying to place</span>
+    <span class="hljs-keyword">float</span>    threshold;            <span class="hljs-comment">// Convergence threshold in world-space units</span>
+    <span class="hljs-keyword">int</span>      max_iterations;       <span class="hljs-comment">// Safety cap</span>
+    glm::vec3 target_world;        <span class="hljs-comment">// Target position</span>
+    glm::vec3 pole_vector;         <span class="hljs-comment">// For algorithms like FABRIK or constrained CCD</span>
+};
+
+<span class="hljs-comment">// Rotate joint 'node' so that the vector from the joint to the effector aligns</span>
+<span class="hljs-comment">// with the vector from the joint to the target. Updates the node's local rotation</span>
+<span class="hljs-comment">// and marks the subtree dirty so world matrices are recomputed.</span>
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">ccd_rotate_joint</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-keyword">uint32_t</span>           joint_idx,
+    <span class="hljs-keyword">uint32_t</span>           effector_idx,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;   target_world)</span>
+</span>{
+    Node&amp; joint = nodes[joint_idx];
+
+    <span class="hljs-comment">// We need the world position of the joint. This assumes world matrices</span>
+    <span class="hljs-comment">// are up to date for this joint (but not necessarily for descendants).</span>
+    glm::vec3 joint_world = glm::vec3(joint.world_matrix[<span class="hljs-number">3</span>]);
+
+    <span class="hljs-comment">// Vector from this joint to the current effector position</span>
+    glm::vec3 to_effector = glm::normalize(
+        glm::vec3(nodes[effector_idx].world_matrix[<span class="hljs-number">3</span>]) - joint_world);
+
+    <span class="hljs-comment">// Vector from this joint to where we want the effector to be</span>
+    glm::vec3 to_target = target_world - joint_world;
+    <span class="hljs-keyword">float</span> dist = glm::length(to_target);
+    <span class="hljs-keyword">if</span> (dist &lt; <span class="hljs-number">1e-6</span>f) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Effector is already at the joint; nothing to do</span>
+    to_target /= dist;
+
+    <span class="hljs-comment">// Compute the rotation that takes to_effector onto to_target</span>
+    <span class="hljs-keyword">float</span> dot = glm::clamp(glm::dot(to_effector, to_target), <span class="hljs-number">-1.0f</span>, <span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">if</span> (dot &gt; <span class="hljs-number">0.9999f</span>) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Already aligned</span>
+
+    <span class="hljs-keyword">float</span>     angle = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">acos</span>(dot);
+    glm::vec3 axis  = glm::cross(to_effector, to_target);
+    <span class="hljs-keyword">if</span> (glm::length(axis) &lt; <span class="hljs-number">1e-6</span>f) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Parallel or anti-parallel vectors</span>
+    axis = glm::normalize(axis);
+
+    glm::quat delta_rotation = glm::angleAxis(angle, axis);
+
+    <span class="hljs-comment">// Apply this rotation in world space, then convert to local space.</span>
+    <span class="hljs-comment">// The joint's local rotation is relative to its parent's world rotation.</span>
+    <span class="hljs-comment">// parent_world_rotation * local_rotation = world_rotation</span>
+    <span class="hljs-comment">// Therefore: local_rotation = inverse(parent_world_rotation) * world_rotation</span>
+
+    glm::quat world_rotation = delta_rotation * joint.get_world_rotation();
+    glm::quat parent_world_rotation = (joint.parent_index != INVALID_NODE_INDEX)
+        ? nodes[joint.parent_index].get_world_rotation()
+        : glm::quat(<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">0</span>,<span class="hljs-number">0</span>);
+
+    joint.local_rotation = glm::inverse(parent_world_rotation) * world_rotation;
+    joint.mark_dirty();
+
+    <span class="hljs-comment">// Recompute world matrices for this joint and all its descendants</span>
+    <span class="hljs-comment">// so that subsequent CCD steps see correct positions.</span>
+    update_world_matrices_subtree(nodes, joint_idx);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">solve_ccd</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes, <span class="hljs-keyword">const</span> IKChain&amp; chain, <span class="hljs-keyword">const</span> glm::vec3&amp; target_world)</span>
+</span>{
+    <span class="hljs-comment">// Check reachability: if the target is farther than the total chain length,</span>
+    <span class="hljs-comment">// we can still run CCD but it will converge toward the direction of the target</span>
+    <span class="hljs-comment">// without reaching it. For foot placement, this is usually a sign that the</span>
+    <span class="hljs-comment">// character's body needs to be lowered, which we handle at a higher level.</span>
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> iter = <span class="hljs-number">0</span>; iter &lt; chain.max_iterations; ++iter) {
+        <span class="hljs-comment">// Check if we are already close enough</span>
+        glm::vec3 effector_pos = glm::vec3(nodes[chain.effector_node].world_matrix[<span class="hljs-number">3</span>]);
+        <span class="hljs-keyword">if</span> (glm::distance(effector_pos, target_world) &lt; chain.threshold) <span class="hljs-keyword">break</span>;
+
+        <span class="hljs-comment">// Iterate from the joint closest to the end effector toward the root.</span>
+        <span class="hljs-comment">// chain.joints is ordered root-to-tip, so we iterate it in reverse.</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> j = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(chain.joints.size()) - <span class="hljs-number">1</span>; j &gt;= <span class="hljs-number">0</span>; --j) {
+            ccd_rotate_joint(nodes, chain.joints[j], chain.effector_node, target_world);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>get_world_rotation</code> helper (which we added to our <code>Node</code> struct in Chapter 2) extracts the pure rotation quaternion from a world matrix by normalizing the basis columns to remove scale.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_adding_joint_limits_to_ccd"><a class="anchor" href="#_adding_joint_limits_to_ccd"></a>Adding Joint Limits to CCD</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The basic CCD implementation above has one critical problem: it applies rotations in any direction, without regard for anatomical constraints. The knee might bend sideways, the ankle might rotate in ways that look broken. We need to clamp the joint’s rotation to its allowed range after each CCD step.</p>
+</div>
+<div class="paragraph">
+<p>The cleanest way to integrate joint limits with CCD is to clamp the joint’s local rotation after each <code>ccd_rotate_joint</code> call. Since our joint limits are stored as part of the physics constraint definition (from Chapter 4), we can re-use that data:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// After computing joint.local_rotation in ccd_rotate_joint, apply limits:</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_hinge_limit</span><span class="hljs-params">(Node&amp; joint, <span class="hljs-keyword">const</span> ConstraintDef&amp; limits)</span>
+</span>{
+    <span class="hljs-comment">// For a hinge joint, the local rotation should only have a component</span>
+    <span class="hljs-comment">// around the hinge axis. We extract the angle around that axis and clamp it.</span>
+    glm::vec3 axis = limits.hinge_axis;
+    <span class="hljs-keyword">float</span> angle = <span class="hljs-number">2.0f</span> * <span class="hljs-built_in">std</span>::<span class="hljs-built_in">atan2</span>(
+        glm::dot(glm::vec3(joint.local_rotation.x, joint.local_rotation.y, joint.local_rotation.z), axis),
+        joint.local_rotation.w
+    );
+    <span class="hljs-keyword">float</span> clamped = glm::clamp(
+        glm::degrees(angle),
+        limits.hinge_min_deg,
+        limits.hinge_max_deg
+    );
+    joint.local_rotation = glm::angleAxis(glm::radians(clamped), axis);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For ball-and-socket joints, limiting the rotation is more involved. The swing limit is a cone constraint, and enforcing it requires clamping the swing component of the quaternion’s decomposition. Most physics engines provide a helper for this; if yours does not, you can implement it by decomposing the local rotation into swing-and-twist components relative to the joint’s rest pose.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ccds_strengths_and_weaknesses"><a class="anchor" href="#_ccds_strengths_and_weaknesses"></a>CCD’s Strengths and Weaknesses</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>CCD is fast. Each iteration is a small number of vector operations and quaternion multiplications, and it converges quickly for most humanoid chains. It integrates naturally with joint limits and is straightforward to implement correctly. For these reasons, it was the dominant IK algorithm in real-time game development for many years and remains a good default choice for most applications.</p>
+</div>
+<div class="paragraph">
+<p>CCD’s main weakness is a visual artifact known as <strong>end-effector bias</strong>: because it processes joints from tip to root, the joints near the end effector tend to rotate more than joints near the root. For a leg, this means the ankle tends to be over-rotated while the thigh moves only slightly. This produces a characteristic stiff-thigh, ankle-bent look that becomes obvious when the character is reaching to extremes. For foot placement on gently uneven terrain, this artifact is generally not noticeable. For reaching animations where the arm extends far from the body, it can look wrong.</p>
+</div>
+<div class="paragraph">
+<p>The algorithm we will look at next, FABRIK, addresses this weakness with a different strategy.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_fabrik.html" class="xref page">Next: FABRIK</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

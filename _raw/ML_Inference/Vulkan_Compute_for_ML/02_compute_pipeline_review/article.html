@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vulkan Compute Pipeline Review :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vulkan Compute Pipeline Review</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_ml_compute_workload">The ML Compute Workload</a><ul><li data-level="2"><a href="#_characteristics_of_ml_operations">Characteristics of ML Operations</a></li><li data-level="2"><a href="#_implications_for_vulkan_implementation">Implications for Vulkan Implementation</a></li></ul></li><li data-level="1"><a href="#_descriptor_set_layouts_for_tensors">Descriptor Set Layouts for Tensors</a><ul><li data-level="2"><a href="#_the_basic_pattern">The Basic Pattern</a></li><li data-level="2"><a href="#_multiple_inputs_and_outputs">Multiple Inputs and Outputs</a></li><li data-level="2"><a href="#_push_constants_for_metadata">Push Constants for Metadata</a></li></ul></li><li data-level="1"><a href="#_work_group_sizing">Work Group Sizing</a><ul><li data-level="2"><a href="#_the_basics">The Basics</a></li><li data-level="2"><a href="#_typical_sizes_for_ml_operations">Typical Sizes for ML Operations</a></li><li data-level="2"><a href="#_dispatch_sizing">Dispatch Sizing</a></li><li data-level="2"><a href="#_optimizing_work_group_size">Optimizing Work Group Size</a></li></ul></li><li data-level="1"><a href="#_memory_access_patterns">Memory Access Patterns</a><ul><li data-level="2"><a href="#_coalesced_access">Coalesced Access</a></li><li data-level="2"><a href="#_tensor_layouts">Tensor Layouts</a></li><li data-level="2"><a href="#_shared_memory_for_reuse">Shared Memory for Reuse</a></li></ul></li><li data-level="1"><a href="#_pipeline_creation">Pipeline Creation</a><ul><li data-level="2"><a href="#_pipeline_cache">Pipeline Cache</a></li><li data-level="2"><a href="#_specialization_constants">Specialization Constants</a></li></ul></li><li data-level="1"><a href="#_command_buffer_recording">Command Buffer Recording</a><ul><li data-level="2"><a href="#_the_basic_pattern_2">The Basic Pattern</a></li><li data-level="2"><a href="#_minimizing_overhead">Minimizing Overhead</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You’ve worked with Vulkan compute pipelines before. You know how to create compute shaders, dispatch work groups, and synchronize operations. But ML inference has specific patterns and requirements that differ from typical compute workloads. This chapter reviews Vulkan compute pipelines with an ML focus, highlighting the aspects that matter most for neural network operations.</p>
+</div>
+<div class="paragraph">
+<p>Think of this as a focused refresher. We’re not teaching Vulkan compute from scratch—we’re showing you how to think about compute pipelines when your goal is running ML inference. The patterns you learn here will apply to every ML operation you implement.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_ml_compute_workload"><a class="anchor" href="#_the_ml_compute_workload"></a>The ML Compute Workload</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into Vulkan specifics, let’s understand what makes ML inference different from other compute workloads.</p>
+</div>
+<div class="sect2">
+<h3 id="_characteristics_of_ml_operations"><a class="anchor" href="#_characteristics_of_ml_operations"></a>Characteristics of ML Operations</h3>
+<div class="paragraph">
+<p>ML inference has distinctive characteristics that shape how we use Vulkan compute:</p>
+</div>
+<div class="paragraph">
+<p><strong>Large, Regular Data</strong>: Neural networks operate on tensors—multi-dimensional arrays of numbers. A single 224×224×3 image is 150,528 floats. Intermediate activations can be much larger. This data is highly regular and structured, which is perfect for GPU parallelism.</p>
+</div>
+<div class="paragraph">
+<p><strong>Embarrassingly Parallel Operations</strong>: Many ML operations are element-wise or have minimal dependencies between elements. ReLU activation applies the same function to every element independently. Matrix multiplication has well-understood parallelization patterns. This parallelism is what makes GPUs so effective for ML.</p>
+</div>
+<div class="paragraph">
+<p><strong>Sequential Dependencies</strong>: Despite the parallelism within operations, neural networks are sequences of dependent operations. Layer 2 can’t start until layer 1 completes. This creates a tension between maximizing parallelism within operations and managing dependencies between operations.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory-Intensive</strong>: ML inference moves a lot of data. Weights are loaded from memory, inputs are read, intermediate results are written, outputs are produced. Memory bandwidth often becomes the bottleneck, not compute. Efficient memory access patterns matter enormously.</p>
+</div>
+<div class="paragraph">
+<p><strong>Predictable Access Patterns</strong>: Unlike some compute workloads with irregular memory access, ML operations typically have predictable, structured access patterns. Convolutions read from regular windows, matrix multiplications access rows and columns systematically. This predictability allows for effective optimization.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implications_for_vulkan_implementation"><a class="anchor" href="#_implications_for_vulkan_implementation"></a>Implications for Vulkan Implementation</h3>
+<div class="paragraph">
+<p>These characteristics guide our Vulkan implementation decisions:</p>
+</div>
+<div class="paragraph">
+<p>We’ll use large work groups to maximize parallelism within operations. We’ll carefully manage memory layout to ensure coalesced access. We’ll use pipeline barriers to enforce dependencies between operations while allowing parallelism within them. We’ll reuse memory aggressively to minimize footprint.</p>
+</div>
+<div class="paragraph">
+<p>Understanding these patterns helps you make informed decisions as we implement specific operations.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_set_layouts_for_tensors"><a class="anchor" href="#_descriptor_set_layouts_for_tensors"></a>Descriptor Set Layouts for Tensors</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Descriptor sets are how shaders access GPU memory. For ML inference, we need descriptor layouts that efficiently represent tensors and weights.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_basic_pattern"><a class="anchor" href="#_the_basic_pattern"></a>The Basic Pattern</h3>
+<div class="paragraph">
+<p>A typical ML operation reads input tensors, reads weights, and writes output tensors. The descriptor set layout reflects this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::DescriptorSetLayoutBinding bindings[] = {
+    <span class="hljs-comment">// Binding 0: Input tensor (read-only)</span>
+    {
+        .binding = <span class="hljs-number">0</span>,
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .descriptorCount = <span class="hljs-number">1</span>,
+        .stageFlags = vk::ShaderStageFlagBits::eCompute
+    },
+    <span class="hljs-comment">// Binding 1: Weights (read-only)</span>
+    {
+        .binding = <span class="hljs-number">1</span>,
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .descriptorCount = <span class="hljs-number">1</span>,
+        .stageFlags = vk::ShaderStageFlagBits::eCompute
+    },
+    <span class="hljs-comment">// Binding 2: Output tensor (write)</span>
+    {
+        .binding = <span class="hljs-number">2</span>,
+        .descriptorType = vk::DescriptorType::eStorageBuffer,
+        .descriptorCount = <span class="hljs-number">1</span>,
+        .stageFlags = vk::ShaderStageFlagBits::eCompute
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We use storage buffers rather than uniform buffers because tensors are large—often megabytes. Uniform buffers have size limits (typically 64KB), while storage buffers can be gigabytes.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_multiple_inputs_and_outputs"><a class="anchor" href="#_multiple_inputs_and_outputs"></a>Multiple Inputs and Outputs</h3>
+<div class="paragraph">
+<p>Some operations have multiple inputs or outputs. Batch normalization reads input, weights, biases, running mean, and running variance. Residual connections add two tensors. Your descriptor layout needs to accommodate these patterns:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// For operations with multiple inputs (e.g., residual add)</span>
+vk::DescriptorSetLayoutBinding bindings[] = {
+    {.binding = <span class="hljs-number">0</span>, ...},  <span class="hljs-comment">// Input tensor 1</span>
+    {.binding = <span class="hljs-number">1</span>, ...},  <span class="hljs-comment">// Input tensor 2</span>
+    {.binding = <span class="hljs-number">2</span>, ...}   <span class="hljs-comment">// Output tensor</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key insight: descriptor layouts should match the operation’s data flow. Each input tensor gets a binding, each output tensor gets a binding, weights get bindings. Keep it simple and explicit.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_push_constants_for_metadata"><a class="anchor" href="#_push_constants_for_metadata"></a>Push Constants for Metadata</h3>
+<div class="paragraph">
+<p>Tensors have shapes—dimensions that define their structure. A 224×224×3 image has height=224, width=224, channels=3. Your shader needs this information to index into the tensor correctly.</p>
+</div>
+<div class="paragraph">
+<p>Push constants are perfect for this metadata:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">TensorMetadata</span> {</span>
+    <span class="hljs-keyword">uint32_t</span> height;
+    <span class="hljs-keyword">uint32_t</span> width;
+    <span class="hljs-keyword">uint32_t</span> channels;
+    <span class="hljs-keyword">uint32_t</span> batch_size;
+};
+
+vk::PushConstantRange pushConstantRange = {
+    .stageFlags = vk::ShaderStageFlagBits::eCompute,
+    .offset = <span class="hljs-number">0</span>,
+    .size = <span class="hljs-keyword">sizeof</span>(TensorMetadata)
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Push constants are fast—they’re embedded directly in the command buffer. For small amounts of data like tensor shapes, they’re ideal.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_work_group_sizing"><a class="anchor" href="#_work_group_sizing"></a>Work Group Sizing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Work group size is one of the most important performance decisions you’ll make. It affects parallelism, resource usage, and memory access patterns.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_basics"><a class="anchor" href="#_the_basics"></a>The Basics</h3>
+<div class="paragraph">
+<p>A work group is a collection of shader invocations that execute together and can share data through shared memory. When you dispatch a compute shader, you specify how many work groups to launch and how many invocations are in each work group.</p>
+</div>
+<div class="paragraph">
+<p>For ML operations, you typically want each invocation to compute one or more output elements. The work group size determines how many invocations run together.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_typical_sizes_for_ml_operations"><a class="anchor" href="#_typical_sizes_for_ml_operations"></a>Typical Sizes for ML Operations</h3>
+<div class="paragraph">
+<p>For element-wise operations (ReLU, sigmoid, etc.), a common pattern is:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">layout(local_size_x = <span class="hljs-number">256</span>, local_size_y = <span class="hljs-number">1</span>, local_size_z = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This creates work groups of 256 invocations. Why 256? It’s a good balance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Large enough to keep the GPU busy (modern GPUs can run thousands of invocations concurrently)</p>
+</li>
+<li>
+<p>Small enough to fit within hardware limits (most GPUs support at least 1024 invocations per work group)</p>
+</li>
+<li>
+<p>A power of 2, which often aligns well with hardware architecture</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For 2D operations like convolutions, you might use:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">layout(local_size_x = <span class="hljs-number">16</span>, local_size_y = <span class="hljs-number">16</span>, local_size_z = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This creates 16×16 = 256 invocations per work group, organized in a 2D pattern that matches the 2D structure of images.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_dispatch_sizing"><a class="anchor" href="#_dispatch_sizing"></a>Dispatch Sizing</h3>
+<div class="paragraph">
+<p>When you dispatch work, you specify how many work groups to launch. For a tensor with N elements and work groups of size 256, you need:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">uint32_t</span> numWorkGroups = (N + <span class="hljs-number">255</span>) / <span class="hljs-number">256</span>;  <span class="hljs-comment">// Round up</span>
+commandBuffer.dispatch(numWorkGroups, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The rounding up ensures you have enough invocations to cover all elements. Your shader needs to check bounds to avoid processing beyond the tensor size:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-type">uint</span> globalID = gl_GlobalInvocationID.x;
+<span class="hljs-keyword">if</span> (globalID &gt;= tensorSize) <span class="hljs-keyword">return</span>;  <span class="hljs-comment">// Bounds check</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_optimizing_work_group_size"><a class="anchor" href="#_optimizing_work_group_size"></a>Optimizing Work Group Size</h3>
+<div class="paragraph">
+<p>The optimal work group size depends on your operation and hardware. General guidelines:</p>
+</div>
+<div class="paragraph">
+<p><strong>For element-wise operations</strong>: 128-256 invocations works well. These operations are simple, so you want many invocations to keep the GPU busy.</p>
+</div>
+<div class="paragraph">
+<p><strong>For operations using shared memory</strong>: Size depends on how much shared memory you need. If each invocation needs 4 bytes of shared memory and you have 48KB available, you can have up to 12,288 invocations per work group. But practical limits are lower—1024 is a common maximum.</p>
+</div>
+<div class="paragraph">
+<p><strong>For 2D operations</strong>: 16×16 or 32×32 work well. They match the 2D structure of images and provide good parallelism (256 or 1024 invocations).</p>
+</div>
+<div class="paragraph">
+<p>Profiling is essential. Try different sizes and measure performance. The optimal size varies by GPU architecture and operation complexity.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_memory_access_patterns"><a class="anchor" href="#_memory_access_patterns"></a>Memory Access Patterns</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>How you access memory dramatically affects performance. GPUs are designed for coalesced access—adjacent threads accessing adjacent memory locations. Violating this pattern can reduce performance by 10x or more.</p>
+</div>
+<div class="sect2">
+<h3 id="_coalesced_access"><a class="anchor" href="#_coalesced_access"></a>Coalesced Access</h3>
+<div class="paragraph">
+<p>Imagine 32 threads (a warp on NVIDIA GPUs, a wavefront on AMD) executing together. If thread 0 reads address 0, thread 1 reads address 4, thread 2 reads address 8, etc., the GPU can coalesce these into a single memory transaction. This is fast.</p>
+</div>
+<div class="paragraph">
+<p>If threads access random addresses, each becomes a separate transaction. This is slow.</p>
+</div>
+<div class="paragraph">
+<p>For ML operations, coalesced access usually means:</p>
+</div>
+<div class="paragraph">
+<p><strong>Element-wise operations</strong>: Each thread processes one element, and threads process consecutive elements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-type">uint</span> idx = gl_GlobalInvocationID.x;
+<span class="hljs-type">float</span> value = inputBuffer<span class="hljs-meta">[idx]</span>;  <span class="hljs-comment">// Coalesced: consecutive threads read consecutive addresses</span>
+<span class="hljs-type">float</span> result = relu(value);
+outputBuffer<span class="hljs-meta">[idx]</span> = result;      <span class="hljs-comment">// Coalesced: consecutive threads write consecutive addresses</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Matrix operations</strong>: Access patterns depend on layout. Row-major matrices have consecutive elements in rows, column-major in columns. Your access pattern should match the layout.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_tensor_layouts"><a class="anchor" href="#_tensor_layouts"></a>Tensor Layouts</h3>
+<div class="paragraph">
+<p>Tensors can be stored in different layouts. For a 4D tensor (batch, channels, height, width), common layouts are:</p>
+</div>
+<div class="paragraph">
+<p><strong>NCHW (channels first)</strong>: Elements are ordered as batch, then channels, then height, then width. All values for channel 0 come first, then all values for channel 1, etc.</p>
+</div>
+<div class="paragraph">
+<p><strong>NHWC (channels last)</strong>: Elements are ordered as batch, then height, then width, then channels. All channels for position (0,0) come first, then all channels for position (0,1), etc.</p>
+</div>
+<div class="paragraph">
+<p>The layout affects access patterns. For convolutions, NCHW often works better because you’re reading all channels at each spatial position. For element-wise operations, layout matters less.</p>
+</div>
+<div class="paragraph">
+<p>Choose a layout and stick with it throughout your inference pipeline. Converting between layouts is expensive.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_shared_memory_for_reuse"><a class="anchor" href="#_shared_memory_for_reuse"></a>Shared Memory for Reuse</h3>
+<div class="paragraph">
+<p>Some operations read the same data multiple times. Convolutions read overlapping windows—the same input pixel contributes to multiple output pixels. Loading data into shared memory once and reusing it is much faster than reading from global memory repeatedly.</p>
+</div>
+<div class="paragraph">
+<p>Shared memory is fast (on-chip) but limited (typically 48-96KB per work group). Use it for data that’s reused within a work group:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">shared <span class="hljs-type">float</span> sharedData<span class="hljs-meta">[256]</span>;
+
+<span class="hljs-comment">// Load data into shared memory</span>
+<span class="hljs-type">uint</span> localID = gl_LocalInvocationID.x;
+sharedData<span class="hljs-meta">[localID]</span> = inputBuffer<span class="hljs-meta">[globalID]</span>;
+
+<span class="hljs-comment">// Synchronize to ensure all threads have loaded</span>
+barrier();
+
+<span class="hljs-comment">// Now all threads can access sharedData quickly</span>
+<span class="hljs-type">float</span> value = sharedData<span class="hljs-meta">[someIndex]</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’ll see concrete examples when we implement convolutions.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_pipeline_creation"><a class="anchor" href="#_pipeline_creation"></a>Pipeline Creation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Creating compute pipelines for ML operations follows the standard Vulkan pattern, but with ML-specific considerations.</p>
+</div>
+<div class="sect2">
+<h3 id="_pipeline_cache"><a class="anchor" href="#_pipeline_cache"></a>Pipeline Cache</h3>
+<div class="paragraph">
+<p>ML inference often uses many different operations, each with its own pipeline. Creating pipelines is expensive. Use a pipeline cache to amortize this cost:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">vk::PipelineCacheCreateInfo cacheInfo{};
+vk::<span class="hljs-function">raii::PipelineCache <span class="hljs-title">pipelineCache</span><span class="hljs-params">(device, cacheInfo)</span></span>;
+
+<span class="hljs-comment">// Create all pipelines with the cache</span>
+vk::ComputePipelineCreateInfo pipelineInfo{
+    <span class="hljs-comment">// ... pipeline configuration ...</span>
+};
+vk::<span class="hljs-function">raii::Pipeline <span class="hljs-title">pipeline</span><span class="hljs-params">(device, *pipelineCache, pipelineInfo)</span></span>;
+<span class="hljs-comment">// RAII handles cleanup automatically</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You can even save the cache to disk and load it on subsequent runs, making startup faster.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_specialization_constants"><a class="anchor" href="#_specialization_constants"></a>Specialization Constants</h3>
+<div class="paragraph">
+<p>Some shader parameters are known at pipeline creation time but vary between pipelines. Specialization constants let you parameterize shaders without recompiling:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)">layout(constant_id = <span class="hljs-number">0</span>) <span class="hljs-keyword">const</span> <span class="hljs-type">uint</span> WORK_GROUP_SIZE = <span class="hljs-number">256</span>;
+layout(local_size_x_id = <span class="hljs-number">0</span>) <span class="hljs-keyword">in</span>;  <span class="hljs-comment">// Use specialization constant for work group size</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::SpecializationMapEntry entry = {
+    .constantID = <span class="hljs-number">0</span>,
+    .offset = <span class="hljs-number">0</span>,
+    .size = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>)
+};
+
+<span class="hljs-keyword">uint32_t</span> workGroupSize = <span class="hljs-number">256</span>;
+vk::SpecializationInfo specInfo = {
+    .mapEntryCount = <span class="hljs-number">1</span>,
+    .pMapEntries = &amp;entry,
+    .dataSize = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+    .pData = &amp;workGroupSize
+};
+
+vk::ComputePipelineCreateInfo pipelineInfo{
+    <span class="hljs-comment">// ...</span>
+    .stage = {
+        <span class="hljs-comment">// ...</span>
+        .pSpecializationInfo = &amp;specInfo
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This lets you create multiple pipelines with different work group sizes from the same shader, without recompiling.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_command_buffer_recording"><a class="anchor" href="#_command_buffer_recording"></a>Command Buffer Recording</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Recording commands for ML inference follows a pattern: bind pipeline, bind descriptor sets, push constants, dispatch, barrier, repeat.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_basic_pattern_2"><a class="anchor" href="#_the_basic_pattern_2"></a>The Basic Pattern</h3>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-comment">// Begin command buffer</span>
+vk::CommandBufferBeginInfo beginInfo{
+    .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+};
+commandBuffer.begin(beginInfo);
+
+<span class="hljs-comment">// Layer 1: Convolution</span>
+commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *convPipeline);
+commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                 *pipelineLayout, <span class="hljs-number">0</span>, *convDescriptorSet, <span class="hljs-literal">nullptr</span>);
+commandBuffer.pushConstants(*pipelineLayout, vk::ShaderStageFlagBits::eCompute,
+                           <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(metadata), &amp;metadata);
+commandBuffer.dispatch(numWorkGroupsX, numWorkGroupsY, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: ensure convolution completes before activation</span>
+vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead
+};
+commandBuffer.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Layer 2: ReLU activation</span>
+commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *reluPipeline);
+commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                 *pipelineLayout, <span class="hljs-number">0</span>, *reluDescriptorSet, <span class="hljs-literal">nullptr</span>);
+commandBuffer.dispatch(numWorkGroupsX, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// ... more layers ...</span>
+
+commandBuffer.end();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This pattern repeats for each layer: bind, dispatch, barrier, next layer.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_minimizing_overhead"><a class="anchor" href="#_minimizing_overhead"></a>Minimizing Overhead</h3>
+<div class="paragraph">
+<p>Command buffer recording has overhead. For inference, you typically record once and replay many times:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-comment">// Record once</span>
+vk::raii::CommandBuffer inferenceCommandBuffer = recordInferencePipeline();
+
+<span class="hljs-comment">// Execute many times</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> frame = <span class="hljs-number">0</span>; frame &lt; numFrames; frame++) {
+    <span class="hljs-comment">// Update input data</span>
+    updateInputTensor(inputData[frame]);
+
+    <span class="hljs-comment">// Submit the same command buffer</span>
+    vk::SubmitInfo submitInfo{
+        .commandBufferCount = <span class="hljs-number">1</span>,
+        .pCommandBuffers = &amp;*inferenceCommandBuffer
+    };
+    computeQueue.submit(submitInfo, *fence);
+    <span class="hljs-keyword">auto</span> result = device.waitForFences(*fence, VK_TRUE, UINT64_MAX);
+
+    <span class="hljs-comment">// Read output</span>
+    readOutputTensor(outputData[frame]);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This amortizes recording overhead across many inferences.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter reviewed Vulkan compute pipelines with an ML focus. Key takeaways:</p>
+</div>
+<div class="paragraph">
+<p>ML operations are characterized by large regular data, embarrassing parallelism within operations, sequential dependencies between operations, memory-intensive access patterns, and predictable access. These characteristics guide our Vulkan implementation.</p>
+</div>
+<div class="paragraph">
+<p>Descriptor sets for ML typically have bindings for input tensors, weights, and output tensors, using storage buffers for large data and push constants for metadata like tensor shapes.</p>
+</div>
+<div class="paragraph">
+<p>Work group sizing matters enormously for performance. Typical sizes are 128-256 for element-wise operations, 16×16 or 32×32 for 2D operations. Profiling is essential to find optimal sizes.</p>
+</div>
+<div class="paragraph">
+<p>Memory access patterns determine performance. Coalesced access (adjacent threads accessing adjacent memory) is critical. Tensor layout (NCHW vs NHWC) affects access patterns. Shared memory enables reuse of frequently accessed data.</p>
+</div>
+<div class="paragraph">
+<p>Pipeline creation follows standard Vulkan patterns but benefits from pipeline caches and specialization constants. Command buffer recording follows a bind-dispatch-barrier pattern that repeats for each layer.</p>
+</div>
+<div class="paragraph">
+<p>With this foundation, we’re ready to implement specific ML operations. The next chapter covers element-wise operations—the simplest ML operations and a good starting point for implementation.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_element_wise_operations.html" class="xref page">Next: Element-Wise Operations</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

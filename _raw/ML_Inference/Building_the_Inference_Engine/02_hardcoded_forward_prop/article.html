@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hardcoded Forward Propagation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Hardcoded Forward Propagation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_network_mnist_digit_recognition">The Network: MNIST Digit Recognition</a></li><li data-level="1"><a href="#_the_binary_weight_format">The Binary Weight Format</a></li><li data-level="1"><a href="#_one_layer_step_by_step">One Layer, Step by Step</a><ul><li data-level="2"><a href="#_buffers">Buffers</a></li><li data-level="2"><a href="#_the_compute_shader">The Compute Shader</a></li><li data-level="2"><a href="#_dispatch">Dispatch</a></li><li data-level="2"><a href="#_synchronization">Synchronization</a></li></ul></li><li data-level="1"><a href="#_the_complete_forward_pass">The Complete Forward Pass</a></li><li data-level="1"><a href="#_what_this_teaches_us">What This Teaches Us</a></li><li data-level="1"><a href="#_training_and_exporting">Training and Exporting</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The best way to understand how inference works is to build the simplest possible version first. No abstractions, no flexibility, no parsing complex file formats. Just hardcode a specific network and execute it.</p>
+</div>
+<div class="paragraph">
+<p>This is our starting point. It won’t scale to different models, but it will work. And more importantly, it will make crystal clear what’s actually happening during inference.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_network_mnist_digit_recognition"><a class="anchor" href="#_the_network_mnist_digit_recognition"></a>The Network: MNIST Digit Recognition</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’re implementing a simple neural network for MNIST—handwritten digit recognition. The network has this architecture:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Input</strong>: 28×28 grayscale image (784 pixels)</p>
+</li>
+<li>
+<p><strong>First dense layer</strong>: 784 inputs → 128 outputs, ReLU activation</p>
+</li>
+<li>
+<p><strong>Second dense layer</strong>: 128 inputs → 64 outputs, ReLU activation</p>
+</li>
+<li>
+<p><strong>Output dense layer</strong>: 64 inputs → 10 outputs (one per digit 0-9)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Three layers, all fully connected (dense). No convolutions yet—we’re keeping it simple.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_binary_weight_format"><a class="anchor" href="#_the_binary_weight_format"></a>The Binary Weight Format</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Instead of parsing ONNX or TensorFlow Lite, we use a dead-simple binary format. The Python training script exports weights like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment"># After training in PyTorch/TensorFlow</span>
+<span class="hljs-keyword">with</span> open(<span class="hljs-string">'mnist_weights.bin'</span>, <span class="hljs-string">'wb'</span>) <span class="hljs-keyword">as</span> f:
+    <span class="hljs-comment"># Magic number for validation</span>
+    f.write(struct.pack(<span class="hljs-string">'I'</span>, <span class="hljs-number">0x4D4E5354</span>))  <span class="hljs-comment"># 'MNST' in hex</span>
+
+    <span class="hljs-comment"># Version</span>
+    f.write(struct.pack(<span class="hljs-string">'I'</span>, <span class="hljs-number">1</span>))
+
+    <span class="hljs-comment"># For each layer: count, then floats</span>
+    <span class="hljs-keyword">for</span> weights, bias <span class="hljs-keyword">in</span> [(fc1_w, fc1_b), (fc2_w, fc2_b), (fc3_w, fc3_b)]:
+        f.write(struct.pack(<span class="hljs-string">'I'</span>, weights.size))
+        f.write(weights.numpy().tobytes())
+
+        f.write(struct.pack(<span class="hljs-string">'I'</span>, bias.size))
+        f.write(bias.numpy().tobytes())</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The C++ code to read this is straightforward. You open the file, verify the magic number, read counts, read float arrays. See <a href="../../_attachments/ml_inference/weight_loader.hpp">weight_loader.hpp</a> for the complete implementation—it’s about 50 lines total.</p>
+</div>
+<div class="paragraph">
+<p>The key insight: we know exactly what’s in this file because we control the format. No schema negotiation, no version compatibility issues. Just raw data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_one_layer_step_by_step"><a class="anchor" href="#_one_layer_step_by_step"></a>One Layer, Step by Step</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s walk through executing a single dense layer. This is the core operation we’ll repeat three times.</p>
+</div>
+<div class="paragraph">
+<p>Recall from the <a href="../ML_Inference_Pipeline/04_inference_explained.html" class="xref page">ML Inference Pipeline section</a> that a dense (fully connected) layer performs matrix multiplication—connecting every input to every output through learned weights. It’s one of the fundamental building blocks of neural networks.</p>
+</div>
+<div class="paragraph">
+<p>A dense layer computes: <strong>output = input × weights + bias</strong></p>
+</div>
+<div class="paragraph">
+<p>Where input is a vector (N elements), weights is a matrix (M×N), bias is a vector (M elements), and output is a vector (M elements). This is matrix-vector multiplication followed by vector addition.</p>
+</div>
+<div class="sect2">
+<h3 id="_buffers"><a class="anchor" href="#_buffers"></a>Buffers</h3>
+<div class="paragraph">
+<p>We need four Vulkan buffers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::raii::Buffer inputBuffer;   <span class="hljs-comment">// Input vector</span>
+vk::raii::Buffer weightBuffer;  <span class="hljs-comment">// Weight matrix</span>
+vk::raii::Buffer biasBuffer;    <span class="hljs-comment">// Bias vector</span>
+vk::raii::Buffer outputBuffer;  <span class="hljs-comment">// Output vector (result)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each buffer needs device memory bound to it. We use host-visible memory because we’re uploading from CPU and this is educational code. Production code would use staging buffers and device-local memory for better performance.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_compute_shader"><a class="anchor" href="#_the_compute_shader"></a>The Compute Shader</h3>
+<div class="paragraph">
+<p>The dense layer shader is simple:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-meta">#version 450</span>
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">64</span>) <span class="hljs-keyword">in</span>;
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">readonly</span> <span class="hljs-keyword">buffer</span> Input { <span class="hljs-type">float</span> data[]; } input;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">readonly</span> <span class="hljs-keyword">buffer</span> Weights { <span class="hljs-type">float</span> data[]; } weights;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">2</span>) <span class="hljs-keyword">readonly</span> <span class="hljs-keyword">buffer</span> Bias { <span class="hljs-type">float</span> data[]; } bias;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">3</span>) <span class="hljs-keyword">writeonly</span> <span class="hljs-keyword">buffer</span> Output { <span class="hljs-type">float</span> data[]; } output;
+
+<span class="hljs-keyword">layout</span>(push_constant) <span class="hljs-keyword">uniform</span> Params {
+    <span class="hljs-type">uint</span> inputSize;
+    <span class="hljs-type">uint</span> outputSize;
+} params;
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> outIdx = <span class="hljs-built_in">gl_GlobalInvocationID</span>.x;
+    <span class="hljs-keyword">if</span> (outIdx &gt;= params.outputSize) <span class="hljs-keyword">return</span>;
+
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> i = <span class="hljs-number">0</span>; i &lt; params.inputSize; ++i) {
+        sum += input.data[i] * weights.data[outIdx * params.inputSize + i];
+    }
+    sum += bias.data[outIdx];
+
+    output.data[outIdx] = <span class="hljs-built_in">max</span>(<span class="hljs-number">0.0</span>, sum);  <span class="hljs-comment">// ReLU activation</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each thread computes one output element. It reads the entire input vector, multiplies by the corresponding row of the weight matrix, adds the bias, and applies ReLU activation. ReLU (Rectified Linear Unit, covered in <a href="../ML_Inference_Pipeline/03_neural_networks_fundamentals.html" class="xref page">Neural Networks Fundamentals</a>) is just <code>max(0, x)</code>—it passes positive values unchanged and zeros out negative values, introducing the non-linearity that makes deep networks powerful.</p>
+</div>
+<div class="paragraph">
+<p>The key line is <code>weights.data[outIdx * params.inputSize + i]</code>. The weight matrix is stored in row-major order. Thread computing output[j] reads row j of the weights.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_dispatch"><a class="anchor" href="#_dispatch"></a>Dispatch</h3>
+<div class="paragraph">
+<p>To execute this shader, we dispatch enough workgroups to cover all output elements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">uint32_t</span> outputSize = <span class="hljs-number">128</span>;  <span class="hljs-comment">// First layer: 784 → 128</span>
+<span class="hljs-keyword">uint32_t</span> workgroups = (outputSize + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>;  <span class="hljs-comment">// Round up</span>
+cmdBuffer.dispatch(workgroups, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With local_size_x = 64, each workgroup handles 64 outputs. For 128 outputs, we need 2 workgroups.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_synchronization"><a class="anchor" href="#_synchronization"></a>Synchronization</h3>
+<div class="paragraph">
+<p>After the first layer executes, its output buffer becomes the input to the second layer. We need a pipeline barrier to ensure the write completes before the read begins.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan compute operations execute asynchronously on the GPU. Without explicit synchronization, the second layer’s shader might start reading from the output buffer before the first layer’s shader finishes writing to it—causing incorrect results. Pipeline barriers (covered in detail in <a href="../Vulkan_Compute_for_ML/06_synchronization.html" class="xref page">Vulkan Compute: Synchronization</a>) tell the GPU to wait until previous operations complete before starting new ones.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead
+};
+
+cmdBuffer.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,  <span class="hljs-comment">// src stage</span>
+    vk::PipelineStageFlagBits::eComputeShader,  <span class="hljs-comment">// dst stage</span>
+    {},
+    barrier,
+    <span class="hljs-literal">nullptr</span>,
+    <span class="hljs-literal">nullptr</span>
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This tells Vulkan: "wait for all compute shader writes to finish, then make them visible to subsequent compute shader reads."</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_complete_forward_pass"><a class="anchor" href="#_the_complete_forward_pass"></a>The Complete Forward Pass</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now we chain three layers together:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Load weights from binary file into CPU memory</p>
+</li>
+<li>
+<p>Create Vulkan buffers, upload weights</p>
+</li>
+<li>
+<p>Dispatch layer 1 (784 → 128)</p>
+</li>
+<li>
+<p>Barrier</p>
+</li>
+<li>
+<p>Dispatch layer 2 (128 → 64)</p>
+</li>
+<li>
+<p>Barrier</p>
+</li>
+<li>
+<p>Dispatch layer 3 (64 → 10)</p>
+</li>
+<li>
+<p>Download output from GPU</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The code is repetitive—three times we set up descriptors, push constants, and dispatch. But that repetition is the point. Once you see it working, you’ll notice what’s the same and what’s different between layers. That understanding drives the abstractions we build next.</p>
+</div>
+<div class="paragraph">
+<p>See <a href="../../_attachments/ml_inference/vulkan_mnist_inference.cpp">vulkan_mnist_inference.cpp</a> for the complete implementation. The core inference loop is about 150 lines, most of it Vulkan boilerplate.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_this_teaches_us"><a class="anchor" href="#_what_this_teaches_us"></a>What This Teaches Us</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This hardcoded approach reveals several insights:</p>
+</div>
+<div class="paragraph">
+<p><strong>Inference is sequential</strong>. Each layer depends on the previous layer’s output. You can’t dispatch all three layers simultaneously—they have a dependency chain.</p>
+</div>
+<div class="paragraph">
+<p><strong>Most code is setup</strong>. Creating buffers, setting up descriptor sets, configuring pipelines—this dominates the code. The actual compute dispatch is one line.</p>
+</div>
+<div class="paragraph">
+<p><strong>Data lives on GPU</strong>. The intermediate results (layer outputs) never touch CPU. They’re written by one shader, read by the next. This is critical for performance.</p>
+</div>
+<div class="paragraph">
+<p><strong>Pattern repetition</strong>. Every layer follows the same pattern: bind descriptors, push constants, dispatch, barrier. The specifics (which buffers, what dimensions) change, but the structure is identical.</p>
+</div>
+<div class="paragraph">
+<p>That last point is key. The repetition means we can abstract. Instead of hardcoding three layers, we can define a Layer interface and instantiate it three times with different parameters.</p>
+</div>
+<div class="paragraph">
+<p>But before we build those abstractions, we need to understand one more thing: where do the weights actually come from?</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_training_and_exporting"><a class="anchor" href="#_training_and_exporting"></a>Training and Exporting</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The hardcoded approach assumes you have <code>mnist_weights.bin</code>. Where does that come from?</p>
+</div>
+<div class="paragraph">
+<p>You train a model in PyTorch or TensorFlow, then export the weights. The training script is in <a href="../../_attachments/ml_inference/train_mnist.py">train_mnist.py</a>. It:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Defines the network architecture (matching what we hardcoded)</p>
+</li>
+<li>
+<p>Trains on MNIST dataset for a few epochs</p>
+</li>
+<li>
+<p>Exports learned weights to binary format</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Training takes about 5 minutes on a CPU, achieving ~98% accuracy. Good enough for demonstration.</p>
+</div>
+<div class="paragraph">
+<p>The export code is the struct.pack snippet we showed earlier. Nothing fancy—just write floats to a file in a known order.</p>
+</div>
+<div class="paragraph">
+<p>Next chapter: we identify the patterns and build our first abstractions.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_from_hardcoded_to_flexible.html" class="xref page">Next: From Hardcoded to Flexible</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

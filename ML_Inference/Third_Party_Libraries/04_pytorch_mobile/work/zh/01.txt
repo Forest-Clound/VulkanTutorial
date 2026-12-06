@@ -1,0 +1,142 @@
+# PyTorch Mobile 页译文（b001–b050）
+
+@@ b001
+PyTorch Mobile
+
+@@ b002
+简介
+
+@@ b003
+PyTorch 已经成为许多研究人员和从业者的首选框架。它的动态计算图（dynamic computation graph）、直观的 Python API 和强大的生态使它非常适合实验和开发。但 PyTorch 是为研究和训练设计的，不是为部署到资源受限的设备上设计的。
+
+@@ b004
+PyTorch Mobile 弥补了这道鸿沟。它是 Facebook（现 Meta）用来把 PyTorch 模型部署到移动和嵌入式设备上的方案。TensorFlow Lite 需要把模型转换成另一个框架的格式，PyTorch Mobile 则不同：它让你直接部署 PyTorch 模型，从训练到部署始终保持同一种模型表示。
+
+@@ b005
+本章探讨 PyTorch Mobile：它和桌面版 PyTorch 有什么不同，与 TensorFlow Lite 和 ONNX Runtime 相比如何，如何把它集成到 Vulkan 应用里，以及什么情况下它才是适合你项目的选择。
+
+@@ b006
+PyTorch 的优势：一套框架，处处可用
+
+@@ b007
+PyTorch Mobile 的核心价值主张是连续性（continuity）。你用 PyTorch 训练，也用 PyTorch 部署。不用转换成别的格式，不用担心算子能不能正确转换，也不用调试训练和推理行为之间的细微差异。
+
+@@ b008
+转换问题
+
+@@ b009
+如果你用过 TensorFlow Lite 或 ONNX，就体验过转换问题（conversion problem）：你在一个框架里训练模型，再把它转换成部署格式。这个转换过程是 bug 和挫败感的源泉。
+
+@@ b010
+算子可能转换得不正确。动态形状可能变成固定形状。自定义算子可能不受支持。训练框架和部署运行时之间可能出现数值差异。你会花上好几个小时调试，为什么模型在 PyTorch 里运行完美，到了 TensorFlow Lite 里却输出错误的结果。
+
+@@ b011
+PyTorch Mobile 消除了这个问题。你训练的模型就是你部署的模型。训练时执行模型的那个 PyTorch 运行时，推理时还是它在执行。没有转换步骤，没有格式翻译，细微的 bug 无机可乘。
+
+@@ b012
+开发者体验
+
+@@ b013
+这种连续性也延伸到了开发者体验上。你懂 PyTorch，就懂 PyTorch Mobile。API 相似，概念相同，调试工具的用法也一样。
+
+@@ b014
+你可以在桌面上做原型，在手机上测试，并且确信行为完全一致。同一个模型文件可以用于桌面推理、服务器部署和移动部署。这种灵活性非常有力——它意味着你可以快速迭代，而不用担心平台特定的问题。
+
+@@ b015
+取舍：体积与优化
+
+@@ b016
+这种连续性是有代价的。PyTorch Mobile 比 TensorFlow Lite 大。运行时是好几 MB，而不是几百 KB。模型以 PyTorch 自己的格式存储，不如 TensorFlow Lite 的 FlatBuffers 优化得那么激进。
+
+@@ b017
+对许多应用来说，这笔取舍是值得的。开发速度和更少的调试时间足以抵过体积上的代价。但对体积敏感的应用（下载体积预算紧张的应用、存储有限的嵌入式系统）来说，TensorFlow Lite 那样的激进优化可能是必需的。
+
+@@ b018
+架构：桌面版 PyTorch，为移动端优化
+
+@@ b019
+PyTorch Mobile 不是一次彻底重写——它就是桌面版 PyTorch，经过精心裁剪并针对移动端的约束做了优化。
+
+@@ b020
+选择性构建：只要所需
+
+@@ b021
+PyTorch Mobile 管理体积的关键是选择性构建（selective build）。桌面版 PyTorch 包含数百种算子、对训练的支持、自动微分和丰富的调试工具。PyTorch Mobile 让你构建一个只包含你的模型实际用到的算子的定制运行时。
+
+@@ b022
+准备把模型部署到移动端时，你先分析它用了哪些算子，然后构建一个只包含这些算子的 PyTorch Mobile 运行时。用了 50 个算子的模型，得到的运行时就只有这 50 个算子，而不是 500 个。
+
+@@ b023
+这个选择性构建的过程可以把运行时从 50MB 以上降到 2-5MB，取决于你模型的复杂度。它没有 TensorFlow Lite 那么小，但对大多数移动应用来说已经足够小了。
+
+@@ b024
+TorchScript：部署格式
+
+@@ b025
+PyTorch 模型通常定义为带有 `forward` 方法的 Python 类。这对训练来说很好用，但对移动部署行不通——iOS 上跑不了 Python，在 Android 上跑 Python 也很麻烦。
+
+@@ b026
+TorchScript 解决了这个问题。它是 Python 的一个子集，可以编译成可移植的中间表示（intermediate representation）。你把 PyTorch 模型转换成 TorchScript，会得到一个 `.pt` 或 `.ptl` 文件，PyTorch Mobile 运行时不需要 Python 就能加载并执行它。
+
+@@ b027
+创建 TorchScript 有两种方式：
+
+@@ b028
+**追踪（tracing）**：用示例输入跑一遍你的模型，PyTorch 会记录下实际执行的算子。这样就得到一个复现被追踪执行路径的 TorchScript 模型。
+
+@@ b030
+追踪简单直接，对大多数模型都有效，但它有局限。如果你的模型有依赖输入数据的控制流（if 语句、循环），追踪只能捕捉到一条执行路径。被追踪出来的模型可能无法正确处理不同的输入。
+
+@@ b031
+**脚本化（scripting）**：你给模型加上类型注解，PyTorch 直接从 Python 源代码把它编译成 TorchScript。这样能保留控制流，并正确处理动态行为。
+
+@@ b033
+脚本化更强大，但需要类型注解，而且对可用的 Python 特性有一定限制。
+
+@@ b034
+对大多数模型来说，追踪就够用了。对控制流复杂的模型来说，就需要脚本化。
+
+@@ b035
+量化：追赶 TensorFlow Lite
+
+@@ b036
+从历史上看，PyTorch 的量化支持落后于 TensorFlow Lite。近几年情况发生了巨大变化。PyTorch 现在有了能与 TensorFlow Lite 比肩的全面量化支持。
+
+@@ b037
+PyTorch 支持：
+
+@@ b038
+**动态量化（dynamic quantization）**：权重量化到 int8，激活值保持 float32。应用起来简单，能缩减模型体积并提供一定加速。
+
+@@ b039
+**静态量化（static quantization）**：权重和激活值都是 int8。需要用代表性数据做校准，能提供最佳性能。
+
+@@ b040
+**量化感知训练（Quantization-Aware Training，QAT）**：在训练过程中模拟量化，让模型学会对量化保持鲁棒。为量化后的模型提供最佳准确率。
+
+@@ b041
+工作流和 TensorFlow Lite 类似：
+
+@@ b043
+PyTorch 的量化很强大，但工具和文档不如 TensorFlow Lite 成熟。你可能需要多做些实验才能得到好结果。
+
+@@ b044
+移动端优化：算子融合与图优化
+
+@@ b045
+除了量化之外，PyTorch Mobile 还会应用各种优化来提升推理性能：
+
+@@ b046
+**算子融合（operator fusion）**：把多个运算合并成单个优化过的内核。比如卷积后面接批归一化（batch normalization）和 ReLU，可以融合成单个运算，减少内存流量和开销。
+
+@@ b047
+**常量折叠（constant folding）**：在编译期对输入为常量的运算求值，省去运行时的计算。
+
+@@ b048
+**死代码消除（dead code elimination）**：删掉对最终输出没有贡献的运算。
+
+@@ b049
+**内存规划（memory planning）**：分析模型图，为中间张量（tensor）复用内存，降低峰值内存占用。
+
+@@ b050
+你为移动部署准备模型时，这些优化会自动进行。你不需要做任何特别的事——直接用移动端优化 API 就行。

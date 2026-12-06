@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TLAS Animation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">TLAS Animation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_task_6_update_the_tlas_for_animations">Task 6: Update the TLAS for animations</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Objective</strong>: Ensure shadows update when the object animates by rebuilding the TLAS with updated instance transforms each frame.</p>
+</div>
+<div class="paragraph">
+<p>To account for the object’s animation, we need to update the TLAS whenever the object moves or changes.
+This involves updating the instance transforms and rebuilding the TLAS.
+We will do this in the <code>updateTopLevelAS()</code> function, which is called every frame with the current model matrix.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_6_update_the_tlas_for_animations"><a class="anchor" href="#_task_6_update_the_tlas_for_animations"></a>Task 6: Update the TLAS for animations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>First we need to update the instance transforms with the current model matrix. This is done by iterating over the <code>instances</code> vector and setting the transform for each instance, then update the instances buffer.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">vk::TransformMatrixKHR tm{};
+<span class="hljs-keyword">auto</span> &amp;M = model;
+tm.matrix = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>,<span class="hljs-number">4</span>&gt;,<span class="hljs-number">3</span>&gt;{{
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>,<span class="hljs-number">4</span>&gt;{M[<span class="hljs-number">0</span>][<span class="hljs-number">0</span>], M[<span class="hljs-number">1</span>][<span class="hljs-number">0</span>], M[<span class="hljs-number">2</span>][<span class="hljs-number">0</span>], M[<span class="hljs-number">3</span>][<span class="hljs-number">0</span>]},
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>,<span class="hljs-number">4</span>&gt;{M[<span class="hljs-number">0</span>][<span class="hljs-number">1</span>], M[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>], M[<span class="hljs-number">2</span>][<span class="hljs-number">1</span>], M[<span class="hljs-number">3</span>][<span class="hljs-number">1</span>]},
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>,<span class="hljs-number">4</span>&gt;{M[<span class="hljs-number">0</span>][<span class="hljs-number">2</span>], M[<span class="hljs-number">1</span>][<span class="hljs-number">2</span>], M[<span class="hljs-number">2</span>][<span class="hljs-number">2</span>], M[<span class="hljs-number">3</span>][<span class="hljs-number">2</span>]}
+}};
+
+<span class="hljs-comment">// TASK06: update the instances to use the new transform matrix.</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> &amp; instance : instances) {
+        instance.setTransform(tm);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we need to prepare the geometry data for the TLAS build. This is similar to what we did when creating the TLAS, but now we will use the updated instance buffer. We also need to change the build <code>mode</code> to <code>eUpdate</code>, and define a source TLAS as well as a destination TLAS. This instructs the implementation to update the existing TLAS in-place instead of creating a new one. This is more efficient when only minor changes (like transforms) have occurred:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">        <span class="hljs-comment">// Prepare the geometry (instance) data</span>
+        <span class="hljs-keyword">auto</span> instancesData = vk::AccelerationStructureGeometryInstancesDataKHR{
+            .arrayOfPointers = vk::False,
+            .data = instanceAddr
+        };
+
+        <span class="hljs-function">vk::AccelerationStructureGeometryDataKHR <span class="hljs-title">geometryData</span><span class="hljs-params">(instancesData)</span></span>;
+
+        vk::AccelerationStructureGeometryKHR tlasGeometry{
+            .geometryType = vk::GeometryTypeKHR::eInstances,
+            .geometry = geometryData
+        };
+
+        <span class="hljs-comment">// TASK06: Note the new parameters to re-build the TLAS in-place</span>
+        vk::AccelerationStructureBuildGeometryInfoKHR tlasBuildGeometryInfo{
+            .type = vk::AccelerationStructureTypeKHR::eTopLevel,
+            .flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate,
+            .mode = vk::BuildAccelerationStructureModeKHR::eUpdate,
+            .srcAccelerationStructure = tlas,
+            .dstAccelerationStructure = tlas,
+            .geometryCount = <span class="hljs-number">1</span>,
+            .pGeometries = &amp;tlasGeometry
+        };
+
+        vk::BufferDeviceAddressInfo scratchAddressInfo{ .buffer = *tlasScratchBuffer };
+        vk::DeviceAddress scratchAddr = device.getBufferAddressKHR(scratchAddressInfo);
+        tlasBuildGeometryInfo.scratchData.deviceAddress = scratchAddr;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We may keep re-using the same scratch buffer. Note that another implementation hint is needed, in the form of the flag <code>eAllowUpdate</code>, to specify that we intend to update this TLAS. We also need to revisit the <code>createAccelerationStructures()</code> function to add this flag the first time we create the TLAS:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">        vk::AccelerationStructureBuildGeometryInfoKHR tlasBuildGeometryInfo{
+            .type = vk::AccelerationStructureTypeKHR::eTopLevel,
+            .flags = vk::BuildAccelerationStructureFlagBitsKHR::eAllowUpdate, <span class="hljs-comment">// &lt;---- TASK06</span>
+            .mode = vk::BuildAccelerationStructureModeKHR::eBuild,
+            .geometryCount = <span class="hljs-number">1</span>,
+            .pGeometries = &amp;tlasGeometry
+        };</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we need to prepare the build range for the TLAS. This is similar to what we did when creating the TLAS:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">        <span class="hljs-comment">// Prepare the build range for the TLAS</span>
+        vk::AccelerationStructureBuildRangeInfoKHR tlasRangeInfo{
+            .primitiveCount = primitiveCount,
+            .primitiveOffset = <span class="hljs-number">0</span>,
+            .firstVertex = <span class="hljs-number">0</span>,
+            .transformOffset = <span class="hljs-number">0</span>
+        };</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, we can issue the command to rebuild the TLAS. A main change is required here though, regarding synchronization. Since we are calling <code>updateTopLevelAS()</code> every frame, we need a pre-build memory barrier to ensure that any previous writes to the acceleration structure transfers, or shader reads of previous frames, are completed before the build begins:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">        <span class="hljs-comment">// Re-build the TLAS</span>
+        <span class="hljs-keyword">auto</span> cmd = beginSingleTimeCommands();
+
+        <span class="hljs-comment">// Pre-build barrier</span>
+        vk::MemoryBarrier preBarrier {
+            .srcAccessMask = vk::AccessFlagBits::eAccelerationStructureWriteKHR | vk::AccessFlagBits::eTransferWrite | vk::AccessFlagBits::eShaderRead,
+            .dstAccessMask = vk::AccessFlagBits::eAccelerationStructureReadKHR | vk::AccessFlagBits::eAccelerationStructureWriteKHR
+        };
+
+        cmd-&gt;pipelineBarrier(
+            vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR | vk::PipelineStageFlagBits::eTransfer | vk::PipelineStageFlagBits::eFragmentShader, <span class="hljs-comment">// srcStageMask</span>
+            vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR, <span class="hljs-comment">// dstStageMask</span>
+            {}, <span class="hljs-comment">// dependencyFlags</span>
+            preBarrier, <span class="hljs-comment">// memoryBarriers</span>
+            {}, <span class="hljs-comment">// bufferMemoryBarriers</span>
+            {} <span class="hljs-comment">// imageMemoryBarriers</span>
+        );
+
+        cmd-&gt;buildAccelerationStructuresKHR({ tlasBuildGeometryInfo }, { &amp;tlasRangeInfo });</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Similarly, we need a post-build barrier to ensure that all writes to the acceleration structure during the build are visible to subsequent reads or shader accesses:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">        <span class="hljs-comment">// Post-build barrier</span>
+        vk::MemoryBarrier postBarrier {
+            .srcAccessMask = vk::AccessFlagBits::eAccelerationStructureWriteKHR,
+            .dstAccessMask = vk::AccessFlagBits::eAccelerationStructureReadKHR | vk::AccessFlagBits::eShaderRead
+        };
+
+        cmd-&gt;pipelineBarrier(
+            vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR, <span class="hljs-comment">// srcStageMask</span>
+            vk::PipelineStageFlagBits::eAccelerationStructureBuildKHR | vk::PipelineStageFlagBits::eFragmentShader, <span class="hljs-comment">// dstStageMask</span>
+            {}, <span class="hljs-comment">// dependencyFlags</span>
+            postBarrier, <span class="hljs-comment">// memoryBarriers</span>
+            {}, <span class="hljs-comment">// bufferMemoryBarriers</span>
+            {} <span class="hljs-comment">// imageMemoryBarriers</span>
+        );
+
+        endSingleTimeCommands(*cmd);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These barriers are crucial for correct synchronization, preventing race conditions and ensuring the acceleration structure is in a valid state for ray tracing shaders.</p>
+</div>
+<div class="paragraph">
+<p>Verify that the function is called in <code>drawFrame()</code> after the model matrix is updated:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)">        updateUniformBuffer(frameIndex);
+        <span class="hljs-comment">// TASK06: Update the TLAS with the current model matrix</span>
+        updateTopLevelAS(ubo.model);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Re-build and run using:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 6</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now the shadows should correctly update since the acceleration structure and geometry animations are in sync:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK07_shadows_dynamic.gif" alt="38 TASK07 shadows dynamic">
+</div>
+</div>
+<div class="paragraph">
+<p>For reference, here is how the full shader should look like at this stage:</p>
+</div>
+<details>
+<summary class="title">Click to reveal the shader</summary>
+<div class="content">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-keyword">struct</span> VSInput {
+    <span class="hljs-type">float3</span> inPosition;
+    <span class="hljs-type">float3</span> inColor;
+    <span class="hljs-type">float2</span> inTexCoord;
+    <span class="hljs-type">float3</span> inNormal;
+};
+
+<span class="hljs-keyword">struct</span> UniformBuffer {
+    <span class="hljs-type">float4x4</span> model;
+    <span class="hljs-type">float4x4</span> view;
+    <span class="hljs-type">float4x4</span> proj;
+    <span class="hljs-type">float3</span>   cameraPos;
+};
+<span class="hljs-meta">[[vk::binding(0,0)]</span>]
+ConstantBuffer&lt;UniformBuffer&gt; ubo;
+
+<span class="hljs-comment">// TASK05: Acceleration structure binding</span>
+<span class="hljs-meta">[[vk::binding(1,0)]</span>]
+RaytracingAccelerationStructure accelerationStructure;
+
+<span class="hljs-meta">[[vk::binding(2,0)]</span>]
+<span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">uint</span>&gt; indexBuffer;
+
+<span class="hljs-meta">[[vk::binding(3,0)]</span>]
+<span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float2</span>&gt; uvBuffer;
+
+<span class="hljs-keyword">struct</span> InstanceLUT {
+    <span class="hljs-type">uint</span> materialID;
+    <span class="hljs-type">uint</span> indexBufferOffset;
+};
+<span class="hljs-meta">[[vk::binding(4,0)]</span>]
+<span class="hljs-type">StructuredBuffer</span>&lt;InstanceLUT&gt; instanceLUTBuffer;
+
+<span class="hljs-keyword">struct</span> VSOutput
+{
+    <span class="hljs-type">float4</span> pos : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float3</span> fragColor;
+    <span class="hljs-type">float2</span> fragTexCoord;
+    <span class="hljs-type">float3</span> fragNormal;
+    <span class="hljs-type">float3</span> worldPos;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VSOutput vertMain(VSInput input) {
+    VSOutput output;
+    output.pos = <span class="hljs-built_in">mul</span>(ubo.proj, <span class="hljs-built_in">mul</span>(ubo.view, <span class="hljs-built_in">mul</span>(ubo.model, <span class="hljs-type">float4</span>(input.inPosition, <span class="hljs-number">1.0</span>))));
+    output.fragColor = input.inColor;
+    output.fragTexCoord = input.inTexCoord;
+    output.fragNormal = input.inNormal;
+    output.worldPos = <span class="hljs-built_in">mul</span>(ubo.model, <span class="hljs-type">float4</span>(input.inPosition, <span class="hljs-number">1.0</span>)).xyz;
+    <span class="hljs-keyword">return</span> output;
+}
+
+<span class="hljs-meta">[[vk::binding(0,1)]</span>]
+<span class="hljs-type">SamplerState</span> textureSampler;
+
+<span class="hljs-meta">[[vk::binding(1,1)]</span>]
+<span class="hljs-type">Texture2D</span>&lt;<span class="hljs-type">float4</span>&gt; textures<span class="hljs-meta">[]</span>;
+
+<span class="hljs-keyword">struct</span> PushConstant {
+    <span class="hljs-type">uint</span> materialIndex;
+};
+<span class="hljs-meta">[push_constant]</span>
+PushConstant pc;
+
+<span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-type">float3</span> lightDir = <span class="hljs-type">float3</span>(<span class="hljs-number">-6.0</span>, <span class="hljs-number">0.0</span>, <span class="hljs-number">6.0</span>);
+
+<span class="hljs-comment">// Small epsilon to avoid self-intersection</span>
+<span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-type">float</span> EPSILON = <span class="hljs-number">0.01</span>;
+
+<span class="hljs-comment">// TASK05: Implement ray query shadows</span>
+<span class="hljs-type">bool</span> in_shadow(<span class="hljs-type">float3</span> P)
+{
+    <span class="hljs-comment">// Build the shadow ray from the world position toward the light</span>
+    RayDesc shadowRayDesc;
+    shadowRayDesc.Origin = P;
+    shadowRayDesc.Direction = <span class="hljs-built_in">normalize</span>(lightDir);
+    shadowRayDesc.TMin = EPSILON;
+    shadowRayDesc.TMax = <span class="hljs-number">1e4</span>;
+
+    <span class="hljs-comment">// Initialize a ray query for shadows</span>
+    RayQuery&lt;RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+             RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH&gt; sq;
+    <span class="hljs-keyword">let</span> rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+             RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;
+
+    sq.TraceRayInline(accelerationStructure, rayFlags, <span class="hljs-number">0xFF</span>, shadowRayDesc);
+
+    sq.Proceed();
+
+    <span class="hljs-comment">// If the shadow ray intersects an opaque triangle, we consider the pixel in shadow</span>
+    <span class="hljs-type">bool</span> hit = (sq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+
+    <span class="hljs-keyword">return</span> hit;
+}
+
+<span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+   <span class="hljs-type">float4</span> baseColor = textures<span class="hljs-meta">[pc.materialIndex]</span>.Sample(textureSampler, vertIn.fragTexCoord);
+
+   <span class="hljs-type">float3</span> P = vertIn.worldPos;
+
+   <span class="hljs-type">bool</span> inShadow = in_shadow(P);
+
+   <span class="hljs-comment">// Darken if in shadow</span>
+   <span class="hljs-keyword">if</span> (inShadow) {
+       baseColor.rgb *= <span class="hljs-number">0.2</span>;
+   }
+
+   <span class="hljs-keyword">return</span> baseColor;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</details>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+Ray Query vs Ray Tracing Pipeline: Notice how we added a ray tracing effect (shadows) directly in the fragment shader. We did not need a separate ray generation shader or any new pipeline. This is the power of ray queries (also known as inline ray tracing): we integrate ray traversal into our existing rendering pipeline. This keeps the shader logic unified and avoids extra GPU shader launches. On many mobile GPUs, this approach is not only more convenient but necessary: as mentioned, current mobile devices mostly support ray queries and not the full ray pipeline, and they run ray queries efficiently in fragment shaders. This is a key reason we focus on ray queries in this lab.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Previous: <a href="03_Ray_query_shadows.html" class="xref page">Ray query shadows</a></p>
+</li>
+<li>
+<p>Next: <a href="05_Shadow_transparency.html" class="xref page">Shadow transparency</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

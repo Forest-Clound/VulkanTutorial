@@ -1,0 +1,89 @@
+b001 h1       L10    | Cross-Compilation: Building for the ARM Empire
+b002 p        L12    | You are developing on a powerful x86_64 workstation with 128GB of RAM and a liquid-cooled GPU. Your target is a **Raspberry Pi 5** or an **NVIDIA Jetson** with an ARM64 processor and a fraction of the resources. You could try to compile your Vulkan C++ code directly on the device, but you will quickly discover that building a large project like ONNX Runtime or a complex Vulkan engine on a micro-computer is a recipe for disaster.
+b003 p        L14    | If you attempt a local build, you will hit **Memory Thrashing**—where the system spends more time swapping memory pages to the slow SD card than actually compiling code. Eventually, the Linux **Out of Memory (OOM) Killer** will wake up and terminate your compiler to save the system from freezing. Even if it succeeds, you’ll be waiting 8 hours for a build that your workstation could finish in 2 minutes.
+b004 p        L16    | **Cross-Compilation** is the professional solution. It allows you to use the "Brute Force" of your workstation to generate binary code for a completely different architecture.
+b005 p        L18    | In this chapter, we are going to demystify the cross-compilation process. We will learn how to set up a **Sysroot**, configure a [**CMake Toolchain**](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html), and build a remote deployment pipeline that feels as seamless as local development.
+b006 p        L20    | It is important to understand that most OEMs provide everything we learn about below and if you can, you should use their pre-built toolchains and sysroots to avoid the complexity of setting up your own. However, if you are working with a custom or non-standard ARM device, you may need to set up your own toolchain and sysroot; and learning how that works enables you to understand what to expect from a development environment setup.
+b007 p        L22    | In an effort to not complicate this further, we will avoid diving into the specifics of setting up the IDE as there’s many IDE’s available each with their own Quarks and setup gotchas. The core path outlined below will be common for all of them in some way.
+b008 h2       L24    | The Two-World Problem: Host vs. Target
+b009 p        L26    | In cross-compilation, you live in two worlds simultaneously: 1. **The Build Host**: Your x86_64 Linux/Windows machine where the compiler (`gcc` or `clang`) actually runs. 2. **The Target Host**: The ARM64 device where the resulting binary code will execute.
+b010 figure   L28    | Diagram showing the relationship between Build Host
+b011 p        L30    | Figure 1. Cross-Compilation Ecosystem
+b012 p        L32    | The biggest mistake beginners make is trying to link against their Build Host’s libraries. If you link your ARM code against an x86 `libvulkan.so`, the linker will either scream in confusion ("File format not recognized") or produce a binary that crashes with an "Invalid Instruction" error the moment it hits the first Vulkan call.
+b013 p        L34    | You must maintain a strict separation between the **Tools** (which run on x86) and the **Libraries** (which must be ARM). The compiler is a tool; the `.so` files are libraries.
+b014 h2       L36    | Pillar 1: The Sysroot (The Target’s Reflection)
+b015 p        L38    | A **Sysroot** is a folder on your Build Host that contains a perfect copy of the Target Host’s filesystem. It includes every header (`.h`) and library (`.so`) that the ARM device uses.
+b016 h3       L40    | Creating a Sysroot with `rsync`
+b017 p        L42    | Don’t download random libraries from the internet. The best sysroot comes directly from your hardware. We use `rsync` to clone the "Vital Organs" of the target OS.
+b018 code bash     L45    (16 lines, kept as is)
+b019 h3       L63    | Deep Dive: The Linker’s search path
+b020 p        L65    | On Linux, many `.so` files are actually text scripts (linker scripts) or contain absolute paths. For example, `/usr/lib/aarch64-linux-gnu/libpthread.so` is often a text file that says: `GROUP ( /lib/aarch64-linux-gnu/libpthread.so.0 /usr/lib/aarch64-linux-gnu/libpthread_nonshared.a )`
+b021 p        L67    | When you are cross-compiling, that path `/lib/…​` points to your **Host’s** root directory, not the **Sysroot’s** root. This will cause the link to fail because your workstation’s `libpthread.so.0` is an x86 binary.
+b022 p        L69    | **The Fix**: We use the `--sysroot` flag in the compiler to tell the linker: "Whenever you see an absolute path in a linker script or a library search, prefix it with `~/target_sysroot` first."
+b023 h3       L71    | Troubleshooting Symlinks
+b024 p        L73    | A common failure point in `rsync`-based sysroots is broken symlinks. On the target device, `/usr/lib/libvulkan.so` might be a symlink to `../../lib/aarch64-linux-gnu/libvulkan.so.1.2.3`. If you don’t use the `-L` flag with `rsync`, you will copy a "dangling" link that points to a non-existent path on your workstation.
+b025 p        L75    | Even with `-L`, some absolute symlinks might still sneak in. You can use a tool like `symlinks` to fix them:
+b026 code bash     L78    (3 lines, kept as is)
+b027 h2       L83    | Pillar 2: The Docker Advantage (Reproducible Forges)
+b028 p        L85    | While setting up a sysroot on your local machine works, it is fragile. If you update your workstation’s OS, your cross-compiler might change versions, breaking compatibility with your target’s GLIBC.
+b029 p        L87    | **Docker** allows you to create a "Frozen Forge" that is identical for every developer on your team. It also simplifies the management of [multi-architecture builds](https://docs.docker.com/build/building/multi-platform/) by providing consistent environments.
+b030 h3       L89    | The Multi-Arch Dockerfile
+b031 p        L91    | We can create a Docker image that contains the cross-compiler and the sysroot pre-configured.
+b032 code dockerfile L94    (23 lines, kept as is)
+b033 h3       L119   | Building inside Docker
+b034 p        L121   | You can mount your source code into the container and build without "polluting" your workstation.
+b035 code bash     L124   (3 lines, kept as is)
+b036 h2       L129   | Pillar 3: The CMake Toolchain File
+b037 p        L131   | CMake doesn’t "know" you are cross-compiling unless you tell it. We use a **Toolchain File** to redirect CMake away from your workstation’s system folders and toward your Sysroot.
+b038 code cmake    L134   (32 lines, kept as is)
+b039 h2       L168   | Pillar 4: Handling the Vulkan SDK
+b040 p        L170   | When cross-compiling for Vulkan, you need two things: 1. **Vulkan Headers**: These are architecture-independent. You can use the ones on your host. 2. **Vulkan Loader (`libvulkan.so`)**: This MUST be the ARM version from your sysroot.
+b041 h3       L172   | Finding Vulkan Correctly
+b042 p        L174   | In your `CMakeLists.txt`, don’t use hardcoded paths. Use `find_package(Vulkan REQUIRED)`. Because we set `CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY` in our toolchain, CMake will automatically skip your host’s Vulkan and find the one in the sysroot.
+b043 code cmake    L177   (3 lines, kept as is)
+b044 h3       L182   | Verification
+b045 p        L184   | After building, use `readelf` to verify that your binary is actually ARM64 and not x86:
+b046 code bash     L187   (2 lines, kept as is)
+b047 h2       L191   | Pillar 5: CPU-Specific Optimizations
+b048 p        L193   | ARM is a massive family of processors. A binary compiled for a generic "ARM64" will run on a Raspberry Pi 5, but it will be slow because it won’t use the specialized hardware instructions that make the Pi 5 fast.
+b049 h3       L195   | Tuning the Flags
+b050 p        L197   | To get production performance, you should add architecture-specific flags to your CMake build. These flags enable specific silicon features like NEON SIMD or Dot-Product instructions. You can find a full list of available flags in the [GCC AArch64 Options](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) documentation.
+b051 row      L199   | Target SoC | `-march` (Architecture) | `-mtune` (Tuning)
+b052 row      L201   | Raspberry Pi 4 | `armv8-a+crc` | `cortex-a72`
+b053 row      L202   | Raspberry Pi 5 | `armv8.2-a+fp16+rcpc+dotprod` | `cortex-a76`
+b054 row      L203   | NVIDIA Jetson Orin | `armv8.2-a+fp16` | `cortex-a78ae`
+b055 row      L204   | Apple Silicon (M1/M2) | `armv8.5-a+fp16+sha3` | `apple-m1`
+b056 li       L206   | **`+fp16`**: Enables hardware support for half-precision floats. This is the single most important flag for Vulkan ML, as it doubles the throughput of your shaders and reduces register pressure.
+b057 li       L207   | **`+dotprod`**: Enables specialized instructions for integer dot-products (UDOT/SDOT), which are vital for INT8 quantized models.
+b058 code cmake    L210   (5 lines, kept as is)
+b059 h2       L217   | Pillar 6: Managing GLIBC Compatibility
+b060 p        L219   | The most common and frustrating runtime error in embedded Linux is: `./app: /lib/aarch64-linux-gnu/libc.so.6: version 'GLIBC_2.34' not found`
+b061 li       L221   | **The Cause**: You compiled against a Sysroot that has a **newer** version of the C-Library (GLIBC) than the one running on your actual hardware. GLIBC is backward compatible but not forward compatible.
+b062 li       L222   | **The Rule**: You can always run a binary compiled against an **older** GLIBC on a **newer** system, but never the other way around.
+b063 li       L223   | **Expert Tip**: If you are developing for an older Debian/Ubuntu release (like JetPack 4.x), use a Docker image based on an older Ubuntu version (like 18.04) to ensure your cross-compiler links against an older GLIBC.
+b064 h2       L225   | Pillar 7: Remote Deployment and Debugging
+b065 p        L227   | A professional embedded workflow is: **Code `⟦\to⟧` Build `⟦\to⟧` Deploy `⟦\to⟧` Run** in one click from your IDE.
+b066 h3       L229   | Automated Deployment with SSH Keys
+b067 p        L231   | Don’t type your password every time you build. It ruins your creative flow. Generate an SSH key on your workstation and copy it to the target:
+b068 code bash     L234   (2 lines, kept as is)
+b069 p        L238   | Now, you can use a deployment script to sync your binaries in milliseconds. Using `rsync` for deployment is better than `scp` because it only transfers the bytes that actually changed.
+b070 code bash     L241   (16 lines, kept as is)
+b071 h3       L259   | Deep Dive: Remote Debugging with GDB
+b072 p        L261   | You can debug your ARM code line-by-line using your workstation’s high-resolution monitor and IDE, while the code actually executes on the tiny processor.
+b073 li       L263   | **On the Target (The ARM device)**: Launch the **GDB Server**. It acts as a "Remote Control" for the processor. \[source,bash\] ---- # Listen on port 1234 gdbserver :1234 ./vulkan_ml_app --model resnet.onnx ----
+b074 li       L264   | **On the Host (Your Workstation)**: Launch `gdb-multiarch`. You must point it to the **local copy** of the binary (which has the debug symbols) and the **sysroot**. \[source,bash\] ---- gdb-multiarch ./build-arm64/vulkan_ml_app (gdb) set sysroot \~/target_sysroot (gdb) target remote 192.168.1.50:1234 (gdb) continue ----
+b075 h2       L266   | Pillar 8: Runtime Search Paths (RPATH)
+b076 p        L268   | When you link against a library like `libonnxruntime.so` in your Sysroot, the linker records the path `~/target_sysroot/usr/lib/…​`. But on the Pi, that library is at `/usr/lib/…​`.
+b077 li       L270   | **The Problem**: The app might try to find the library using the Build Host path and fail to start with a "Shared library not found" error.
+b078 li       L271   | **The Fix**: Use `CMAKE_INSTALL_RPATH`. This embeds a search path into the binary’s header.
+b079 code cmake    L274   (6 lines, kept as is)
+b080 h2       L282   | Summary: The Cross-Compilation Checklist
+b081 li       L284   | **The Forge**: `g++-aarch64-linux-gnu` cross-compiler installed on the host or inside a Docker container.
+b082 li       L285   | **The Mirror**: A fresh `rsync` of the target’s `/usr/include` and `/usr/lib` folders, with absolute symlinks resolved.
+b083 li       L286   | **The Guide**: A toolchain file that sets `CMAKE_SYSROOT`, redirects `pkg-config`, and configures `CMAKE_FIND_ROOT_PATH_MODE_*`.
+b084 li       L287   | **The Optimization**: Architecture-specific `-march` and `-mtune` flags for your specific silicon generation (e.g., `+fp16`).
+b085 li       L288   | **The Handshake**: ed25519 SSH keys configured for passwordless, fast deployment.
+b086 li       L289   | **The Microscope**: `gdbserver` on the target and `gdb-multiarch` on your workstation.
+b087 p        L291   | Cross-compilation is the "Entry Fee" for professional embedded development. Once you pay it, you have the full power of a liquid-cooled workstation focused on a tiny, efficient piece of silicon.
+b088 p        L293   | Next, we will look at how to feed raw, high-bandwidth data into this pipeline using **Low-Latency Camera Integration**.
+b089 p        L295   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/01_introduction.html) \| [Next: Camera Integration](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/03_camera_integration.html)

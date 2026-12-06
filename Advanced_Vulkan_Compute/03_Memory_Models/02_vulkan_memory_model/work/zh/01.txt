@@ -1,0 +1,67 @@
+# Advanced_Vulkan_Compute/03_Memory_Models/02_vulkan_memory_model 译文 1/1（b001–b024）
+
+@@ b001
+Vulkan 内存模型：可用性、可见性与域操作
+
+@@ b002
+在 GPU 中，成千上万个线程在多个计算单元上并发运行，每个单元都有自己的分层缓存（L1 即一级缓存，L2 即二级缓存，等等）。正因如此，仅仅把一个值写进缓冲区，就指望另一个线程立刻看到它，是不够的。
+
+@@ b003
+相反，你需要遵循一套形式化的协议，确保设备某一部分写入的数据对另一部分是可用且可见的。这套协议由 **Vulkan 内存模型** 定义。
+
+@@ b004
+同步的三大支柱
+
+@@ b005
+当你想在两个不同的操作之间共享数据时（例如一个线程里的写入和另一个线程里的读取），你需要建立 **happens-before** 关系。这要通过三种不同的操作来完成：
+
+@@ b006
+**可用性操作（availability operation）**：它确保写入本地缓存的数据被“推”出到一个其他操作可以访问的域（domain）中。可以把它想成刷新缓存。
+
+@@ b007
+**可见性操作（visibility operation）**：它确保共享域中已经可用的数据被“拉”入需要读取它的那个线程的本地缓存。可以把它想成让本地缓存失效，从而强制它去读取新数据。
+
+@@ b008
+**内存域（memory domain）**：这是可用性操作和可见性操作相遇的公共“会合点”（通常是 L2 缓存或显存）。
+
+@@ b009
+数据的流动
+
+@@ b011
+happens-before 与执行屏障
+
+@@ b012
+当你用一个执行屏障（execution barrier，比如 `vkCmdPipelineBarrier2`）来同步两个操作时，就建立了 happens-before 关系。这个屏障指定：
+
+@@ b013
+**srcStageMask/dstStageMask**：管线的哪些阶段必须完成，后续阶段才能开始。
+
+@@ b014
+**srcAccessMask/dstAccessMask**：正在执行的是哪些内存操作（写入还是读取）。
+
+@@ b015
+在 Vulkan 1.4 中，这些掩码已经通过 **同步 2（Synchronization 2）** 得到简化和统一，本教程自始至终都会使用它。例如，两个计算分发之间的屏障可能像这样：
+
+@@ b017
+为什么你需要关心
+
+@@ b018
+如果你跳过这些步骤，你的内核可能在一块 GPU 上看起来能工作，在另一块上却会失败。这是因为不同的架构有不同的缓存一致性策略。NVIDIA 的缓存行为可能不同于 AMD 或 Intel 的——而来自 Arm 或 Qualcomm 的移动端瓦片式 GPU，凭借其统一内存和片上瓦片缓冲区，又是另一番情形。一个没有恰当屏障却在你的独立桌面显卡上“碰巧能工作”的内核，在手机上出问题的可能性尤其大——这让内存模型在移动端**更加**重要，而不是更不重要。统一内存设备上由此而来的回读纪律，在[Android 上的计算](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute.html)中有讲解。
+
+@@ b019
+Vulkan 内存模型就是你精确地告诉驱动程序“你需要什么”的方式，这样它就能生成最小的一组硬件指令，在不牺牲性能的前提下保证你的数据安全。
+
+@@ b020
+数据竞争与未定义行为
+
+@@ b021
+当两个线程访问同一内存位置、其中至少一个是写入，而它们之间又没有 happens-before 关系来同步时，你就遇到了**数据竞争**（data race）。
+
+@@ b022
+在 Vulkan 中，数据竞争会导致**未定义行为**（undefined behavior）。这不只是说你可能得到错误的值；它还可能意味着你读到旧数据、部分更新的数据，甚至——如果竞态条件导致越界访问或格式错误的指针——让 GPU 崩溃。
+
+@@ b023
+接下来，我们来看看如何把这些概念应用到**共享内存（LDS）**上——它比全局显存快得多。
+
+@@ b024
+[上一页：简介](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/01_introduction.html) \| [下一页：共享内存（LDS）](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/03_shared_memory_lds.html)

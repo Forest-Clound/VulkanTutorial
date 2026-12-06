@@ -1,0 +1,80 @@
+@@ b001
+NNEF 简介
+
+@@ b002
+NNEF（Neural Network Exchange Format，神经网络交换格式）是 Khronos 的一个标准，用于把训练好的神经网络打包成一张人类可读的图，张量数据则放在外部的二进制文件里。它的设计目标是算子定义的精确与稳定，外加一种可以阅读、审阅、做差异比较（diff）的文本表示。这个组合让它成为引擎作者和编译器流水线用起来很舒服的磁盘格式契约。
+
+@@ b003
+本页讲如何在 C++ 中高效地使用 NNEF。我们先看一个包里都装了什么、它在实际使用中与 ONNX 有何不同，然后用 NNEF-Tools 提供的 Khronos 官方 C++ API 过一遍导入流程，同时保持你的 Vulkan 执行路径不变。
+
+@@ b004
+NNEF 是什么（以及不是什么）
+
+@@ b005
+一个 NNEF 包用文本形式的 `graph.nnef` 文件描述模型，把张量数据存在配套的二进制文件里。它的算子集是标准化的，追求的是精确的语义，而不是快速的变动。这种格式天然适合在工具、编译器和运行时之间流转，所以当你想要透明地导入自己的 IR、而不是一个黑盒时，它就很好用。
+
+@@ b006
+相比之下，ONNX 是二进制的 Protocol Buffers 序列化，算子集（“opset”）在不断演进。它的覆盖面和生态让它在桌面和服务器上“即插即用”很有吸引力，但算子定义可能会跟随外部论文、变动得更快。本教程两者都支持：ONNX 求方便，NNEF 则通过它的官方解析器走原生路径。
+
+@@ b007
+NNEF 模型的解剖
+
+@@ b008
+在磁盘上，一个 NNEF 模型通常是一个目录。`graph.nnef` 文件包含图本身——算子、张量、形状和数据类型，以及属性。图中引用到的参数存放在文本文件旁边的一个或多个原始二进制文件里。下面是一个精简的示例，展示一个小小的 MLP 风格的模块：
+
+@@ b010
+这个例子的重点不在于具体的数学，而在于结构：参数先声明、后按名字使用，运算就是纯文本，形状和数据类型都写得明明白白。张量的实际字节放在包引用的外部文件里，这让图本身保持小巧、可读。
+
+@@ b011
+本教程推荐的使用方式
+
+@@ b012
+如果你的源模型是 ONNX，而你的团队更想统一用 NNEF，就把 ONNX→NNEF 的转换当作获取模型的一个步骤。在本教程内执行时，直接用 NNEF-Tools 的 Khronos 官方 C++ 解析器加载 NNEF；只是为了跑个模型就转换回 ONNX，没有任何理由。
+
+@@ b013
+用官方 C++ API 加载 NNEF（适配器模式）
+
+@@ b014
+把解析和执行分开。让 NNEF 解析器填充一个轻量的内存表示，然后用一个薄薄的适配器构建你的 `ComputationGraph`。Vulkan 的执行路径——缓冲区、管线、分发——在 ONNX、TFLite 和 NNEF 之间保持完全一致。
+
+@@ b016
+一些超出原始 API 之外的实用建议：保持适配器薄薄的，解析期间不要分配 GPU 资源；专注于 IR 对象和元数据。遇到还不支持的算子时，尽快失败并给出有用的信息：算子名、你看到的形状和数据类型，以及该去哪里补上缺失的实现。并且始终打印一份简短的导入摘要——报告的输入输出形状、以 MiB 计的参数总量、一个快速的算子直方图——以便尽早发现意外。
+
+@@ b017
+构建集成（C++）
+
+@@ b018
+你可以直接从 NNEF-Tools 仓库把解析器源码收进自己的工程（vendor），如果你的环境提供了预构建的包，也可以依赖它。vendor 的做法很简单：把仓库（或一份浅拷贝）放到 `third_party/nnef-tools/` 目录下，包含 `nnef-pyproject/nnef/cpp/include` 里的头文件，再用 `nnef-pyproject/nnef/cpp` 里最少的几个 C++ 源文件建一个小静态库，链接到你的目标里。如果你有系统包，就把 CMake 指向它的头文件路径和库，像链接其他依赖一样链接它。
+
+@@ b019
+CMake 片段示例（仅供说明）：
+
+@@ b021
+构建指引和 API 签名，始终以官方上游的 `cpp_api.md` 为权威、最新的参考。
+
+@@ b022
+值得注意的映射细节（针对 Vulkan 计算）
+
+@@ b023
+选定一个统一的内部布局——对类图像的运算来说 NHWC 是常见的选择——必要时在导入时做转换。这些转换要保持显式、集中。先支持 `float32`，需要时再规划 `float16` 和仿射 INT8（affine INT8）；把量化缩放因子（scale）和零点（zero-point）与张量一起存在 IR 里，让着色器能一致地读到它们。导入时要校验秩（rank）和广播（broadcasting）规则；在有帮助的地方，把精确的形状通过推送常量传进去，避免计算内核内部出现不一致。导入时收集足够的尺寸信息，用来规划缓冲区的生命周期和复用——模型一大，这就成了必需品。
+
+@@ b024
+专业的中立定位（ONNX 与 NNEF）
+
+@@ b025
+ONNX 是基于 Protocol Buffers 的二进制格式，算子集不断演进、生态广泛，这让它在“即插即用”场景和众多工具之间的交换上表现出色。NNEF 是文本的交换格式，强调精确而稳定的算子定义和易于检查，适合引擎作者和编译器流程。两者都有用。在本教程中，NNEF 是通过官方解析器接入的一等公民原生输入，ONNX 则仍然是许多桌面工作流里方便的选择。
+
+@@ b026
+校验清单
+
+@@ b027
+导入之后，花一分钟对引擎报告的内容做个简单核查。确认输入输出形状符合预期、参数总量（以 MiB 计）对你选的模型来说合情合理、算子构成看起来合理——比如 CNN 里应该有很多 `conv` 和 `relu`。然后跑一次小推理，和一个参考框架比对；在浮点容差内一致，就说明这条链路接对了。
+
+@@ b028
+权威资源
+
+@@ b029
+想深入了解，可以先看 Khronos 的 NNEF 概览：[https://www.khronos.org/nnef/](https://www.khronos.org/nnef/)；再到仓库里浏览官方工具和 C++ API：[https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository](https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository)；并把简洁的 C++ API 说明放在手边：[https://github.com/KhronosGroup/NNEF-Tools/blob/main/nnef-pyproject/cpp_api.md](https://github.com/KhronosGroup/NNEF-Tools/blob/main/nnef-pyproject/cpp_api.md)。
+
+@@ b030
+[上一页：以模型格式作为输入](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/05_model_formats_as_input.html) \| [下一页：把它们组装起来](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/07_putting_it_together.html)

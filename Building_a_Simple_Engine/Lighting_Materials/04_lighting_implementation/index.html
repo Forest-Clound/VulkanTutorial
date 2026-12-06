@@ -1,0 +1,1711 @@
+<!--
+  Bilingual edition of one web page, assembled by scripts/build.py.
+  Page template, styles and scripts: SPDX-License-Identifier: MIT
+  The original author, the source URL and the licenses of the content are named in the footer.
+-->
+<!DOCTYPE html>
+<html lang="en" data-lang="src">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PBR Lighting Implementation · English/中文</title>
+<meta name="description" content="In this section, we’ll implement a Physically Based Rendering (PBR) shader based on the concepts we’ve explored in the previous sections. This shader will use the metallic-roughness workflow that’s co">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a41e22'/%3E%3Ctext x='16' y='17' text-anchor='middle' dominant-baseline='central' font-size='16' font-weight='700' font-family='sans-serif' fill='%23fff'%3E%E8%AF%91%3C/text%3E%3C/svg%3E">
+<script>
+// Applied before first paint so a remembered language/theme does not flash.
+// ?lang=src|tgt|both (or a language tag such as zh-CN) overrides the remembered choice.
+(function () {
+  try {
+    var L = {"src": "en", "tgt": "zh-CN"};
+    var base = function (tag) { return tag.toLowerCase().split('-')[0]; };
+    var pick = function (v) {
+      if (!v) return null;
+      v = String(v).toLowerCase();
+      if (v === 'both') return 'both';
+      if (v === 'tgt' || v === L.tgt.toLowerCase() || v === base(L.tgt)) return 'tgt';
+      if (v === 'src' || v === L.src.toLowerCase() || v === base(L.src)) return 'src';
+      return null;
+    };
+    var lang = pick(new URLSearchParams(location.search).get('lang')) || pick(localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang'));
+    if (lang) document.documentElement.setAttribute('data-lang', lang);
+    var theme = localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {}
+})();
+</script>
+<style>
+/*
+Styles of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+Language classes: `.src` = source language, `.tgt` = translation. <html data-lang="src|tgt|both">
+switches what is visible; `.bi` elements hold one span per language and show both when `.reveal`.
+*/
+:root {
+  color-scheme: light;
+  --font: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, "SF Mono", Menlo, monospace;
+  --bg: #ffffff;
+  --bg-soft: #f6f8fa;
+  --bg-top: rgba(255, 255, 255, 0.86);
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --link: #0b5cad;
+  --accent: #a41e22;
+  --accent-soft: #fbecec;
+  --accent-contrast: #ffffff;
+  --pair-bg: #f1f6fc;
+  --pair-border: #3b82c4;
+  --code-bg: #f6f8fa;
+  --code-border: #e2e8ee;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  --sel: rgba(164, 30, 34, 0.16);
+  --ok: #1a7f37;
+  --c-info: #0969da; --c-tip: #1a7f37; --c-note: #57606a; --c-warn: #9a6700; --c-danger: #cf222e;
+  --t-info: rgba(9, 105, 218, 0.07); --t-tip: rgba(26, 127, 55, 0.08); --t-note: rgba(87, 96, 106, 0.08);
+  --t-warn: rgba(154, 103, 0, 0.09); --t-danger: rgba(207, 34, 46, 0.07);
+  --tok-kw: #cf222e; --tok-ty: #0550ae; --tok-fn: #8250df; --tok-c: #6e7781; --tok-s: #0a3069; --tok-n: #0550ae;
+  --tok-const: #953800; --tok-ns: #953800; --tok-mem: #116329; --tok-attr: #953800;
+  /* build.py overrides these per language pair: margin tags, line heights of the two scripts */
+  --tag-hover: "译"; --tag-src: "EN"; --tag-tgt: "中文"; --lh-src: 1.7; --lh-tgt: 1.9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+    --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+    --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+    --pair-bg: #141d29; --pair-border: #5aa0e6;
+    --code-bg: #11161d; --code-border: #262d36;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+    --sel: rgba(240, 106, 110, 0.32);
+    --ok: #3fb950;
+    --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+    --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+    --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+  --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+  --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+  --pair-bg: #141d29; --pair-border: #5aa0e6;
+  --code-bg: #11161d; --code-border: #262d36;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  --sel: rgba(240, 106, 110, 0.32);
+  --ok: #3fb950;
+  --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+  --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+  --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+}
+
+* { box-sizing: border-box; }
+html { --lh: 1.7; scroll-padding-top: 80px; }
+html[data-lang="tgt"] { --lh: var(--lh-tgt); }
+body { margin: 0; font-family: var(--font); font-size: 16px; line-height: var(--lh); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; /* long identifiers such as VMA_..._BIT must not widen a phone screen */ }
+::selection { background: var(--sel); }
+
+/* ---------- language visibility ----------
+   Default (also without JavaScript) is the source language. The translation is shown
+   in tgt mode, per block in bilingual mode, and for any block revealed by a click or selection. */
+html .tgt, html[data-lang="src"] .tgt { display: none; }
+html[data-lang="both"] .toc-link .src, html[data-lang="both"] .toc-link .tgt { display: block; }
+html[data-lang="tgt"] .src { display: none; }
+html[data-lang="tgt"] .tgt { display: inline; }
+html .tgt-only { display: none; }
+html[data-lang="tgt"] .tgt-only, html[data-lang="both"] .tgt-only { display: block; }
+html[data-lang="both"] .bi > .src { display: block; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src { display: block; }
+
+/* ---------- top bar ---------- */
+.topbar { position: sticky; top: 0; z-index: 40; background: var(--bg-top); -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }
+.topbar-inner { max-width: 1240px; height: 58px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; color: var(--fg); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.brand:hover { color: var(--accent); text-decoration: none; }
+.brand-icon { flex: none; width: 26px; height: 26px; color: var(--accent); }
+.brand-text { overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; align-items: center; gap: 10px; }
+.seg { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); }
+.seg button { font: inherit; font-size: 13.5px; line-height: 1.2; padding: 7px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
+.seg button:hover { color: var(--fg); }
+.seg button.on { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.icon-btn { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn:hover { color: var(--fg); border-color: var(--muted); }
+.icon-btn svg { width: 18px; height: 18px; }
+#theme-btn .icon { display: none; }
+#theme-btn[data-mode="auto"] .icon-auto, #theme-btn[data-mode="light"] .icon-light, #theme-btn[data-mode="dark"] .icon-dark { display: block; }
+.toc-toggle { display: none; }
+
+/* ---------- layout ---------- */
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 48px; }
+.toc { position: sticky; top: 58px; align-self: start; max-height: calc(100vh - 58px); overflow-y: auto; padding: 22px 12px 30px 0; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc-list, .toc-list ul { list-style: none; margin: 0; padding: 0; }
+.toc-list > li { margin: 2px 0; }
+.toc-list ul { margin: 2px 0 6px; padding-left: 12px; border-left: 1px solid var(--border); }
+.toc-link { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.toc-link:hover { color: var(--fg); background: var(--bg-soft); text-decoration: none; }
+.toc-link.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.content { min-width: 0; max-width: 880px; padding: 26px 0 90px; }
+.layout.no-toc { grid-template-columns: minmax(0, 1fr); }
+.no-toc .content { margin: 0 auto; }
+
+/* ---------- text ---------- */
+p { margin: 0 0 1.05em; }
+ul, ol { margin: 0 0 1.05em; padding-left: 1.5em; }
+ul ul, ul ol, ol ul, ol ol { margin: 0.3em 0 0.5em; }
+li { margin: 0.35em 0; }
+li::marker { color: var(--muted); }
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; letter-spacing: -0.01em; font-weight: 650; scroll-margin-top: 80px; }
+h1 { font-size: 2.15rem; margin: 0.2em 0 0.5em; }
+h2 { font-size: 1.6rem; margin: 2.3em 0 0.8em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.25rem; margin: 1.9em 0 0.6em; }
+h4 { font-size: 1.1rem; margin: 1.7em 0 0.55em; }
+h5, h6 { font-size: 1rem; margin: 1.5em 0 0.5em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.byline { margin-top: -0.2em; margin-bottom: 1.6em; color: var(--muted); font-size: 0.95em; }
+strong { font-weight: 700; }
+
+/* ---------- paired paragraphs (bilingual mode / revealed counterpart) ---------- */
+.bi { position: relative; scroll-margin: 76px 0 16px; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src {
+  margin-top: 0.65em;
+  padding: 0.7em 1.1em;
+  border-left: 3px solid var(--pair-border);
+  border-radius: 0 10px 10px 0;
+  background: var(--pair-bg);
+  animation: pair-in 0.22s ease-out;
+}
+html[data-lang="both"] .bi > .tgt, .bi.reveal[data-reveal="tgt"] > .tgt { line-height: var(--lh-tgt); }
+/* table rows and figure captions: the other language goes under each cell / under the caption */
+html[data-lang="both"] .tbl .tgt, html[data-lang="both"] figure.bi .tgt,
+tr.bi.reveal[data-reveal="tgt"] .tgt, figure.bi.reveal[data-reveal="tgt"] .tgt,
+tr.bi.reveal[data-reveal="src"] .src, figure.bi.reveal[data-reveal="src"] .src { display: block; }
+.bi.reveal[data-reveal="src"] > .src { line-height: var(--lh-src); }
+/* headings: counterpart goes on its own line, without the paragraph box */
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.src, .tgt),
+html[data-lang="both"] :is(h1, h2, h3, h4, h5, h6).bi > .tgt { margin-top: 0.05em; padding: 0; border: 0; background: none; line-height: 1.3; animation: none; }
+.bi.reveal::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--accent); }
+.bi.reveal[data-reveal="tgt"] > .tgt::before { content: var(--tag-tgt); }
+.bi.reveal[data-reveal="src"] > .src::before { content: var(--tag-src); }
+.bi.reveal > :is(.tgt, .src)::before { display: inline-block; margin-right: 0.6em; padding: 0 0.55em; border: 1px solid var(--pair-border); border-radius: 999px; color: var(--pair-border); font-size: 0.7em; font-weight: 700; letter-spacing: 0.06em; line-height: 1.7; vertical-align: 0.12em; }
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.tgt, .src)::before { content: none; }
+/* clicking a paragraph toggles its translation: hint at it with a tag in the left margin */
+.bi:hover:not(.reveal)::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--pair-border); opacity: .5; }
+@keyframes pair-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* the tag needs a pointing device and room beside the text column */
+@media (hover: hover) and (min-width: 1101px) {
+  .bi::after { content: var(--tag-hover); position: absolute; left: -56px; top: 0.12em; display: grid; place-items: center; width: 28px; height: 24px; border: 1px solid var(--pair-border); border-radius: 999px; background: var(--bg); color: var(--pair-border); font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s; }
+  html[data-lang="tgt"] .bi::after { content: var(--tag-src); font-size: 11px; }
+  .bi:hover::after, .bi.reveal::after { opacity: 1; }
+  .bi.reveal::after { background: var(--pair-border); color: var(--bg); }
+  .byline::after, html[data-lang="both"] .bi::after, tr.bi::after, figure.bi::after { display: none; }
+}
+
+/* ---------- callouts ---------- */
+.admon { --c: var(--c-note); --tint: var(--t-note); margin: 1.3em 0 1.5em; padding: 12px 18px 12px 20px; border-left: 4px solid var(--c); border-radius: 0 10px 10px 0; background: var(--tint); }
+.admon > p:last-child, .admon > ul:last-child, .admon > ol:last-child, .admon > .table-wrap:last-child { margin-bottom: 0; }
+.admon::before { content: attr(data-label-src); display: block; margin-bottom: 4px; color: var(--c); font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+html[data-lang="tgt"] .admon::before { content: attr(data-label-tgt); }
+html[data-lang="both"] .admon::before { content: attr(data-label-src) " · " attr(data-label-tgt); }
+.admon-info { --c: var(--c-info); --tint: var(--t-info); }
+.admon-tip { --c: var(--c-tip); --tint: var(--t-tip); }
+.admon-note { --c: var(--c-note); --tint: var(--t-note); }
+.admon-warning { --c: var(--c-warn); --tint: var(--t-warn); }
+.admon-danger { --c: var(--c-danger); --tint: var(--t-danger); }
+
+/* ---------- translator's notes ---------- */
+.tn { display: block; margin-top: 0.55em; padding-top: 0.55em; border-top: 1px dashed var(--border); color: var(--muted); font-size: 0.94em; }
+.tn-label { display: inline-block; margin-right: 0.5em; padding: 0 0.5em; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 0.78em; font-weight: 700; line-height: 1.7; vertical-align: 0.12em; }
+.tn code { color: var(--fg); }
+
+/* ---------- tables, figures, quotes, misc ---------- */
+.table-wrap { margin: 1.15em 0 1.5em; overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+.tbl th, .tbl td { padding: 7px 12px; border: 1px solid var(--border); vertical-align: top; text-align: left; }
+.tbl th { background: var(--bg-soft); font-weight: 650; }
+.tbl .tgt, figure.bi figcaption .tgt { margin-top: 0.15em; padding-top: 0.2em; border-top: 1px dashed var(--border); }
+tr.bi { cursor: pointer; }
+tr.bi:hover td { background: var(--pair-bg); }
+figure { margin: 1.4em 0 1.6em; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+figcaption { margin-top: 0.6em; color: var(--muted); font-size: 0.93em; }
+p img, li img { max-width: 100%; height: auto; vertical-align: middle; }
+blockquote.quote { margin: 1.15em 0 1.4em; padding: 2px 0 2px 18px; border-left: 4px solid var(--border); }
+blockquote.quote > p:last-child { margin-bottom: 0.3em; }
+hr { margin: 2.2em 0; border: 0; border-top: 1px solid var(--border); }
+del { color: var(--muted); }
+mark { padding: 0 0.1em; background: var(--accent-soft); color: inherit; }
+kbd { font-family: var(--mono); font-size: 0.85em; padding: 0.05em 0.4em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--bg-soft); }
+var { font-family: var(--mono); font-style: italic; }
+
+/* ---------- code ---------- */
+code { font-family: var(--mono); font-size: 0.875em; padding: 0.05em 0.38em; border: 1px solid var(--code-border); border-radius: 4px; background: var(--code-bg); color: var(--fg); }
+.code { margin: 1.15em 0 1.5em; border: 1px solid var(--code-border); border-radius: 10px; background: var(--code-bg); overflow: hidden; }
+.code-bar { display: flex; justify-content: space-between; align-items: center; padding: 5px 8px 5px 14px; border-bottom: 1px solid var(--code-border); color: var(--muted); font-size: 12px; }
+.code-lang { font-family: var(--mono); letter-spacing: 0.02em; }
+.copy-btn { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.copy-btn:hover { color: var(--fg); border-color: var(--muted); }
+.copy-btn.ok { color: var(--ok); border-color: var(--ok); }
+.copy-btn.ok::after { content: " ✓"; }
+.copy-btn.fail { color: var(--c-danger); border-color: var(--c-danger); }
+.copy-btn.fail::after { content: " ✗"; }
+pre { margin: 0; padding: 14px 18px; overflow: auto; overflow-wrap: normal; line-height: 1.55; tab-size: 4; scrollbar-width: thin; }
+pre code { padding: 0; border: 0; background: none; color: inherit; font-size: 13.5px; }
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-ty { color: var(--tok-ty); }
+.tok-fn { color: var(--tok-fn); }
+.tok-const { color: var(--tok-const); }
+.tok-ns { color: var(--tok-ns); }
+.tok-mem { color: var(--tok-mem); }
+.tok-attr { color: var(--tok-attr); }
+.tok-n { color: var(--tok-n); }
+.tok-s { color: var(--tok-s); }
+.tok-c { color: var(--tok-c); font-style: italic; }
+
+/* ---------- glossary ---------- */
+.glossary { width: 100%; margin: 1em 0 2em; border-collapse: collapse; font-size: 0.95em; }
+.glossary th, .glossary td { padding: 7px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.glossary th { color: var(--muted); font-size: 0.85em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.glossary tbody tr:hover td { background: var(--bg-soft); }
+
+/* ---------- hint, back-to-top, footer ---------- */
+.hint { display: none; align-items: center; gap: 10px; margin: 0 0 1.5em; padding: 10px 12px 10px 14px; border: 1px dashed var(--pair-border); border-radius: 10px; background: var(--pair-bg); color: var(--muted); font-size: 0.93em; }
+.hint.show { display: flex; }
+.hint svg { flex: none; width: 18px; height: 18px; color: var(--pair-border); }
+.hint-close { margin-left: auto; flex: none; font: inherit; font-size: 0.9em; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.hint-close:hover { color: var(--fg); border-color: var(--muted); }
+#top-btn { position: fixed; right: 22px; bottom: 22px; z-index: 30; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; }
+#top-btn.show { opacity: 1; visibility: visible; transform: none; }
+#top-btn:hover { color: var(--fg); }
+#top-btn svg { width: 20px; height: 20px; }
+/* ---------- read the selection aloud (Web Speech API) ---------- */
+#speak-btn { position: fixed; z-index: 39; display: none; align-items: center; gap: 6px; padding: 6px 13px 6px 10px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent); color: var(--accent-contrast); box-shadow: var(--shadow); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; animation: speak-in 0.15s ease-out; }
+#speak-btn.show { display: inline-flex; }
+#speak-btn:hover { filter: brightness(1.08); }
+#speak-btn svg { width: 16px; height: 16px; }
+#speak-btn .busy, #speak-btn .miss, #speak-btn.speaking .idle { display: none; }
+#speak-btn.speaking { background: var(--bg); color: var(--accent); animation: none; }
+#speak-btn.speaking .busy { display: inline; }
+#speak-btn.speaking .wave { animation: speak-wave 0.7s ease-in-out infinite alternate; }
+/* no voice for that language on this system: say so instead of reading it with the wrong one */
+#speak-btn.missing { background: var(--bg); color: var(--c-danger); border-color: var(--c-danger); }
+#speak-btn.missing .idle, #speak-btn.missing .busy { display: none; }
+#speak-btn.missing .miss { display: inline; }
+@keyframes speak-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes speak-wave { from { opacity: 0.3; } to { opacity: 1; } }
+.footer { margin-top: 4em; padding-top: 1.4em; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88em; }
+.footer p { margin: 0 0 0.5em; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { position: fixed; top: 58px; left: 0; right: 0; z-index: 35; display: none; max-height: calc(100vh - 58px); padding: 12px 24px 24px; border-bottom: 1px solid var(--border); background: var(--bg); box-shadow: var(--shadow); }
+  body.toc-open .toc { display: block; }
+  .toc-toggle { display: inline-grid; }
+}
+@media (max-width: 640px) {
+  .topbar-inner { padding: 0 12px; gap: 8px; }
+  .layout { padding: 0 16px; }
+  .seg button { padding: 7px 11px; }
+  .brand-text { max-width: 30vw; }
+  .bi.reveal::before, .bi:hover:not(.reveal)::before { left: -10px; }
+  h1 { font-size: 1.75rem; }
+  h2 { font-size: 1.4rem; }
+}
+@media (max-width: 520px) {
+  /* the controls need the room: keep the brand icon only */
+  html body .topbar .brand .brand-text { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  .topbar, .toc, #top-btn, #speak-btn, .hint, .copy-btn { display: none !important; }
+  .layout { display: block; max-width: none; padding: 0; }
+  html .tgt, html[data-lang="both"] .bi > .tgt { display: none !important; }
+  html[data-lang="tgt"] .src { display: none !important; }
+  .code { break-inside: avoid; }
+}
+
+:root{--tag-hover:"译";--tag-src:"EN";--tag-tgt:"中文";--lh-src:1.7;--lh-tgt:1.9}
+</style>
+<link rel="stylesheet" href="../../../_shared/site-nav.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+<button type="button" class="snav-toggle" id="snav-toggle" aria-expanded="false" aria-controls="snav" title="全站目录 / Contents"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+
+<button type="button" class="icon-btn toc-toggle" id="toc-toggle" aria-expanded="false" aria-controls="toc" title="Contents / 目录"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<a class="brand" href="#title"><svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor"/><text x="16" y="17" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="700" font-family="sans-serif" fill="var(--bg)">译</text></svg><span class="brand-text src" lang="en">PBR Lighting Implementation</span><span class="brand-text tgt" lang="zh-CN">PBR 光照实现</span></a>
+<div class="controls">
+<div class="seg" role="group" aria-label="Language / 语言">
+<button type="button" data-set-lang="src" aria-pressed="true">English</button>
+<button type="button" data-set-lang="tgt" aria-pressed="false">中文</button>
+<button type="button" data-set-lang="both" aria-pressed="false" title="对照"><span class="src" lang="en">Bilingual</span><span class="tgt" lang="zh-CN">对照</span></button>
+</div>
+<button type="button" class="icon-btn" id="theme-btn" data-mode="auto" title="Theme: auto → light → dark / 主题"><svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+</div>
+</div>
+</header>
+
+<div class="layout has-snav">
+<aside class="snav" id="snav" aria-label="全站目录" data-cur="Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation" data-root="../../../">
+<p class="snav-home"><a href="../../../index.html">Khronos Vulkan® 教程 · 总目录</a></p>
+<nav class="snav-page" id="toc" aria-label="Table of contents"><ul class="toc-list"><li><a class="toc-link" href="#_implementing_the_pbr_shader"><span class="src" lang="en">Implementing the PBR Shader</span><span class="tgt" lang="zh-CN">实现 PBR 着色器</span></a></li><li><a class="toc-link" href="#_section_1_shader_setup_code_cpu_gpu_communication"><span class="src" lang="en">Section 1: Shader Setup Code - CPU-GPU Communication</span><span class="tgt" lang="zh-CN">第 1 部分：着色器设置代码——CPU-GPU 通信</span></a></li><li><a class="toc-link" href="#_section_2_helper_functions_pbr_mathematics"><span class="src" lang="en">Section 2: Helper Functions - PBR Mathematics</span><span class="tgt" lang="zh-CN">第 2 部分：辅助函数——PBR 数学</span></a></li><li><a class="toc-link" href="#_section_3_vertex_and_fragment_shader_main_bodies"><span class="src" lang="en">Section 3: Vertex and Fragment Shader Main Bodies</span><span class="tgt" lang="zh-CN">第 3 部分：顶点与片元着色器主体</span></a></li><li><a class="toc-link" href="#_understanding_the_why_behind_the_shader"><span class="src" lang="en">Understanding the &quot;Why&quot; behind the shader</span><span class="tgt" lang="zh-CN">理解着色器背后的“为什么”</span></a></li><li><a class="toc-link" href="#_why_these_brdf_terms_d_g_f"><span class="src" lang="en">Why these BRDF terms (D, G, F)</span><span class="tgt" lang="zh-CN">为什么是这些 BRDF 项（D、G、F）</span></a></li><li><a class="toc-link" href="#_why_the_metallic_roughness"><span class="src" lang="en">Why the metallic-roughness</span><span class="tgt" lang="zh-CN">为什么用金属度-粗糙度</span></a></li><li><a class="toc-link" href="#_why_normal_occlusion_and_emissive_maps"><span class="src" lang="en">Why normal, occlusion, and emissive maps</span><span class="tgt" lang="zh-CN">为什么用法线、遮蔽和自发光贴图</span></a></li><li><a class="toc-link" href="#_why_hdr_exposure_and_tone_mapping"><span class="src" lang="en">Why HDR, exposure, and tone mapping</span><span class="tgt" lang="zh-CN">为什么用 HDR、曝光和色调映射</span></a></li><li><a class="toc-link" href="#_practical_tuning_checklist"><span class="src" lang="en">Practical tuning checklist</span><span class="tgt" lang="zh-CN">实用调参清单</span></a></li><li><a class="toc-link" href="#_extending_the_renderer"><span class="src" lang="en">Extending the Renderer</span><span class="tgt" lang="zh-CN">扩展渲染器</span></a></li><li><a class="toc-link" href="#_shader_module_creation_and_stage_setup"><span class="src" lang="en">Shader Module Creation and Stage Setup</span><span class="tgt" lang="zh-CN">创建着色器模块与设置着色阶段</span></a></li><li><a class="toc-link" href="#_vertex_input_configuration"><span class="src" lang="en">Vertex Input Configuration</span><span class="tgt" lang="zh-CN">顶点输入配置</span></a></li><li><a class="toc-link" href="#_input_assembly_and_primitive_processing"><span class="src" lang="en">Input Assembly and Primitive Processing</span><span class="tgt" lang="zh-CN">输入装配与图元处理</span></a></li><li><a class="toc-link" href="#_viewport_and_dynamic_state_configuration"><span class="src" lang="en">Viewport and Dynamic State Configuration</span><span class="tgt" lang="zh-CN">视口与动态状态配置</span></a></li><li><a class="toc-link" href="#_rasterization_configuration"><span class="src" lang="en">Rasterization Configuration</span><span class="tgt" lang="zh-CN">光栅化配置</span></a></li><li><a class="toc-link" href="#_multisampling_and_anti_aliasing"><span class="src" lang="en">Multisampling and Anti-Aliasing</span><span class="tgt" lang="zh-CN">多重采样与抗锯齿</span></a></li><li><a class="toc-link" href="#_phase_7_depth_testing_and_z_buffer_configuration"><span class="src" lang="en">Phase 7: Depth Testing and Z-Buffer Configuration</span><span class="tgt" lang="zh-CN">第 7 阶段：深度测试与 Z 缓冲区配置</span></a></li><li><a class="toc-link" href="#_phase_8_color_blending_and_transparency"><span class="src" lang="en">Phase 8: Color Blending and Transparency</span><span class="tgt" lang="zh-CN">第 8 阶段：颜色混合与透明</span></a></li><li><a class="toc-link" href="#_phase_9_pipeline_layout_and_resource_binding"><span class="src" lang="en">Phase 9: Pipeline Layout and Resource Binding</span><span class="tgt" lang="zh-CN">第 9 阶段：管线布局与资源绑定</span></a></li><li><a class="toc-link" href="#_phase_10_final_pipeline_creation_and_dynamic_rendering_setup"><span class="src" lang="en">Phase 10: Final Pipeline Creation and Dynamic Rendering Setup</span><span class="tgt" lang="zh-CN">第 10 阶段：最终创建管线与动态渲染设置</span></a></li><li><a class="toc-link" href="#glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></a></li></ul></nav>
+</aside>
+
+
+
+  <main class="content" id="content">
+<div class="hint" id="hint" role="note"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span class="src" lang="en">Click any paragraph to show its Chinese translation; click again to hide it. Select text and press Listen to hear it read aloud.</span><span class="tgt" lang="zh-CN">单击任意段落即可展开对应的英文原文，再次单击收起。选中文字后可点「朗读」听发音。</span><button type="button" class="hint-close" id="hint-close"><span class="src" lang="en">Got it</span><span class="tgt" lang="zh-CN">知道了</span></button>
+</div>
+
+    <article id="article">
+<h1 class="bi" data-id="b001" id="title"><span class="src" lang="en">PBR Lighting Implementation</span><span class="tgt" lang="zh-CN">PBR 光照实现</span></h1>
+<p class="byline bi"><span class="src" lang="en">By Holochip Corporation · Original: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html" target="_blank" rel="noopener">docs.vulkan.org</a></span><span class="tgt" lang="zh-CN">作者：Holochip Corporation · 原文：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html" target="_blank" rel="noopener">docs.vulkan.org</a></span></p>
+<p class="bi" data-id="b002"><span class="src" lang="en">In this section, we’ll implement a Physically Based Rendering (PBR) shader based on the concepts we’ve explored in the previous sections. This shader will use the metallic-roughness workflow that’s compatible with glTF models and push constants for material properties. We’ll examine the shader implementation and then discuss how to integrate it with our engine.</span><span class="tgt" lang="zh-CN">在本节中，我们将基于前面几节中探讨过的概念来实现一个基于物理的渲染（Physically Based Rendering，PBR）着色器。这个着色器将使用与 glTF 模型兼容的金属度-粗糙度（metallic-roughness）工作流，并用推送常量（push constant）来承载材质属性。我们会先研究着色器的实现，然后讨论如何把它集成到我们的引擎中。</span></p>
+<aside class="admon admon-note preface tgt-only" data-label-src="Translator&#x27;s note" data-label-tgt="翻译说明"><p lang="zh-CN">本页是PBR 光照实现的中文译本，与原文逐段对照。翻译约定：函数、类型、命令等标识符保留原文；专业术语首次出现时在括号中附上英文原词；文末附术语表；标注“译注”的内容为译者补充，不属于原文。使用方法：单击任意段落即可展开它对应的另一种语言，再次单击收起；选中一段文字后，旁边会出现「朗读」按钮，可以用系统语音读出来（需要系统装有对应语言的语音）。</p></aside>
+<h2 class="bi" data-id="b003" id="_implementing_the_pbr_shader"><span class="src" lang="en">Implementing the PBR Shader</span><span class="tgt" lang="zh-CN">实现 PBR 着色器</span></h2>
+<p class="bi" data-id="b004"><span class="src" lang="en">Let’s create a PBR shader, which we’ll name <code>pbr.slang</code>. This shader implements the metallic-roughness workflow that we’ve discussed, making it compatible with glTF models. It uses push constants for material properties and uniform buffers for transformation matrices and light information.</span><span class="tgt" lang="zh-CN">我们来创建一个 PBR 着色器，把它命名为 <code>pbr.slang</code>。这个着色器实现了我们之前讨论过的金属度-粗糙度工作流，因此与 glTF 模型兼容。它使用推送常量承载材质属性，使用统一缓冲区（uniform buffer）存放变换矩阵和光照信息。</span></p>
+<p class="bi" data-id="b005"><span class="src" lang="en">We’ll break this shader into three distinct sections to better understand its architecture:</span><span class="tgt" lang="zh-CN">为了更好地理解它的架构，我们将把这个着色器分成三个部分：</span></p>
+<h3 class="bi" data-id="b006" id="_section_1_shader_setup_code_cpu_gpu_communication"><span class="src" lang="en">Section 1: Shader Setup Code - CPU-GPU Communication</span><span class="tgt" lang="zh-CN">第 1 部分：着色器设置代码——CPU-GPU 通信</span></h3>
+<p class="bi" data-id="b007"><span class="src" lang="en">This section establishes the communication interface between the CPU application and GPU shader. It defines the data structures and bindings that allow the CPU to pass information to the GPU efficiently.</span><span class="tgt" lang="zh-CN">这一部分建立 CPU 应用程序与 GPU 着色器之间的通信接口。它定义了数据结构和绑定，让 CPU 能够高效地把信息传递给 GPU。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">slang</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-slang">// Combined vertex and fragment shader for PBR rendering
+
+// Input from vertex buffer - Data sent per vertex from CPU
+struct VSInput {
+    float3 Position : POSITION;     // 3D position in model space
+    float3 Normal : NORMAL;         // Surface normal for lighting calculations
+    float2 UV : TEXCOORD0;          // Texture coordinates for material sampling
+    float4 Tangent : TANGENT;       // Tangent vector for normal mapping (w component = handedness)
+};
+
+// Output from vertex shader / Input to fragment shader - Interpolated data
+struct VSOutput {
+    float4 Position : SV_POSITION; // Required clip space position for rasterization
+    float3 WorldPos : POSITION;    // World space position for lighting calculations
+    float3 Normal : NORMAL;        // World space normal (interpolated)
+    float2 UV : TEXCOORD0;         // Texture coordinates (interpolated)
+    float4 Tangent : TANGENT;      // World space tangent (interpolated)
+};
+
+// Uniform buffer - Global data shared across all vertices/fragments
+struct UniformBufferObject {
+    float4x4 model;                     // Model-to-world transformation matrix
+    float4x4 view;                      // World-to-camera transformation matrix
+    float4x4 proj;                      // Camera-to-clip space projection matrix
+    float4 lightPositions[4];           // Light positions in world space
+    float4 lightColors[4];              // Light intensities and colors
+    float4 camPos;                      // Camera position for view-dependent effects
+    float exposure;                     // HDR exposure control
+    float gamma;                        // Gamma correction value (typically 2.2)
+    float prefilteredCubeMipLevels;     // IBL prefiltered environment map mip levels
+    float scaleIBLAmbient;              // IBL ambient contribution scale
+};
+
+// Push constants - Fast, small data updated frequently per material/object
+struct PushConstants {
+    float4 baseColorFactor;             // Base color tint/multiplier
+    float metallicFactor;               // Metallic property multiplier
+    float roughnessFactor;              // Surface roughness multiplier
+    int baseColorTextureSet;            // Texture binding index for base color (-1 = none)
+    int physicalDescriptorTextureSet;   // Texture binding for metallic/roughness
+    int normalTextureSet;               // Texture binding for normal maps
+    int occlusionTextureSet;            // Texture binding for ambient occlusion
+    int emissiveTextureSet;             // Texture binding for emissive maps
+    float alphaMask;                    // Alpha masking enable flag
+    float alphaMaskCutoff;              // Alpha cutoff threshold
+};
+
+// Mathematical constants
+static const float PI = 3.14159265359;
+
+// Resource bindings - Connect CPU resources to GPU shader registers
+[[vk::binding(0, 0)]] ConstantBuffer&lt;UniformBufferObject&gt; ubo;
+[[vk::binding(1, 0)]] Texture2D baseColorMap;
+[[vk::binding(1, 0)]] SamplerState baseColorSampler;
+[[vk::binding(2, 0)]] Texture2D metallicRoughnessMap;
+[[vk::binding(2, 0)]] SamplerState metallicRoughnessSampler;
+[[vk::binding(3, 0)]] Texture2D normalMap;
+[[vk::binding(3, 0)]] SamplerState normalSampler;
+[[vk::binding(4, 0)]] Texture2D occlusionMap;
+[[vk::binding(4, 0)]] SamplerState occlusionSampler;
+[[vk::binding(5, 0)]] Texture2D emissiveMap;
+[[vk::binding(5, 0)]] SamplerState emissiveSampler;
+
+[[vk::push_constant]] PushConstants material;</code></pre></div>
+<p class="bi" data-id="b009"><span class="src" lang="en"><strong>Key Concepts Explained:</strong></span><span class="tgt" lang="zh-CN"><strong>关键概念解析：</strong></span></p>
+<p class="bi" data-id="b010"><span class="src" lang="en">The vertex input layout defines how vertex data is structured in GPU memory, with semantic annotations like POSITION and NORMAL telling the GPU how to interpret each data component. This structured approach allows the graphics pipeline to efficiently process vertex attributes and pass them through the rendering stages.</span><span class="tgt" lang="zh-CN">顶点输入布局定义了顶点数据在 GPU 内存中的组织方式，POSITION、NORMAL 这类语义注解（semantic annotation）告诉 GPU 该如何解释每一份数据。这种结构化的方式让图形管线能够高效地处理顶点属性，并把它们传递给各个渲染阶段。</span></p>
+<p class="bi" data-id="b011"><span class="src" lang="en">When it comes to data management, we use two primary mechanisms: uniform buffers and push constants. Uniform buffers are larger, read-only memory blocks that efficiently store data shared across many draw calls, making them perfect for transformation matrices and lighting information that remain constant across multiple objects. Push constants, on the other hand, are smaller (typically limited to 128 bytes or less) but much faster for frequently changing per-object data like material properties, making them ideal for our material system.</span><span class="tgt" lang="zh-CN">在数据管理方面，我们主要使用两种机制：统一缓冲区和推送常量。统一缓冲区是较大的只读内存块，能够高效地存放众多绘制调用（draw call）之间共享的数据，因此非常适合存放跨多个对象保持不变的变换矩阵和光照信息。推送常量则更小（通常限制在 128 字节以内），但更新频繁变化的逐对象数据（比如材质属性）要快得多，因此是我们材质系统的理想选择。</span></p>
+<p class="bi" data-id="b012"><span class="src" lang="en">The resource binding syntax using <code>[[vk::binding(x, y)]]</code> creates the essential link between CPU resources and GPU shader registers. The first number represents the binding index, while the second specifies the descriptor set, allowing us to organize and efficiently access textures, samplers, and other resources from within our shaders.</span><span class="tgt" lang="zh-CN">使用 <code>[[vk::binding(x, y)]]</code> 的资源绑定语法在 CPU 资源和 GPU 着色器寄存器之间建立了关键的联系。第一个数字表示绑定索引（binding index），第二个数字指定描述符集（descriptor set），这样我们就能在着色器内部组织并高效地访问纹理、采样器（sampler）和其他资源。</span></p>
+<p class="bi" data-id="b013"><span class="src" lang="en">Finally, the interpolation system works seamlessly in the background, where data in our <code>VSOutput</code> structure gets automatically interpolated across triangle surfaces by the GPU’s rasterization hardware, ensuring smooth transitions of attributes like normals and texture coordinates across the rendered surface.</span><span class="tgt" lang="zh-CN">最后，插值系统在后台无缝运作：<code>VSOutput</code> 结构体中的数据会被 GPU 的光栅化硬件自动沿三角形表面插值，确保法线和纹理坐标这类属性在渲染出来的表面上平滑过渡。</span></p>
+<h3 class="bi" data-id="b014" id="_section_2_helper_functions_pbr_mathematics"><span class="src" lang="en">Section 2: Helper Functions - PBR Mathematics</span><span class="tgt" lang="zh-CN">第 2 部分：辅助函数——PBR 数学</span></h3>
+<p class="bi" data-id="b015"><span class="src" lang="en">This section contains the mathematical foundation of Physically Based Rendering. These functions implement the Cook-Torrance microfacet BRDF model, which approximates how light interacts with real-world materials at a microscopic level.</span><span class="tgt" lang="zh-CN">这一部分包含基于物理的渲染的数学基础。这些函数实现了 Cook-Torrance 微表面双向反射分布函数（bidirectional reflectance distribution function，BRDF）模型，用它来近似光线在微观层面与真实材质的交互方式。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">slang</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-slang">// Normal Distribution Function (D) - GGX/Trowbridge-Reitz Distribution
+// Describes the statistical distribution of microfacet orientations
+float DistributionGGX(float NdotH, float roughness) {
+    float a = roughness * roughness;        // Remapping for more perceptual linearity
+    float a2 = a * a;
+    float NdotH2 = NdotH * NdotH;
+
+    float nom = a2;                         // Numerator: concentration factor
+    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+    denom = PI * denom * denom;             // Normalization factor
+
+    return nom / denom;                     // Normalized distribution
+}
+
+// Geometry Function (G) - Smith&#x27;s method with Schlick-GGX approximation
+// Models self-shadowing and masking between microfacets
+float GeometrySmith(float NdotV, float NdotL, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;               // Direct lighting remapping
+
+    // Geometry obstruction from view direction (masking)
+    float ggx1 = NdotV / (NdotV * (1.0 - k) + k);
+    // Geometry obstruction from light direction (shadowing)
+    float ggx2 = NdotL / (NdotL * (1.0 - k) + k);
+
+    return ggx1 * ggx2;                     // Combined masking-shadowing
+}
+
+// Fresnel Reflectance (F) - Schlick&#x27;s approximation
+// Models how reflectance changes with viewing angle
+float3 FresnelSchlick(float cosTheta, float3 F0) {
+    return F0 + (1.0 - F0) * pow(1.0 - cosTheta, 5.0);
+}</code></pre></div>
+<p class="bi" data-id="b017"><span class="src" lang="en"><strong>Mathematical Concepts &amp; References:</strong></span><span class="tgt" lang="zh-CN"><strong>数学概念与参考文献：</strong></span></p>
+<p class="bi" data-id="b018"><span class="src" lang="en">The foundation of our PBR implementation rests on microfacet theory, which recognizes that real surfaces consist of countless microscopic facets with varying orientations. Rather than trying to model each individual facet, the BRDF statistically represents their collective behavior, allowing us to achieve realistic lighting without the computational complexity of simulating every surface detail. This approach was thoroughly explored in Walter et al.&#x27;s seminal 2007 paper &quot;Microfacet Models for Refraction through Rough Surfaces,&quot; which you can find at <a href="https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf" target="_blank" rel="noopener">their comprehensive BSDF documentation</a>.</span><span class="tgt" lang="zh-CN">我们这套 PBR 实现的理论基础是微表面理论（microfacet theory）：真实表面由无数朝向各异的微小面片组成。BRDF 并不去逐个建模每个面片，而是用统计的方式表示它们的集体行为，让我们不必承担逐个模拟每处表面细节的计算开销，也能获得逼真的光照。Walter 等人 2007 年的开创性论文《Microfacet Models for Refraction through Rough Surfaces》深入探讨了这一方法，你可以在<a href="https://www.graphics.cornell.edu/~bjw/microfacetbsdf.pdf" target="_blank" rel="noopener">他们关于微表面 BSDF 的完整文档</a>中找到这篇论文。</span></p>
+<p class="bi" data-id="b019"><span class="src" lang="en">Our choice of the GGX distribution function, also known as Trowbridge-Reitz, stems from its ability to produce realistic highlight shapes with longer tails compared to older models like Blinn-Phong. This distribution function has become the standard in modern real-time rendering because it closely matches measured material data and provides the natural falloff that we observe in real-world materials. Eric Heitz’s 2014 work &quot;Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs&quot; provides deep insights into why this distribution works so well in practice.</span><span class="tgt" lang="zh-CN">我们选择 GGX 分布函数（也称为 Trowbridge-Reitz 分布），是因为与 Blinn-Phong 这类较老的模型相比，它能产生更真实的高光形状，高光的“尾巴”更长。GGX 分布已经成为现代实时渲染的标准，因为它与实测材质数据非常吻合，并且能给出我们在真实材质中观察到的那种自然衰减。Eric Heitz 2014 年的论文《Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs》深入剖析了这种分布为什么在实践中效果如此之好。</span></p>
+<p class="bi" data-id="b020"><span class="src" lang="en">The Smith geometry function plays a crucial role by accounting for the statistical correlation between masking (when the viewer can’t see a microfacet) and shadowing (when light can’t reach a microfacet). This might seem like a technical detail, but it prevents energy gain at grazing angles where naive models become unrealistically bright, ensuring our materials look believable under all viewing conditions.</span><span class="tgt" lang="zh-CN">Smith 几何函数扮演着至关重要的角色：它考虑了遮挡（masking，观察者看不到某个微表面）与遮蔽（shadowing，光照到不了某个微表面）之间的统计相关性。这听起来可能只是个技术细节，但它防止了光线在掠射角（grazing angle）下凭空增加——朴素的模型在这些角度会亮得不合常理——从而保证我们的材质在各种观察条件下都显得可信。</span></p>
+<p class="bi" data-id="b021"><span class="src" lang="en">The Fresnel effect captures a phenomenon we see every day: materials become more reflective at grazing angles, like water appearing mirror-like when viewed from the side. Schlick’s approximation gives us this essential behavior while trading some accuracy for the performance we need in real-time applications. The F0 parameter represents reflectance at normal incidence (0° viewing angle), allowing us to control how reflective different materials appear when viewed head-on.</span><span class="tgt" lang="zh-CN">菲涅耳效应（Fresnel effect）刻画了我们每天都见得到的现象：材质在掠射角下反射能力更强，比如水面从侧面看过去就像一面镜子。Schlick 近似给了我们这一关键行为，同时以少量精度换取实时应用所需的性能。F0 参数表示垂直入射（normal incidence，视线角为 0°）时的反射率，让我们能够控制不同材质在正对着看时的反射强度。</span></p>
+<p class="bi" data-id="b022"><span class="src" lang="en">Finally, energy conservation ensures that the sum of reflected and transmitted light never exceeds the incident light, maintaining physical plausibility. This principle guides how we balance diffuse and specular components, ensuring our materials look consistent and believable under varying lighting conditions.</span><span class="tgt" lang="zh-CN">最后，能量守恒（energy conservation）保证反射光与透射光的总和永远不会超过入射光，维持物理上的合理性。这一原则指导我们如何平衡漫反射和镜面反射分量，确保我们的材质在变化的光照条件下看起来始终一致、可信。</span></p>
+<p class="bi" data-id="b023"><span class="src" lang="en"><strong>Further Reading:</strong></span><span class="tgt" lang="zh-CN"><strong>延伸阅读：</strong></span></p>
+<p class="bi" data-id="b024"><span class="src" lang="en">For deeper exploration of these concepts, &quot;Real-Time Rendering, 4th Edition&quot; Chapter 9 on Physically Based Shading provides comprehensive coverage of the theory and practice. The online &quot;PBR Book&quot; by Pharr, Jakob, and Humphreys at <a href="https://pbr-book.org/" target="_blank" rel="noopener">https://pbr-book.org/</a> offers an exhaustive mathematical treatment of physically based rendering. For practical implementation insights, Epic Games&#x27; &quot;Real Shading in Unreal Engine 4&quot; presentation from the <a href="https://blog.selfshadow.com/publications/s2013-shading-course/" target="_blank" rel="noopener">2013 Shading Course</a> demonstrates how these concepts translate into production-ready code.</span><span class="tgt" lang="zh-CN">想更深入地研究这些概念，《Real-Time Rendering, 4th Edition》第 9 章“Physically Based Shading”全面覆盖了相关的理论和实践。Pharr、Jakob 和 Humphreys 的在线《PBR Book》（见<a href="https://pbr-book.org/" target="_blank" rel="noopener">https://pbr-book.org/</a>）对基于物理的渲染给出了极为详尽的数学论述。想了解实际实现方面的见解，Epic Games 在<a href="https://blog.selfshadow.com/publications/s2013-shading-course/" target="_blank" rel="noopener">2013 Shading Course</a>上的演讲《Real Shading in Unreal Engine 4》展示了这些概念如何转化为可用于生产环境的代码。</span></p>
+<h3 class="bi" data-id="b025" id="_section_3_vertex_and_fragment_shader_main_bodies"><span class="src" lang="en">Section 3: Vertex and Fragment Shader Main Bodies</span><span class="tgt" lang="zh-CN">第 3 部分：顶点与片元着色器主体</span></h3>
+<p class="bi" data-id="b026"><span class="src" lang="en">This section contains the actual shader entry points that execute for each vertex and fragment (pixel). The vertex shader transforms geometry, while the fragment shader implements the full PBR lighting model.</span><span class="tgt" lang="zh-CN">这一部分包含真正会执行的着色器入口点（entry point），它们分别针对每个顶点和每个片元（像素）运行。顶点着色器负责变换几何体，而片元着色器实现完整的 PBR 光照模型。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">slang</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-slang">// Vertex shader entry point - Executes once per vertex
+[[shader(&quot;vertex&quot;)]]
+VSOutput VSMain(VSInput input)
+{
+    VSOutput output;
+
+    // Transform vertex position through the rendering pipeline
+    // Model -&gt; World -&gt; Camera -&gt; Clip space transformation chain
+    float4 worldPos = mul(ubo.model, float4(input.Position, 1.0));
+    output.Position = mul(ubo.proj, mul(ubo.view, worldPos));
+
+    // Pass world position for fragment lighting calculations
+    // Fragment shader needs world space position to calculate light vectors
+    output.WorldPos = worldPos.xyz;
+
+    // Transform normal from model space to world space
+    // Use only rotation/scale part of model matrix (upper-left 3x3)
+    // Normalize to ensure unit length after transformation
+    output.Normal = normalize(mul((float3x3)ubo.model, input.Normal));
+
+    // Pass through texture coordinates unchanged
+    // UV coordinates are typically in [0,1] range and don&#x27;t need transformation
+    output.UV = input.UV;
+
+    // Pass tangent vector for normal mapping
+    // Will be used in fragment shader to construct tangent-space basis
+    output.Tangent = input.Tangent;
+
+    return output;
+}
+
+// Fragment shader entry point - Executes once per pixel
+[[shader(&quot;fragment&quot;)]]
+float4 PSMain(VSOutput input) : SV_TARGET
+{
+    // === MATERIAL PROPERTY SAMPLING ===
+    // Sample base color texture and apply material color factor
+    float4 baseColor = baseColorMap.Sample(baseColorSampler, input.UV) * material.baseColorFactor;
+
+    // Sample metallic-roughness texture (metallic=B channel, roughness=G channel)
+    // glTF standard: metallic stored in blue, roughness in green
+    float2 metallicRoughness = metallicRoughnessMap.Sample(metallicRoughnessSampler, input.UV).bg;
+    float metallic = metallicRoughness.x * material.metallicFactor;
+    float roughness = metallicRoughness.y * material.roughnessFactor;
+
+    // Sample ambient occlusion (typically stored in red channel)
+    float ao = occlusionMap.Sample(occlusionSampler, input.UV).r;
+
+    // Sample emissive texture for self-illuminating materials
+    float3 emissive = emissiveMap.Sample(emissiveSampler, input.UV).rgb;
+
+    // === NORMAL CALCULATION ===
+    // Start with interpolated surface normal
+    float3 N = normalize(input.Normal);
+
+    // Apply normal mapping if texture is available
+    if (material.normalTextureSet &gt;= 0) {
+        // Sample normal map and convert from [0,1] to [-1,1] range
+        float3 tangentNormal = normalMap.Sample(normalSampler, input.UV).xyz * 2.0 - 1.0;
+
+        // Construct tangent-space to world-space transformation matrix (TBN)
+        float3 T = normalize(input.Tangent.xyz);              // Tangent
+        float3 B = normalize(cross(N, T)) * input.Tangent.w;  // Bitangent (w = handedness)
+        float3x3 TBN = float3x3(T, B, N);                     // Tangent-Bitangent-Normal matrix
+
+        // Transform normal from tangent space to world space
+        N = normalize(mul(tangentNormal, TBN));
+    }
+
+    // === LIGHTING SETUP ===
+    // Calculate view direction (fragment to camera)
+    float3 V = normalize(ubo.camPos.xyz - input.WorldPos);
+
+    // Calculate reflection vector for environment mapping
+    float3 R = reflect(-V, N);
+
+    // === PBR MATERIAL SETUP ===
+    // Calculate F0 (reflectance at normal incidence)
+    // Non-metals: low reflectance (~0.04), Metals: colored reflectance from base color
+    float3 F0 = float3(0.04, 0.04, 0.04);  // Dielectric default
+    F0 = lerp(F0, baseColor.rgb, metallic); // Lerp to metallic behavior
+
+    // Initialize outgoing radiance accumulator
+    float3 Lo = float3(0.0, 0.0, 0.0);
+
+    // === DIRECT LIGHTING LOOP ===
+    // Calculate contribution from each light source
+    for (int i = 0; i &lt; 4; i++) {
+        float3 lightPos = ubo.lightPositions[i].xyz;
+        float3 lightColor = ubo.lightColors[i].rgb;
+
+        // Calculate light direction and attenuation
+        float3 L = normalize(lightPos - input.WorldPos);      // Light direction
+        float distance = length(lightPos - input.WorldPos);   // Distance for falloff
+        float attenuation = 1.0 / (distance * distance);     // Inverse square falloff
+        float3 radiance = lightColor * attenuation;           // Attenuated light color
+
+        // Calculate half vector (between view and light directions)
+        float3 H = normalize(V + L);
+
+        // === BRDF EVALUATION ===
+        // Calculate all necessary dot products for BRDF terms
+        float NdotL = max(dot(N, L), 0.0);  // Lambertian falloff
+        float NdotV = max(dot(N, V), 0.0);  // View angle
+        float NdotH = max(dot(N, H), 0.0);  // Half vector for specular
+        float HdotV = max(dot(H, V), 0.0);  // For Fresnel calculation
+
+        // Evaluate Cook-Torrance BRDF components
+        float D = DistributionGGX(NdotH, roughness);    // Normal distribution
+        float G = GeometrySmith(NdotV, NdotL, roughness); // Geometry function
+        float3 F = FresnelSchlick(HdotV, F0);           // Fresnel reflectance
+
+        // Calculate specular BRDF
+        float3 numerator = D * G * F;
+        float denominator = 4.0 * NdotV * NdotL + 0.0001; // Prevent division by zero
+        float3 specular = numerator / denominator;
+
+        // === ENERGY CONSERVATION ===
+        // Fresnel term represents specular reflection ratio
+        float3 kS = F;                          // Specular contribution
+        float3 kD = float3(1.0, 1.0, 1.0) - kS; // Diffuse contribution (energy conservation)
+        kD *= 1.0 - metallic;                   // Metals have no diffuse reflection
+
+        // === RADIANCE ACCUMULATION ===
+        // Combine diffuse (Lambertian) and specular (Cook-Torrance) terms
+        // Multiply by incident radiance and cosine foreshortening
+        Lo += (kD * baseColor.rgb / PI + specular) * radiance * NdotL;
+    }
+
+    // === AMBIENT AND EMISSIVE ===
+    // Add simple ambient lighting (should be replaced with IBL in production)
+    float3 ambient = float3(0.03, 0.03, 0.03) * baseColor.rgb * ao;
+
+    // Combine all lighting contributions
+    float3 color = ambient + Lo + emissive;
+
+    // === HDR TONE MAPPING AND GAMMA CORRECTION ===
+    // Apply Reinhard tone mapping to compress HDR values to [0,1] range
+    color = color / (color + float3(1.0, 1.0, 1.0));
+
+    // Apply gamma correction for sRGB display (inverse gamma)
+    color = pow(color, float3(1.0 / ubo.gamma, 1.0 / ubo.gamma, 1.0 / ubo.gamma));
+
+    // Output final color with original alpha
+    return float4(color, baseColor.a);
+}</code></pre></div>
+<p class="bi" data-id="b028"><span class="src" lang="en"><strong>Vertex Shader Objectives:</strong></span><span class="tgt" lang="zh-CN"><strong>顶点着色器的目标：</strong></span></p>
+<p class="bi" data-id="b029"><span class="src" lang="en">The vertex shader serves as the first stage of our rendering pipeline, with its primary responsibility being geometric transformation. It converts vertex positions through the standard MVP (Model-View-Projection) matrix pipeline, systematically transforming coordinates from model space to world space, then to camera space, and finally to clip space in preparation for rasterization. This transformation chain ensures that our 3D geometry appears correctly positioned and projected for the viewer.</span><span class="tgt" lang="zh-CN">顶点着色器是我们渲染管线的第一个阶段，它的首要职责是几何变换。它通过标准的 MVP（模型-视图-投影，Model-View-Projection）矩阵流水线来变换顶点位置：先把坐标从模型空间（model space）变换到世界空间（world space），再到相机空间（camera space），最后到裁剪空间（clip space），为光栅化做准备。这条变换链保证了我们的 3D 几何体在观察者眼中位置正确、投影正确。</span></p>
+<p class="bi" data-id="b030"><span class="src" lang="en">Beyond basic transformation, the vertex shader handles crucial attribute processing by transforming normals from model space to world space and passing through texture coordinates and tangent vectors that the fragment shader will need. This attribute processing ensures that lighting calculations in the fragment shader receive properly transformed surface information, while texture coordinates and tangent vectors maintain their relationships for accurate material sampling and normal mapping.</span><span class="tgt" lang="zh-CN">除了基本变换之外，顶点着色器还要处理关键的属性：把法线从模型空间变换到世界空间，并把片元着色器需要的纹理坐标和切线向量（tangent vector）传递下去。这样的属性处理保证了片元着色器中的光照计算能拿到正确变换后的表面信息，同时纹理坐标和切线向量保持原有的对应关系，材质采样和法线贴图（normal mapping）才能准确。</span></p>
+<p class="bi" data-id="b031"><span class="src" lang="en">The vertex shader also performs essential data preparation by setting up interpolated values that the fragment shader requires for lighting calculations. These interpolated values, such as world positions and transformed normals, get automatically interpolated across triangle surfaces by the GPU’s rasterization hardware, providing smooth transitions that enable realistic per-pixel lighting in the subsequent fragment stage.</span><span class="tgt" lang="zh-CN">顶点着色器还要完成重要的数据准备工作：设置好片元着色器计算光照所需的插值量。这些插值量——比如世界坐标和变换后的法线——会被 GPU 的光栅化硬件自动沿三角形表面插值，提供平滑的过渡，让后续的片元阶段能够实现逼真的逐像素光照。</span></p>
+<p class="bi" data-id="b032"><span class="src" lang="en"><strong>Fragment Shader Objectives:</strong></span><span class="tgt" lang="zh-CN"><strong>片元着色器的目标：</strong></span></p>
+<p class="bi" data-id="b033"><span class="src" lang="en">The fragment shader represents the heart of our PBR implementation, beginning with comprehensive material sampling that extracts surface properties like color, roughness, and metallic values from texture maps. This sampling process reads multiple texture channels according to the glTF standard, combining texture data with material parameters passed through push constants to determine the final surface characteristics for each pixel.</span><span class="tgt" lang="zh-CN">片元着色器是我们 PBR 实现的核心。它从全面的材质采样开始：从纹理贴图中提取颜色、粗糙度、金属度这些表面属性。这一采样过程按照 glTF 标准读取多个纹理通道，把纹理数据和通过推送常量传入的材质参数结合起来，确定每个像素最终的表面特性。</span></p>
+<p class="bi" data-id="b034"><span class="src" lang="en">Normal mapping reconstruction forms another critical objective, where the fragment shader takes encoded normal information from normal maps and reconstructs detailed surface normals that simulate fine geometric detail without requiring additional geometry. This process involves sampling the normal map, transforming the values from texture space to world space using the tangent-bitangent-normal matrix, and applying the resulting detailed normals to lighting calculations.</span><span class="tgt" lang="zh-CN">法线贴图的重建是另一个关键目标：片元着色器从法线贴图中取出经过编码的法线信息，重建出精细的表面法线，在不增加几何体的前提下模拟出细小的几何细节。这一过程包括对法线贴图采样、用切线-副切线-法线（tangent-bitangent-normal，TBN）矩阵把数值从纹理空间变换到世界空间，再把得到的精细法线用于光照计算。</span></p>
+<p class="bi" data-id="b035"><span class="src" lang="en">The core PBR lighting implementation brings together all these elements using the Cook-Torrance microfacet model with proper energy conservation. This involves evaluating the distribution, geometry, and Fresnel terms of the BRDF, carefully balancing diffuse and specular contributions to ensure physically plausible results across all viewing angles and material types.</span><span class="tgt" lang="zh-CN">核心的 PBR 光照实现把所有这些元素组合到一起，采用 Cook-Torrance 微表面模型并保证恰当的能量守恒。具体做法是计算 BRDF 的分布项、几何项和菲涅耳项，仔细平衡漫反射和镜面反射的贡献，确保在所有观察角度和各种材质类型下都得到物理上合理的结果。</span></p>
+<p class="bi" data-id="b036"><span class="src" lang="en">Finally, post-processing operations convert the HDR linear lighting results into display-appropriate sRGB values through tone mapping and gamma correction. This final stage compresses the high dynamic range values generated by realistic lighting calculations into the limited range that displays can show, while maintaining visual fidelity and preventing the harsh clipping that would otherwise occur with bright highlights.</span><span class="tgt" lang="zh-CN">最后是后处理操作：通过色调映射（tone mapping）和伽马校正（gamma correction），把高动态范围（High Dynamic Range，HDR）的线性光照结果转换成适合显示的 sRGB 数值。这个最终阶段把逼真的光照计算产生的高动态范围数值压缩到显示器能够显示的有限范围内，同时保持视觉上的保真度，避免明亮的高光原本会出现的那种生硬截断。</span></p>
+<p class="bi" data-id="b037"><span class="src" lang="en"><strong>Key Implementation Details:</strong></span><span class="tgt" lang="zh-CN"><strong>关键实现细节：</strong></span></p>
+<p class="bi" data-id="b038"><span class="src" lang="en">Our implementation carefully follows established conventions and best practices to ensure compatibility and visual quality. We adhere to the glTF texture channel convention where metallic information uses the blue channel and roughness uses the green channel, enabling seamless integration with standard 3D authoring tools and asset pipelines. This convention ensures that materials created in external tools will render correctly without requiring texture channel remapping or custom import procedures.</span><span class="tgt" lang="zh-CN">我们的实现仔细遵循已有的惯例和最佳实践，以保证兼容性和视觉质量。我们遵守 glTF 的纹理通道约定——金属度信息使用蓝色通道、粗糙度使用绿色通道——从而能与标准 3D 制作工具和资产管线（asset pipeline）无缝集成。有了这个约定，在外部工具中创建的材质不需要重新映射纹理通道或定制导入流程，就能正确渲染。</span></p>
+<p class="bi" data-id="b039"><span class="src" lang="en">Energy conservation remains paramount throughout our implementation, with careful attention paid to ensuring that diffuse plus specular contributions never exceed unity through the kS/kD relationship. This physical constraint prevents materials from appearing to emit more light than they receive, maintaining believable appearance across different lighting conditions and viewing angles while avoiding the artificial brightness that can plague non-physically-based approaches.</span><span class="tgt" lang="zh-CN">能量守恒在整个实现中都是重中之重：我们通过 kS/kD 关系小心地保证漫反射加上镜面反射的贡献永远不会超过 1。这条物理约束防止材质看起来发出的光比接收到的还多，让材质在不同的光照条件和观察角度下都显得可信，同时避免了非物理的方法常有的那种虚假明亮。</span></p>
+<p class="bi" data-id="b040"><span class="src" lang="en">Numerical stability considerations appear throughout the implementation, with small epsilon values added to prevent division by zero in BRDF calculations and careful handling of edge cases where mathematical operations might produce undefined results. These seemingly minor details prove crucial for robust rendering that handles extreme material parameters and unusual viewing angles without producing artifacts or rendering failures.</span><span class="tgt" lang="zh-CN">数值稳定性的考虑贯穿整个实现：在 BRDF 计算中加入很小的 epsilon 值来防止除以零，并小心处理数学运算可能产生未定义结果的边界情况。这些看似不起眼的细节对渲染的鲁棒性至关重要——有了它们，极端的材质参数和异常的观察角度也不会产生伪影（artifact）或渲染失败。</span></p>
+<p class="bi" data-id="b041"><span class="src" lang="en">The HDR pipeline architecture ensures that all lighting calculations occur in linear space, preserving the full dynamic range of realistic lighting throughout the computation stages and only applying gamma correction at the final output stage. This approach maintains maximum precision and accuracy in the lighting calculations while ensuring that the final image appears correct on standard sRGB displays.</span><span class="tgt" lang="zh-CN">HDR 管线架构保证所有光照计算都在线性空间中进行：真实光照的完整动态范围在整个计算阶段都得到保留，伽马校正只在最终输出阶段才应用。这种做法让光照计算保持最大的精度和准确性，同时确保最终图像在标准 sRGB 显示器上显示正确。</span></p>
+<p class="bi" data-id="b042"><span class="src" lang="en">This shader implements the PBR lighting model with the metallic-roughness workflow, but the goal here is not just to show &quot;what&quot; the code does — it’s to explain &quot;why&quot; each piece exists.</span><span class="tgt" lang="zh-CN">这个着色器用金属度-粗糙度工作流实现了 PBR 光照模型，但这里的目的不只是展示代码“做了什么”——而是解释每一部分“为什么存在”。</span></p>
+<h2 class="bi" data-id="b043" id="_understanding_the_why_behind_the_shader"><span class="src" lang="en">Understanding the &quot;Why&quot; behind the shader</span><span class="tgt" lang="zh-CN">理解着色器背后的“为什么”</span></h2>
+<h3 class="bi" data-id="b044" id="_why_these_brdf_terms_d_g_f"><span class="src" lang="en">Why these BRDF terms (D, G, F)</span><span class="tgt" lang="zh-CN">为什么是这些 BRDF 项（D、G、F）</span></h3>
+<p class="bi" data-id="b045"><span class="src" lang="en">The Normal Distribution Function (D) serves as the statistical heart of our microfacet model, determining how many surface microfacets are oriented to reflect light directly toward the viewer. This function explains why rough surfaces produce broader, dimmer highlights while smooth surfaces create tight, bright reflections. We chose the GGX distribution because it matches measured material data remarkably well and produces the natural long tails in highlights that we observe in real-world materials, avoiding the artificial cutoff that plagued older distribution functions like Blinn-Phong.</span><span class="tgt" lang="zh-CN">法线分布函数（Normal Distribution Function，D）是我们微表面模型的统计核心，它决定有多少表面微表面的朝向正好能把光线直接反射向观察者。这个函数解释了为什么粗糙表面会产生更宽、更暗的高光，而光滑表面会产生紧凑、明亮的高光。我们选择 GGX 分布，是因为它与实测材质数据吻合得非常好，并且能产生我们在真实材质中观察到的那种自然的高光长尾，避免了 Blinn-Phong 这类较老的分布函数所带有的人为截断。</span></p>
+<p class="bi" data-id="b046"><span class="src" lang="en">The Geometry function (G) addresses a crucial physical reality: microfacets cast shadows on each other and can be hidden from view depending on the surface roughness and viewing angle. Without proper geometric consideration, highlights become unrealistically bright as roughness increases because we’d be ignoring the natural self-shadowing and masking that occurs on rough surfaces. Smith’s approach with our roughness-derived k parameter provides an efficient yet physically plausible solution that maintains energy conservation across all viewing conditions.</span><span class="tgt" lang="zh-CN">几何函数（G）处理一个关键的物理事实：微表面会互相投下阴影，也可能因为表面粗糙度和观察角度的不同而从视线中消失。如果不恰当地考虑几何因素，随着粗糙度增大，高光会亮得不合常理，因为我们忽略了粗糙表面上自然发生的自阴影（self-shadowing）和遮挡。Smith 方法配合我们由粗糙度推导出的 k 参数，提供了一个高效且物理上合理的解决方案，在各种观察条件下都能维持能量守恒。</span></p>
+<p class="bi" data-id="b047"><span class="src" lang="en">Fresnel reflectance (F) captures one of the most fundamental optical phenomena we encounter daily: surfaces become more reflective at grazing angles, just as you can see your reflection clearly in water when looking across its surface but hardly at all when looking straight down. Schlick’s approximation gives us this essential angle-dependent behavior with minimal computational cost, while the F0 parameter allows us to control how reflective materials appear when viewed head-on, distinguishing between different material types.</span><span class="tgt" lang="zh-CN">菲涅耳反射率（F）刻画了我们每天都会遇到的最基本的光学现象之一：表面在掠射角下反射能力更强——顺着水面望过去，你能清楚地看到自己的倒影；垂直往下看时却几乎看不到。Schlick 近似以极小的计算代价给出了这种关键的随角度变化的行为，而 F0 参数让我们能够控制材质在正对观察时的反射强度，从而区分不同的材质类型。</span></p>
+<p class="bi" data-id="b048"><span class="src" lang="en">Energy conservation ties these components together by ensuring that the sum of reflected light never exceeds the incident light, maintaining physical plausibility. When more light reflects specularly (kS), correspondingly less can reflect diffusely (kD = 1 - kS), creating the natural balance that keeps materials looking believable across different lighting conditions and viewing angles while preventing the artificial brightness that can make rendered scenes look unrealistic.</span><span class="tgt" lang="zh-CN">能量守恒把这些组件联系在一起：它保证反射光的总和永远不会超过入射光，维持物理上的合理性。以镜面反射方式反射的光（kS）越多，能以漫反射方式反射的光就相应越少（kD = 1 - kS），由此形成自然的平衡，让材质在不同的光照条件和观察角度下都显得可信，同时避免了那种会让渲染出的场景显得失真的虚假明亮。</span></p>
+<h3 class="bi" data-id="b049" id="_why_the_metallic_roughness"><span class="src" lang="en">Why the metallic-roughness</span><span class="tgt" lang="zh-CN">为什么用金属度-粗糙度</span></h3>
+<p class="bi" data-id="b050"><span class="src" lang="en">The metallic-roughness workflow has become the industry standard primarily due to its adoption by the glTF specification, which standardizes this approach with metallic information stored in the blue channel and roughness in the green channel by convention. This standardization creates a seamless ecosystem where assets created in any glTF-compliant tool will render consistently across different engines and applications, eliminating the texture channel confusion that plagued earlier workflows and enabling true asset interoperability.</span><span class="tgt" lang="zh-CN">金属度-粗糙度工作流之所以成为行业标准，主要原因是 glTF 规范（specification）采纳了它：金属度信息按惯例存放在蓝色通道，粗糙度存放在绿色通道。这种标准化造就了一个无缝的生态系统——在任何符合 glTF 的工具中创建的资产，在不同引擎和应用中的渲染效果都保持一致——消除了困扰早期工作流的纹理通道混乱，实现了真正的资产互操作性（interoperability）。</span></p>
+<p class="bi" data-id="b051"><span class="src" lang="en">From an artistic perspective, this workflow proves remarkably intuitive because it presents artists with just two conceptual dials to control: metalness (distinguishing between non-metals and metals) and roughness (controlling the surface finish from perfectly smooth to completely rough), plus the base color. This simplification allows artists to focus on the visual intent rather than getting lost in complex parameter interactions, while still providing the full range of material appearances found in the real world.</span><span class="tgt" lang="zh-CN">从美术的角度看，这个工作流非常直观，因为它只给美术提供了两个概念上的旋钮去调：金属度（metalness，区分非金属与金属）和粗糙度（roughness，控制表面从完全光滑到完全粗糙的质感），再加上基础颜色（base color）。这种简化让美术可以专注于视觉意图，而不会迷失在复杂的参数相互作用里，同时还能覆盖现实世界中材质外观的全部范围。</span></p>
+<p class="bi" data-id="b052"><span class="src" lang="en">The workflow also handles F0 behavior correctly by encoding the fundamental difference between metallic and non-metallic materials. Non-metals typically have low F0 values around 0.02 to 0.08 (we use 0.04 as a reasonable default), while metals derive their colored specular reflectance directly from the base color. Our lerp(F0, baseColor, metallic) operation elegantly encodes this physical distinction, automatically transitioning from the achromatic reflectance of dielectrics to the colored reflectance of conductors as the metallic parameter increases.</span><span class="tgt" lang="zh-CN">这个工作流还正确地处理了 F0 的行为，编码了金属与非金属材质之间的本质区别。非金属的 F0 值通常很低，在 0.02 到 0.08 之间（我们取 0.04 作为合理的默认值），而金属的彩色镜面反射率直接来自基础颜色。我们的 lerp(F0, baseColor, metallic) 操作优雅地编码了这一物理区别：随着金属度参数增大，自动从电介质（dielectric）的无色反射过渡到导体（conductor）的彩色反射。</span></p>
+<h3 class="bi" data-id="b053" id="_why_normal_occlusion_and_emissive_maps"><span class="src" lang="en">Why normal, occlusion, and emissive maps</span><span class="tgt" lang="zh-CN">为什么用法线、遮蔽和自发光贴图</span></h3>
+<p class="bi" data-id="b054"><span class="src" lang="en">Normal mapping represents one of the most powerful techniques in modern real-time rendering, allowing us to add high-frequency surface detail without increasing geometric complexity. By storing surface perturbations as RGB values in a texture, we can simulate fine details like scratches, rivets, or fabric weaves that would be prohibitively expensive to model with actual geometry. The magic happens in tangent space, where we reconstruct the perturbed normal vector N from the tangent-bitangent-normal (TBN) matrix, ensuring that lighting calculations respond to these small-scale surface features as if they were real geometric details. - Ambient occlusion (AO): Dampens indirect light in crevices the global model doesn’t capture. We multiply the ambient/IBL term by AO to avoid overly flat shading. - Emissive: Lets materials glow independent of lighting (e.g., LEDs, screens) and contributes additively so it’s visible even in darkness.</span><span class="tgt" lang="zh-CN">法线贴图是现代实时渲染中最强大的技术之一，它让我们可以在不增加几何体复杂度的前提下添加高频的表面细节。只要把表面的扰动以 RGB 值的形式存进纹理，就能模拟出划痕、铆钉、织物纹路这类细节——若用真实几何体来建模，代价会高得离谱。神奇之处发生在切线空间（tangent space）：我们用切线-副切线-法线（TBN）矩阵重建被扰动的法线向量 N，让光照计算像对待真实几何细节一样响应这些小尺度的表面特征。 - 环境光遮蔽（ambient occlusion，AO）：压暗全局模型捕捉不到的缝隙中的间接光。我们把环境光 / 基于图像的光照（image-based lighting，IBL）项乘以 AO，避免着色过于平淡。 - 自发光（emissive）：让材质不依赖光照也能发光（例如 LED、屏幕），并且以叠加方式贡献颜色，因此在黑暗中也看得见。</span></p>
+<h3 class="bi" data-id="b055" id="_why_hdr_exposure_and_tone_mapping"><span class="src" lang="en">Why HDR, exposure, and tone mapping</span><span class="tgt" lang="zh-CN">为什么用 HDR、曝光和色调映射</span></h3>
+<ul>
+<li class="bi" data-id="b056"><span class="src" lang="en">Realistic light intensities create values far beyond [0,1] (e.g., sunlit surfaces, bright emitters). If we write those directly to an 8-bit display, they clip at 1.0, crushing detail and producing ugly, step-like highlights.</span><span class="tgt" lang="zh-CN">真实的光照强度产生的数值远超 [0,1]（比如阳光直射的表面、明亮的发光体）。如果把这些数值直接写入 8 位显示器，它们会在 1.0 处被截断，细节丢失，高光变成难看的阶梯状。</span>
+</li>
+<li class="bi" data-id="b057"><span class="src" lang="en">Working in HDR (linear float) preserves detail through the lighting pipeline. Only at the end do we compress dynamic range using a tone mapper to fit the display.</span><span class="tgt" lang="zh-CN">在 HDR（线性浮点数）下工作，能让细节在整个光照管线中得到保留。只在最后，我们才用色调映射器（tone mapper）压缩动态范围，以适配显示器。</span>
+</li>
+<li class="bi" data-id="b058"><span class="src" lang="en">In this chapter we use simple Reinhard: color / (color + 1). It’s robust and artifact-free, good as a baseline. Alternatives you might adopt later:</span><span class="tgt" lang="zh-CN">本章使用简单的 Reinhard 色调映射：color / (color + 1)。它稳健、无伪影，适合作为基线。之后你可能想采用的替代方案：</span>
+<ul>
+<li class="bi" data-id="b059"><span class="src" lang="en">ACES (RRT/ODT): Filmic with good color preservation across extremes; widely used.</span><span class="tgt" lang="zh-CN">ACES（RRT/ODT）：电影级（filmic）色调映射，在极端条件下也能很好地保留颜色；使用广泛。</span>
+</li>
+<li class="bi" data-id="b060"><span class="src" lang="en">Hable/Uncharted2 (“Filmic”): Nice highlight roll-off, tunable via curve parameters.</span><span class="tgt" lang="zh-CN">Hable/Uncharted2（“Filmic”）：高光的滚降（roll-off）很漂亮，可以通过曲线参数调节。</span>
+</li>
+<li class="bi" data-id="b061"><span class="src" lang="en">Reinhard with exposure: Multiply color by an exposure before compressing to shift middle gray.</span><span class="tgt" lang="zh-CN">带曝光的 Reinhard：在压缩之前先把颜色乘以一个曝光（exposure）值，用来移动中间灰（middle gray）的位置。</span>
+</li>
+</ul>
+</li>
+<li class="bi" data-id="b062"><span class="src" lang="en">Exposure parameter (ubo.exposure): Conceptually shifts scene brightness so midtones sit well under your chosen tone mapper. Even if the snippet shows a fixed operator, you can pre-scale color by exposure to support dynamic auto-exposure.</span><span class="tgt" lang="zh-CN">曝光参数（ubo.exposure）：在概念上移动整个场景的亮度，让中间调在你的色调映射器下落在合适的位置。即使示例代码里用的是固定的算子，你也可以先把颜色乘以曝光值，以支持动态的自动曝光。</span>
+</li>
+<li class="bi" data-id="b063"><span class="src" lang="en">Gamma correction (ubo.gamma): Displays are non-linear (approx 2.2). Lighting must happen in linear space, then we apply pow(color, 1/gamma) right before writing to the sRGB framebuffer. Skipping this causes washed-out or too-dark images.</span><span class="tgt" lang="zh-CN">伽马校正（ubo.gamma）：显示器是非线性的（约为 2.2）。光照必须在线性空间中进行，然后在写入 sRGB 帧缓冲区（framebuffer）之前应用 pow(color, 1/gamma)。跳过这一步会导致图像泛白或过暗。</span>
+</li>
+<li class="bi" data-id="b064"><span class="src" lang="en">Pipeline note: Prefer sRGB formats for color attachments when presenting. If writing to an sRGB swapchain image, do gamma in shader OR use sRGB formats so hardware handles it — not both. Do exactly one.</span><span class="tgt" lang="zh-CN">管线注意事项：呈现时颜色附件（color attachment）优先使用 sRGB 格式。如果写入的是 sRGB 交换链图像，要么在着色器里做伽马校正，要么使用 sRGB 格式让硬件来处理——不要两者都做。只做其中之一。</span>
+</li>
+</ul>
+<h3 class="bi" data-id="b065" id="_practical_tuning_checklist"><span class="src" lang="en">Practical tuning checklist</span><span class="tgt" lang="zh-CN">实用调参清单</span></h3>
+<ul>
+<li class="bi" data-id="b066"><span class="src" lang="en">If highlights look “plasticky” everywhere, roughness may be too low or kD not reduced by metallic; verify kD *= (1 - metallic).</span><span class="tgt" lang="zh-CN">如果高光到处都显得“塑料感”，可能是粗糙度太低，或者 kD 没有按金属度进行缩减；请检查 kD *= (1 - metallic)。</span>
+</li>
+<li class="bi" data-id="b067"><span class="src" lang="en">If everything clips to white, add/adjust exposure and switch to ACES or Filmic tone mapping.</span><span class="tgt" lang="zh-CN">如果所有东西都被截断成白色，请增加或调整曝光，并改用 ACES 或 Filmic 色调映射。</span>
+</li>
+<li class="bi" data-id="b068"><span class="src" lang="en">If colors shift in highlights, check that tone mapping happens in linear space and gamma is applied only once.</span><span class="tgt" lang="zh-CN">如果高光处的颜色发生偏移，请检查色调映射是否在线性空间中进行，以及伽马校正是否只应用了一次。</span>
+</li>
+<li class="bi" data-id="b069"><span class="src" lang="en">If normal maps look inverted or seams appear, verify tangent handedness (TBN), normal map channel order, and normal map space.</span><span class="tgt" lang="zh-CN">如果法线贴图看起来反了或者出现接缝，请检查切线的手性（TBN）、法线贴图的通道顺序以及法线贴图的空间。</span>
+</li>
+<li class="bi" data-id="b070"><span class="src" lang="en">If ambient looks flat, confirm AO is applied to ambient/IBL but not to direct specular.</span><span class="tgt" lang="zh-CN">如果环境光看起来很平，请确认 AO 应用在环境光 / IBL 上，而没有应用到直接的镜面反射上。</span>
+</li>
+</ul>
+<h2 class="bi" data-id="b071" id="_extending_the_renderer"><span class="src" lang="en">Extending the Renderer</span><span class="tgt" lang="zh-CN">扩展渲染器</span></h2>
+<p class="bi" data-id="b072"><span class="src" lang="en">Now that we have our PBR shader, we need to extend our renderer to support it. We’ll need to:</span><span class="tgt" lang="zh-CN">现在我们有了 PBR 着色器，接下来需要扩展渲染器来支持它。我们需要：</span></p>
+<ol>
+<li class="bi" data-id="b073"><span class="src" lang="en">Add a new pipeline for our PBR shader</span><span class="tgt" lang="zh-CN">为我们的 PBR 着色器添加一条新管线</span>
+</li>
+<li class="bi" data-id="b074"><span class="src" lang="en">Add support for push constants</span><span class="tgt" lang="zh-CN">添加对推送常量的支持</span>
+</li>
+<li class="bi" data-id="b075"><span class="src" lang="en">Update the uniform buffer to include light information</span><span class="tgt" lang="zh-CN">更新统一缓冲区，加入光照信息</span>
+</li>
+</ol>
+<p class="bi" data-id="b076"><span class="src" lang="en">Let’s start by adding a new function to create the PBR pipeline. This process involves several distinct steps, each serving a specific purpose in configuring the Vulkan graphics pipeline for physically based rendering.</span><span class="tgt" lang="zh-CN">我们先从添加一个创建 PBR 管线的新函数开始。这一过程包含几个独立的步骤，每一步都在为基于物理的渲染配置 Vulkan 图形管线时发挥特定的作用。</span></p>
+<h3 class="bi" data-id="b077" id="_shader_module_creation_and_stage_setup"><span class="src" lang="en">Shader Module Creation and Stage Setup</span><span class="tgt" lang="zh-CN">创建着色器模块与设置着色阶段</span></h3>
+<p class="bi" data-id="b078"><span class="src" lang="en">First, we load our compiled shader and set up the programmable stages of the graphics pipeline. Vulkan requires us to explicitly specify which shader stages we’ll use and their entry points.</span><span class="tgt" lang="zh-CN">首先，我们加载编译好的着色器，并设置图形管线的可编程阶段。Vulkan 要求我们显式指定要使用哪些着色器阶段以及它们的入口点。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">bool Renderer::createPBRPipeline() {
+    try {
+        // Load our compiled PBR shader from disk
+        // The .spv file contains both vertex and fragment shader code compiled by slangc
+        auto shaderCode = readFile(&quot;shaders/pbr.spv&quot;);
+
+        // Create a shader module - this is Vulkan&#x27;s container for shader bytecode
+        // The shader module acts as a wrapper around the SPIR-V bytecode that GPU drivers understand
+        vk::raii::ShaderModule shaderModule = createShaderModule(shaderCode);
+
+        // Configure the vertex shader stage
+        // This tells Vulkan which shader stage this module serves and its entry point function
+        vk::PipelineShaderStageCreateInfo vertShaderStageInfo;
+        vertShaderStageInfo.setStage(vk::ShaderStageFlagBits::eVertex)
+                          .setModule(*shaderModule)
+                          .setPName(&quot;VSMain&quot;);  // Must match the vertex shader function name
+
+        // Configure the fragment shader stage
+        // Same module, different entry point - this is how combined shaders work
+        vk::PipelineShaderStageCreateInfo fragShaderStageInfo;
+        fragShaderStageInfo.setStage(vk::ShaderStageFlagBits::eFragment)
+                          .setModule(*shaderModule)
+                          .setPName(&quot;PSMain&quot;);  // Must match the fragment shader function name
+
+        std::array&lt;vk::PipelineShaderStageCreateInfo, 2&gt; shaderStages = {vertShaderStageInfo, fragShaderStageInfo};</code></pre></div>
+<p class="bi" data-id="b080"><span class="src" lang="en">The entry point names (&quot;VSMain&quot; and &quot;PSMain&quot;) must exactly match the function names in our shader code. This explicit binding system gives us fine-grained control over which functions serve which pipeline stages, and it’s particularly useful when working with shader libraries that contain multiple variations of vertex or fragment shaders.</span><span class="tgt" lang="zh-CN">入口点名称（“VSMain” 和 “PSMain”）必须与着色器代码中的函数名完全一致。这套显式的绑定机制让我们能够精细地控制哪个函数服务于哪个管线阶段；在处理包含多个顶点或片元着色器变体的着色器库（shader library）时尤其有用。</span></p>
+<h3 class="bi" data-id="b081" id="_vertex_input_configuration"><span class="src" lang="en">Vertex Input Configuration</span><span class="tgt" lang="zh-CN">顶点输入配置</span></h3>
+<p class="bi" data-id="b082"><span class="src" lang="en">The vertex input state defines how vertex data flows from our vertex buffers into the vertex shader. This configuration must precisely match the vertex format expected by our PBR shader.</span><span class="tgt" lang="zh-CN">顶点输入状态定义了顶点数据如何从顶点缓冲区流入顶点着色器。这一配置必须与 PBR 着色器所期望的顶点格式精确匹配。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure how vertex data is structured and fed to the vertex shader
+        vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
+
+        // Define the vertex buffer binding - describes the overall vertex structure
+        // This tells Vulkan the total size of each vertex and how vertices are arranged
+        vk::VertexInputBindingDescription bindingDescription;
+        bindingDescription.setBinding(0)                        // Binding point 0
+                         .setStride(sizeof(float) * 14)         // Total vertex size: pos(3) + normal(3) + uv(2) + tangent(4) + bitangent(2)
+                         .setInputRate(vk::VertexInputRate::eVertex); // Data advances per vertex (not per instance)
+
+        // Define individual vertex attributes - each corresponds to an input in our vertex shader
+        std::array&lt;vk::VertexInputAttributeDescription, 5&gt; attributeDescriptions;
+
+        // Position attribute: 3D coordinates in model space
+        attributeDescriptions[0].setBinding(0)                  // From binding 0
+                               .setLocation(0)                  // Shader input location 0
+                               .setFormat(vk::Format::eR32G32B32Sfloat)  // Three 32-bit floats (RGB)
+                               .setOffset(0);                   // Start of vertex data
+
+        // Normal attribute: surface normal for lighting calculations
+        attributeDescriptions[1].setBinding(0)
+                               .setLocation(1)                  // Shader input location 1
+                               .setFormat(vk::Format::eR32G32B32Sfloat)
+                               .setOffset(sizeof(float) * 3);   // After position
+
+        // Texture coordinate attribute: UV mapping coordinates
+        attributeDescriptions[2].setBinding(0)
+                               .setLocation(2)                  // Shader input location 2
+                               .setFormat(vk::Format::eR32G32Sfloat)     // Two 32-bit floats (RG)
+                               .setOffset(sizeof(float) * 6);   // After position + normal
+
+        // Tangent attribute: tangent vector for normal mapping (includes handedness in W)
+        attributeDescriptions[3].setBinding(0)
+                               .setLocation(3)                  // Shader input location 3
+                               .setFormat(vk::Format::eR32G32B32A32Sfloat)   // Four 32-bit floats (RGBA)
+                               .setOffset(sizeof(float) * 8);   // After position + normal + UV
+
+        // Bitangent attribute: completes the tangent space basis
+        attributeDescriptions[4].setBinding(0)
+                               .setLocation(4)                  // Shader input location 4
+                               .setFormat(vk::Format::eR32G32Sfloat)
+                               .setOffset(sizeof(float) * 12);  // After all previous attributes
+
+        // Connect the binding and attribute descriptions to the vertex input state
+        vertexInputInfo.setVertexBindingDescriptionCount(1)
+                      .setPVertexBindingDescriptions(&amp;bindingDescription)
+                      .setVertexAttributeDescriptionCount(static_cast&lt;uint32_t&gt;(attributeDescriptions.size()))
+                      .setPVertexAttributeDescriptions(attributeDescriptions.data());</code></pre></div>
+<p class="bi" data-id="b084"><span class="src" lang="en">The vertex input configuration serves as a contract between our vertex buffer data and the vertex shader inputs. Each attribute description maps a specific piece of vertex data to a shader input location, with precise format and offset specifications. This explicit mapping system ensures that the GPU correctly interprets our vertex data regardless of how it’s packed in memory.</span><span class="tgt" lang="zh-CN">顶点输入配置是我们的顶点缓冲区数据与顶点着色器输入之间的契约。每个属性描述（attribute description）把一份特定的顶点数据映射到着色器的一个输入位置，并带有精确的格式和偏移量说明。这套显式的映射机制保证无论数据在内存中如何打包，GPU 都能正确解释我们的顶点数据。</span></p>
+<p class="bi" data-id="b085"><span class="src" lang="en">The stride calculation (14 floats) reflects our comprehensive vertex format that supports full PBR rendering: position for geometry, normals for basic lighting, UV coordinates for texture sampling, and tangent vectors for normal mapping. The tangent vector includes a fourth component (W) that stores handedness information, which is crucial for correctly reconstructing the bitangent vector in cases where the tangent space might be flipped.</span><span class="tgt" lang="zh-CN">步长（stride）的计算结果（14 个 float）反映了我们支持完整 PBR 渲染的综合顶点格式：几何体使用的位置、基本光照使用的法线、纹理采样使用的 UV 坐标，以及法线贴图使用的切线向量。切线向量包含第四个分量（W），存放手性（handedness）信息——在切线空间可能被翻转的情况下，它是正确重建副切线（bitangent）向量的关键。</span></p>
+<p class="bi" data-id="b086"><span class="src" lang="en">The offset calculations ensure that each attribute starts at the correct byte position within each vertex. This precise alignment is for performance, as misaligned vertex data can cause significant performance penalties on some GPU architectures.</span><span class="tgt" lang="zh-CN">偏移量的计算保证每个属性都从每个顶点内正确的字节位置开始。这种精确的对齐是为了性能：在某些 GPU 架构上，未对齐的顶点数据会造成显著的性能损失。</span></p>
+<h3 class="bi" data-id="b087" id="_input_assembly_and_primitive_processing"><span class="src" lang="en">Input Assembly and Primitive Processing</span><span class="tgt" lang="zh-CN">输入装配与图元处理</span></h3>
+<p class="bi" data-id="b088"><span class="src" lang="en">The input assembly stage determines how vertices are grouped into geometric primitives and how the GPU should interpret the vertex stream.</span><span class="tgt" lang="zh-CN">输入装配阶段决定顶点如何被组装成几何图元，以及 GPU 应当如何解释顶点流。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure input assembly - how vertices become triangles
+        vk::PipelineInputAssemblyStateCreateInfo inputAssembly;
+        inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList)  // Every 3 vertices form a triangle
+                    .setPrimitiveRestartEnable(false);                    // Don&#x27;t use primitive restart indices</code></pre></div>
+<p class="bi" data-id="b090"><span class="src" lang="en">Triangle lists represent the most straightforward and commonly used primitive topology for complex 3D models. In this mode, every group of three consecutive vertices defines a complete triangle, providing maximum flexibility for representing arbitrary geometry. While other topologies like triangle strips or fans can be more memory-efficient for certain geometric patterns, triangle lists avoid the complexity of degenerate triangles and vertex ordering constraints that can arise with more compact representations.</span><span class="tgt" lang="zh-CN">三角形列表（triangle list）是复杂 3D 模型最直接也最常用的图元拓扑（primitive topology）。在这种模式下，每三个连续的顶点构成一个完整的三角形，为表示任意几何体提供了最大的灵活性。三角形带（triangle strip）或三角形扇（triangle fan）等其他拓扑对某些几何模式来说内存效率更高，但三角形列表避免了退化三角形（degenerate triangle）的复杂性，也避免了更紧凑的表示方式会带来的顶点顺序约束。</span></p>
+<p class="bi" data-id="b091"><span class="src" lang="en">Primitive restart functionality allows special index values to signal the end of one primitive and the beginning of another, but this feature adds complexity that’s unnecessary for most PBR rendering scenarios. By disabling it, we ensure predictable behavior and avoid potential performance penalties associated with index buffer scanning.</span><span class="tgt" lang="zh-CN">图元重启（primitive restart）功能允许用特殊的索引值来表示一个图元的结束和另一个图元的开始，但它增加的复杂度对大多数 PBR 渲染场景来说没有必要。禁用它可以保证行为可预测，并避免索引缓冲区扫描可能带来的性能损失。</span></p>
+<h3 class="bi" data-id="b092" id="_viewport_and_dynamic_state_configuration"><span class="src" lang="en">Viewport and Dynamic State Configuration</span><span class="tgt" lang="zh-CN">视口与动态状态配置</span></h3>
+<p class="bi" data-id="b093"><span class="src" lang="en">The viewport state manages the transformation from normalized device coordinates to screen coordinates, while dynamic state configuration allows certain pipeline parameters to be changed without recreating the entire pipeline.</span><span class="tgt" lang="zh-CN">视口状态管理从归一化设备坐标到屏幕坐标的变换，而动态状态配置则允许在不重建整条管线的情况下修改某些管线参数。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure viewport and scissor state
+        // We&#x27;ll set actual viewport and scissor rectangles dynamically at render time
+        vk::PipelineViewportStateCreateInfo viewportState;
+        viewportState.setViewportCount(1)       // Single viewport (most common case)
+                    .setScissorCount(1);        // Single scissor rectangle
+
+        // Define which pipeline state can be changed dynamically
+        // This improves performance by avoiding pipeline recreation for common changes
+        std::vector&lt;vk::DynamicState&gt; dynamicStates = {
+            vk::DynamicState::eViewport,        // Viewport can change (window resize, camera changes)
+            vk::DynamicState::eScissor          // Scissor rectangle can change (UI clipping, effects)
+        };
+
+        vk::PipelineDynamicStateCreateInfo dynamicState;
+        dynamicState.setDynamicStateCount(static_cast&lt;uint32_t&gt;(dynamicStates.size()))
+                   .setPDynamicStates(dynamicStates.data());</code></pre></div>
+<p class="bi" data-id="b095"><span class="src" lang="en">Dynamic state configuration represents a key optimization in modern Vulkan applications. By marking viewport and scissor as dynamic, we avoid the expensive pipeline recreation that would otherwise be required for common operations like window resizing or camera adjustments. The GPU driver can efficiently update these parameters at command recording time rather than requiring a completely new pipeline state object.</span><span class="tgt" lang="zh-CN">动态状态配置是现代 Vulkan 应用的一项关键优化。把视口和裁剪矩形（scissor）标记为动态之后，窗口缩放或相机调整这类常见操作就不再需要昂贵的管线重建。GPU 驱动程序可以在命令录制时高效地更新这些参数，而不需要一个全新的管线状态对象。</span></p>
+<p class="bi" data-id="b096"><span class="src" lang="en">The single viewport approach covers the vast majority of rendering scenarios. Multi-viewport rendering is primarily used for specialized applications like VR stereo rendering or certain shadow mapping techniques, but single-viewport rendering provides optimal performance for standard PBR applications.</span><span class="tgt" lang="zh-CN">单视口方案覆盖了绝大多数渲染场景。多视口渲染主要用于 VR 立体渲染或某些阴影贴图技术这类专门的应用，而对于标准的 PBR 应用，单视口渲染能提供最佳性能。</span></p>
+<h3 class="bi" data-id="b097" id="_rasterization_configuration"><span class="src" lang="en">Rasterization Configuration</span><span class="tgt" lang="zh-CN">光栅化配置</span></h3>
+<p class="bi" data-id="b098"><span class="src" lang="en">The rasterization stage converts geometric primitives into fragments (potential pixels) and applies various geometric processing options that affect how triangles are converted to pixels.</span><span class="tgt" lang="zh-CN">光栅化阶段把几何图元转换成片元（潜在像素），并应用各种影响三角形如何转换为像素的几何处理选项。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure rasterization - how triangles become pixels
+        vk::PipelineRasterizationStateCreateInfo rasterizer;
+        rasterizer.setDepthClampEnable(false)                           // Don&#x27;t clamp depth values (standard behavior)
+                 .setRasterizerDiscardEnable(false)                     // Don&#x27;t discard primitives before rasterization
+                 .setPolygonMode(vk::PolygonMode::eFill)                // Fill triangles (not wireframe or points)
+                 .setLineWidth(1.0f)                                    // Line width (only relevant for wireframe)
+                 .setCullMode(vk::CullModeFlagBits::eBack)              // Cull back-facing triangles
+                 .setFrontFace(vk::FrontFace::eCounterClockwise)        // Counter-clockwise vertices = front-facing
+                 .setDepthBiasEnable(false);                            // No depth bias (used for shadow mapping)</code></pre></div>
+<p class="bi" data-id="b100"><span class="src" lang="en">The rasterization configuration directly impacts both rendering performance and visual quality. Back-face culling provides a significant performance boost by eliminating triangles that face away from the camera, effectively halving the fragment processing workload for typical closed meshes. The counter-clockwise winding order follows the standard convention used by most 3D modeling tools and asset pipelines.</span><span class="tgt" lang="zh-CN">光栅化配置直接影响渲染性能和视觉质量。背面剔除（back-face culling）通过剔除背对相机的三角形带来显著的性能提升——对典型的封闭网格来说，这实际上把片元处理的工作量减半。逆时针的环绕顺序（winding order）遵循大多数 3D 建模工具和资产管线使用的标准惯例。</span></p>
+<p class="bi" data-id="b101"><span class="src" lang="en">Fill mode produces solid triangles appropriate for PBR rendering, though wireframe mode can be useful for debugging geometry or creating special visual effects. The line width setting only affects wireframe rendering, but some graphics drivers require it to be specified even when using fill mode.</span><span class="tgt" lang="zh-CN">填充（fill）模式产生适合 PBR 渲染的实心三角形，不过线框模式在调试几何体或制作特殊视觉效果时很有用。线宽设置只影响线框渲染，但有些图形驱动程序要求即使使用填充模式也要指定它。</span></p>
+<p class="bi" data-id="b102"><span class="src" lang="en">Depth bias (also known as polygon offset) is commonly used in shadow mapping to prevent self-shadowing artifacts, but it’s unnecessary for standard forward rendering and can introduce its own artifacts if used inappropriately.</span><span class="tgt" lang="zh-CN">深度偏移（depth bias，也称多边形偏移 polygon offset）常用于阴影贴图以防止自阴影伪影，但对标准的前向渲染（forward rendering）来说没有必要，使用不当还会引入它自己的伪影。</span></p>
+<h3 class="bi" data-id="b103" id="_multisampling_and_anti_aliasing"><span class="src" lang="en">Multisampling and Anti-Aliasing</span><span class="tgt" lang="zh-CN">多重采样与抗锯齿</span></h3>
+<p class="bi" data-id="b104"><span class="src" lang="en">The multisampling configuration determines how the GPU handles anti-aliasing to reduce visual artifacts from geometric edges.</span><span class="tgt" lang="zh-CN">多重采样配置决定 GPU 如何处理抗锯齿（anti-aliasing），以减少几何边缘造成的视觉伪影。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure multisampling - anti-aliasing settings
+        vk::PipelineMultisampleStateCreateInfo multisampling;
+        multisampling.setSampleShadingEnable(false)                     // Disable per-sample shading
+                    .setRasterizationSamples(vk::SampleCountFlagBits::e1); // No multisampling (1 sample per pixel)</code></pre></div>
+<p class="bi" data-id="b106"><span class="src" lang="en">This configuration disables multisampling anti-aliasing (MSAA) for simplicity and performance. While MSAA can significantly improve visual quality by reducing aliasing artifacts on geometric edges, it also substantially increases memory bandwidth requirements and fragment processing costs. For learning purposes and initial implementations, single-sample rendering provides a good balance between performance and complexity.</span><span class="tgt" lang="zh-CN">出于简单和性能的考虑，这个配置禁用了多重采样抗锯齿（Multisampling Anti-Aliasing，MSAA）。MSAA 能通过减少几何边缘的锯齿伪影显著提升视觉质量，但也会大幅增加内存带宽需求和片元处理开销。出于学习和初次实现的目的，单样本渲染在性能和复杂度之间取得了很好的平衡。</span></p>
+<p class="bi" data-id="b107"><span class="src" lang="en">In production applications, you might enable MSAA by increasing the sample count to 4x or 8x, depending on performance requirements and target hardware capabilities. Per-sample shading, when enabled, runs the fragment shader once per sample rather than once per pixel, providing the highest quality anti-aliasing at the cost of proportionally increased fragment processing time.</span><span class="tgt" lang="zh-CN">在生产应用中，你可以根据性能需求和目标硬件的能力，把采样数提高到 4 倍或 8 倍来启用 MSAA。启用逐样本着色（per-sample shading）后，片元着色器会对每个样本运行一次而不是每个像素运行一次，以按比例增加片元处理时间为代价，提供最高质量的抗锯齿。</span></p>
+<h3 class="bi" data-id="b108" id="_phase_7_depth_testing_and_z_buffer_configuration"><span class="src" lang="en">Phase 7: Depth Testing and Z-Buffer Configuration</span><span class="tgt" lang="zh-CN">第 7 阶段：深度测试与 Z 缓冲区配置</span></h3>
+<p class="bi" data-id="b109"><span class="src" lang="en">The depth and stencil state configuration controls how fragments interact with the depth buffer to achieve proper depth sorting and occlusion.</span><span class="tgt" lang="zh-CN">深度和模板状态配置控制片元如何与深度缓冲区交互，以实现正确的深度排序和遮挡。<span class="tn"><span class="tn-label">译注</span>原文从这里开始才给小节编号 Phase 7–10，前面的配置小节没有编号。</span></span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure depth and stencil testing
+        vk::PipelineDepthStencilStateCreateInfo depthStencil;
+        depthStencil.setDepthTestEnable(true)                           // Enable depth testing for proper occlusion
+                   .setDepthWriteEnable(true)                           // Write depth values to depth buffer
+                   .setDepthCompareOp(vk::CompareOp::eLess)             // Fragment passes if its depth is less (closer)
+                   .setDepthBoundsTestEnable(false)                     // Don&#x27;t use depth bounds testing
+                   .setStencilTestEnable(false);                        // Don&#x27;t use stencil testing</code></pre></div>
+<p class="bi" data-id="b111"><span class="src" lang="en">Depth testing forms the foundation of proper 3D rendering by ensuring that closer objects occlude more distant ones. The &quot;less than&quot; comparison function works with the standard depth buffer convention where smaller depth values represent closer fragments. This configuration writes depth values for each rendered fragment, building up the depth buffer that subsequent draw calls can use for occlusion testing.</span><span class="tgt" lang="zh-CN">深度测试是正确 3D 渲染的基础：它保证较近的物体会遮挡较远的物体。“小于”比较函数与深度缓冲区的标准约定配合使用——较小的深度值代表更近的片元。这个配置为每个渲染的片元写入深度值，逐步构建出深度缓冲区，后续的绘制调用可以拿它来做遮挡测试。</span></p>
+<p class="bi" data-id="b112"><span class="src" lang="en">Depth bounds testing and stencil testing are advanced features used for specific rendering techniques like light volume optimization or complex compositing operations. For standard PBR rendering, they add unnecessary complexity without providing benefits, so we disable them to maintain optimal performance.</span><span class="tgt" lang="zh-CN">深度边界测试和模板测试是用于特定渲染技术（比如光照体积（light volume）优化或复杂合成操作）的高级特性。对标准 PBR 渲染来说，它们只增加复杂度而带来不了任何好处，所以我们禁用它们以保持最佳性能。</span></p>
+<h3 class="bi" data-id="b113" id="_phase_8_color_blending_and_transparency"><span class="src" lang="en">Phase 8: Color Blending and Transparency</span><span class="tgt" lang="zh-CN">第 8 阶段：颜色混合与透明</span></h3>
+<p class="bi" data-id="b114"><span class="src" lang="en">The color blend state determines how new fragments combine with existing color values in the framebuffer, enabling transparency and various compositing effects.</span><span class="tgt" lang="zh-CN">颜色混合状态决定新片元如何与帧缓冲区中已有的颜色值结合，从而实现透明和各种合成效果。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure color blending - how new pixels combine with existing ones
+        vk::PipelineColorBlendAttachmentState colorBlendAttachment;
+        colorBlendAttachment.setColorWriteMask(
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |     // Write all color channels
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA)
+                           .setBlendEnable(true)                                    // Enable alpha blending
+                           .setSrcColorBlendFactor(vk::BlendFactor::eSrcAlpha)      // New fragment&#x27;s alpha
+                           .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)  // One minus new fragment&#x27;s alpha
+                           .setColorBlendOp(vk::BlendOp::eAdd)                      // Add source and destination
+                           .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)           // Preserve new alpha
+                           .setDstAlphaBlendFactor(vk::BlendFactor::eZero)          // Ignore old alpha
+                           .setAlphaBlendOp(vk::BlendOp::eAdd);                     // Add alpha values
+
+        vk::PipelineColorBlendStateCreateInfo colorBlending;
+        colorBlending.setLogicOpEnable(false)                                     // Don&#x27;t use logical operations
+                    .setAttachmentCount(1)                                        // Single color attachment
+                    .setPAttachments(&amp;colorBlendAttachment);</code></pre></div>
+<p class="bi" data-id="b116"><span class="src" lang="en">This blend configuration implements standard alpha transparency using the classic &quot;over&quot; compositing operation. The formula <code>(srcAlpha * newColor) + ((1 - srcAlpha) * oldColor)</code> produces natural-looking transparency effects where fully opaque fragments (alpha = 1) completely replace the background, while partially transparent fragments blend proportionally.</span><span class="tgt" lang="zh-CN">这个混合配置用经典的“over”合成操作实现标准的 Alpha 透明。公式 <code>(srcAlpha * newColor) + ((1 - srcAlpha) * oldColor)</code> 产生观感自然的透明效果：完全不透明的片元（alpha = 1）完全替换背景，部分透明的片元则按比例混合。</span></p>
+<p class="bi" data-id="b117"><span class="src" lang="en">The separate alpha blending configuration preserves the alpha channel properly for potential multi-pass rendering or post-processing effects. By setting source alpha factor to one and destination alpha factor to zero, we ensure that the final alpha value comes entirely from the new fragment, which is typically the desired behavior for transparency effects.</span><span class="tgt" lang="zh-CN">单独的 Alpha 混合配置为可能的多通道渲染或后处理效果正确保留 alpha 通道。把源 alpha 因子设为 1、目标 alpha 因子设为 0 之后，最终的 alpha 值完全来自新片元——这通常正是透明效果想要的行为。</span></p>
+<h3 class="bi" data-id="b118" id="_phase_9_pipeline_layout_and_resource_binding"><span class="src" lang="en">Phase 9: Pipeline Layout and Resource Binding</span><span class="tgt" lang="zh-CN">第 9 阶段：管线布局与资源绑定</span></h3>
+<p class="bi" data-id="b119"><span class="src" lang="en">The pipeline layout defines how resources like textures, uniform buffers, and push constants are organized and accessed by the shaders.</span><span class="tgt" lang="zh-CN">管线布局定义纹理、统一缓冲区、推送常量这类资源如何组织，以及着色器如何访问它们。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Configure push constants for fast material property updates
+        vk::PushConstantRange pushConstantRange;
+        pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eFragment)      // Only fragment shader uses these
+                        .setOffset(0)                                             // Start at beginning
+                        .setSize(sizeof(PushConstantBlock));                      // Size of our material data
+
+        // Create the pipeline layout - defines resource organization
+        vk::PipelineLayoutCreateInfo pipelineLayoutInfo;
+        pipelineLayoutInfo.setSetLayoutCount(1)                                  // Single descriptor set
+                         .setPSetLayouts(&amp;*descriptorSetLayout)                  // Our texture/uniform bindings
+                         .setPushConstantRangeCount(1)                           // One push constant block
+                         .setPPushConstantRanges(&amp;pushConstantRange);
+
+        // Create the pipeline layout object
+        pbrPipelineLayout = device.createPipelineLayout(pipelineLayoutInfo);</code></pre></div>
+<p class="bi" data-id="b121"><span class="src" lang="en">The pipeline layout serves as a contract between the application and shaders regarding resource organization. Push constants provide the fastest path for updating small amounts of data (like material properties) between draw calls, as they bypass the memory hierarchy and are directly accessible to shader cores. The 128-byte limit on push constants in most implementations makes them perfect for per-material data but unsuitable for larger datasets.</span><span class="tgt" lang="zh-CN">管线布局是应用与着色器之间关于资源组织的契约。推送常量是在绘制调用之间更新少量数据（比如材质属性）的最快途径：它们绕过内存层级，着色器核心可以直接访问。大多数实现中推送常量 128 字节的限制使它们非常适合存放逐材质的数据，但不适合更大的数据集。</span></p>
+<p class="bi" data-id="b122"><span class="src" lang="en">The descriptor set layout reference connects our pipeline to the texture and uniform buffer bindings we established earlier. This separation of concerns allows the same descriptor set layout to be used across multiple pipelines while maintaining clean resource organization.</span><span class="tgt" lang="zh-CN">描述符集布局引用把我们的管线连接到前面建立的纹理和统一缓冲区绑定上。这种关注点分离让同一条描述符集布局可以被多条管线使用，同时保持清晰整洁的资源组织。</span></p>
+<h3 class="bi" data-id="b123" id="_phase_10_final_pipeline_creation_and_dynamic_rendering_setup"><span class="src" lang="en">Phase 10: Final Pipeline Creation and Dynamic Rendering Setup</span><span class="tgt" lang="zh-CN">第 10 阶段：最终创建管线与动态渲染设置</span></h3>
+<p class="bi" data-id="b124"><span class="src" lang="en">The final phase assembles all configuration states into a complete graphics pipeline and sets up dynamic rendering compatibility for modern Vulkan applications.</span><span class="tgt" lang="zh-CN">最后一个阶段把所有配置状态组装成一条完整的图形管线，并为现代 Vulkan 应用设置动态渲染的兼容性。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Assemble the complete graphics pipeline
+        vk::GraphicsPipelineCreateInfo pipelineInfo;
+        pipelineInfo.setStageCount(static_cast&lt;uint32_t&gt;(shaderStages.size()))   // Number of shader stages
+                   .setPStages(shaderStages.data())                               // Shader stage configurations
+                   .setPVertexInputState(&amp;vertexInputInfo)                        // Vertex format
+                   .setPInputAssemblyState(&amp;inputAssembly)                        // Primitive topology
+                   .setPViewportState(&amp;viewportState)                             // Viewport configuration
+                   .setPRasterizationState(&amp;rasterizer)                           // Rasterization settings
+                   .setPMultisampleState(&amp;multisampling)                          // Anti-aliasing settings
+                   .setPDepthStencilState(&amp;depthStencil)                          // Depth/stencil testing
+                   .setPColorBlendState(&amp;colorBlending)                           // Blending configuration
+                   .setPDynamicState(&amp;dynamicState)                               // Dynamic state settings
+                   .setLayout(*pbrPipelineLayout)                                 // Resource layout
+                   .setRenderPass(nullptr)                                        // Using dynamic rendering
+                   .setSubpass(0)                                                 // Subpass index
+                   .setBasePipelineHandle(nullptr);                               // No base pipeline
+
+        // Configure for dynamic rendering (modern Vulkan approach)
+        vk::PipelineRenderingCreateInfo renderingInfo;
+        renderingInfo.setColorAttachmentCount(1)                                 // Single color target
+                    .setPColorAttachmentFormats(&amp;swapChainImageFormat)           // Match swapchain format
+                    .setDepthAttachmentFormat(findDepthFormat());                // Depth buffer format
+        pipelineInfo.setPNext(&amp;renderingInfo);
+
+        // Create the final graphics pipeline
+        pbrPipeline = device.createGraphicsPipeline(nullptr, pipelineInfo);
+
+        return true;
+    } catch (const std::exception&amp; e) {
+        std::cerr &lt;&lt; &quot;Error creating PBR pipeline: &quot; &lt;&lt; e.what() &lt;&lt; std::endl;
+        return false;
+    }
+}</code></pre></div>
+<p class="bi" data-id="b126"><span class="src" lang="en">The pipeline creation represents the culmination of all our configuration work, where Vulkan validates the entire pipeline specification and compiles it into an optimized form suitable for GPU execution. The dynamic rendering configuration replaces the traditional render pass system with a more flexible approach that allows render targets to be specified at command recording time rather than pipeline creation time.</span><span class="tgt" lang="zh-CN">管线创建是我们所有配置工作的成果：Vulkan 验证整条管线的规格，并把它编译成适合 GPU 执行的优化形式。动态渲染配置取代了传统的渲染通道系统，采用更灵活的方式——渲染目标可以在命令录制时指定，而不是在管线创建时。</span></p>
+<p class="bi" data-id="b127"><span class="src" lang="en">This flexibility proves particularly valuable for applications that need to render to different targets (like shadow maps, reflection textures, or post-processing buffers) using the same pipeline. The format specifications ensure that the pipeline generates output compatible with our target render surfaces.</span><span class="tgt" lang="zh-CN">这种灵活性对需要用同一条管线渲染到不同目标（比如阴影贴图、反射纹理或后处理缓冲区）的应用特别有价值。格式规格保证管线生成的输出与我们的目标渲染表面兼容。</span></p>
+<p class="bi" data-id="b128"><span class="src" lang="en">The exception handling provides essential feedback during development, as pipeline creation failures can result from subtle configuration mismatches or resource compatibility issues that are difficult to debug without proper error reporting.</span><span class="tgt" lang="zh-CN">异常处理在开发过程中提供必要的反馈：管线创建失败可能源于微妙的配置不匹配或资源兼容性问题，如果没有恰当的错误报告，这些问题很难调试。</span></p>
+<p class="bi" data-id="b129"><span class="src" lang="en">This function creates a new pipeline for our PBR shader, including support for push constants. We’ll also need to update our uniform buffer to include light information:</span><span class="tgt" lang="zh-CN">这个函数为我们的 PBR 着色器创建一条新管线，包括对推送常量的支持。我们还需要更新统一缓冲区以加入光照信息：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Update uniform buffer
+void Renderer::updateUniformBuffer(uint32_t currentFrame, Entity* entity, CameraComponent* camera) {
+    // Get the transform component from the entity
+    auto transform = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+    if (!transform) {
+        std::cerr &lt;&lt; &quot;Entity does not have a transform component&quot; &lt;&lt; std::endl;
+        return;
+    }
+
+    // Create the uniform buffer object
+    UniformBufferObject ubo{};
+
+    // Set the model matrix from the entity&#x27;s transform
+    ubo.model = transform-&gt;GetModelMatrix();
+
+    // Set the view and projection matrices from the camera
+    if (camera) {
+        ubo.view = camera-&gt;GetViewMatrix();
+        ubo.proj = camera-&gt;GetProjectionMatrix();
+    } else {
+        // Default view and projection matrices if no camera is provided
+        ubo.view = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+        ubo.proj = glm::perspective(glm::radians(45.0f), swapChainExtent.width / (float)swapChainExtent.height, 0.1f, 100.0f);
+        ubo.proj[1][1] *= -1; // Flip Y coordinate for Vulkan
+    }
+
+    // Set up lights
+    // Light 1: White light from above
+    ubo.lightPositions[0] = glm::vec4(0.0f, 5.0f, 5.0f, 1.0f);
+    ubo.lightColors[0] = glm::vec4(300.0f, 300.0f, 300.0f, 1.0f);
+
+    // Light 2: Blue light from the left
+    ubo.lightPositions[1] = glm::vec4(-5.0f, 0.0f, 0.0f, 1.0f);
+    ubo.lightColors[1] = glm::vec4(0.0f, 0.0f, 300.0f, 1.0f);
+
+    // Light 3: Red light from the right
+    ubo.lightPositions[2] = glm::vec4(5.0f, 0.0f, 0.0f, 1.0f);
+    ubo.lightColors[2] = glm::vec4(300.0f, 0.0f, 0.0f, 1.0f);
+
+    // Light 4: Green light from behind
+    ubo.lightPositions[3] = glm::vec4(0.0f, -5.0f, 0.0f, 1.0f);
+    ubo.lightColors[3] = glm::vec4(0.0f, 300.0f, 0.0f, 1.0f);
+
+    // Set camera position for view-dependent effects
+    ubo.camPos = glm::vec4(camera ? camera-&gt;GetPosition() : glm::vec3(2.0f, 2.0f, 2.0f), 1.0f);
+
+    // Set PBR parameters
+    ubo.exposure = 4.5f;
+    ubo.gamma = 2.2f;
+    ubo.prefilteredCubeMipLevels = 1.0f;
+    ubo.scaleIBLAmbient = 1.0f;
+
+    // Copy the uniform buffer object to the device memory using vk::raii
+    // With vk::raii, we can use the mapped memory directly
+    memcpy(uniformBuffers[currentFrame].mapped, &amp;ubo, sizeof(ubo));
+}</code></pre></div>
+<p class="bi" data-id="b131"><span class="src" lang="en">Finally, we need to add support for pushing material properties to the shader:</span><span class="tgt" lang="zh-CN">最后，我们需要添加把材质属性推送给着色器的支持：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Push material properties to shader
+void Renderer::pushMaterialProperties(vk::CommandBuffer commandBuffer, const Model* model, uint32_t materialIndex) {
+    // Get material from the model
+    const Material&amp; material = model-&gt;materials[materialIndex];
+
+    // Define push constants
+    PushConstantBlock pushConstants{};
+    pushConstants.baseColorFactor = material.baseColorFactor;
+    pushConstants.metallicFactor = material.metallicFactor;
+    pushConstants.roughnessFactor = material.roughnessFactor;
+    pushConstants.baseColorTextureSet = material.baseColorTextureIndex;
+    pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex;
+    pushConstants.normalTextureSet = material.normalTextureIndex;
+    pushConstants.occlusionTextureSet = material.occlusionTextureIndex;
+    pushConstants.emissiveTextureSet = material.emissiveTextureIndex;
+    pushConstants.alphaMask = material.alphaMode == AlphaMode::MASK ? 1.0f : 0.0f;
+    pushConstants.alphaMaskCutoff = material.alphaCutoff;
+
+    // Push constants to shader using vk::raii
+    commandBuffer.pushConstants(
+        *pbrPipelineLayout,
+        vk::ShaderStageFlagBits::eFragment,
+        0,
+        sizeof(PushConstantBlock),
+        &amp;pushConstants
+    );
+}</code></pre></div>
+<p class="bi" data-id="b133"><span class="src" lang="en">In the next section, we’ll integrate our lighting implementation with the rest of the Vulkan rendering pipeline.</span><span class="tgt" lang="zh-CN">在下一节中，我们将把光照实现与 Vulkan 渲染管线的其余部分集成在一起。</span></p>
+<p class="bi" data-id="b134"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/03_push_constants.html" target="_blank" rel="noopener">Previous: Push Constants</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/05_vulkan_integration.html" target="_blank" rel="noopener">Next: Vulkan Integration</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/03_push_constants.html" target="_blank" rel="noopener">上一页：推送常量</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/05_vulkan_integration.html" target="_blank" rel="noopener">下一页：Vulkan 集成</a></span></p>
+<section><h2 class="bi" id="glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></h2>
+<table class="glossary"><thead><tr><th lang="en">English</th><th lang="zh-CN">中文</th></tr></thead><tbody>
+<tr><td lang="en">aliasing artifact</td><td lang="zh-CN">走样伪影</td></tr>
+<tr><td lang="en">alignment</td><td lang="zh-CN">对齐</td></tr>
+<tr><td lang="en">alpha blending</td><td lang="zh-CN">alpha 混合</td></tr>
+<tr><td lang="en">alpha channel</td><td lang="zh-CN">alpha 通道</td></tr>
+<tr><td lang="en">ambient occlusion</td><td lang="zh-CN">环境光遮蔽</td></tr>
+<tr><td lang="en">annotation</td><td lang="zh-CN">注解</td></tr>
+<tr><td lang="en">anti-aliasing</td><td lang="zh-CN">抗锯齿</td></tr>
+<tr><td lang="en">AO</td><td lang="zh-CN">环境光遮蔽</td></tr>
+<tr><td lang="en">asset pipeline</td><td lang="zh-CN">资产管线</td></tr>
+<tr><td lang="en">attribute description</td><td lang="zh-CN">属性描述</td></tr>
+<tr><td lang="en">authoring tool</td><td lang="zh-CN">制作工具</td></tr>
+<tr><td lang="en">back-face culling</td><td lang="zh-CN">背面剔除</td></tr>
+<tr><td lang="en">base color</td><td lang="zh-CN">基础颜色</td></tr>
+<tr><td lang="en">bias</td><td lang="zh-CN">偏置</td></tr>
+<tr><td lang="en">bindings</td><td lang="zh-CN">绑定</td></tr>
+<tr><td lang="en">bitangent</td><td lang="zh-CN">副切线</td></tr>
+<tr><td lang="en">Blinn-Phong</td><td lang="zh-CN">保留英文</td></tr>
+<tr><td lang="en">BRDF</td><td lang="zh-CN">双向反射分布函数</td></tr>
+<tr><td lang="en">buffer</td><td lang="zh-CN">缓冲区</td></tr>
+<tr><td lang="en">camera space</td><td lang="zh-CN">相机空间</td></tr>
+<tr><td lang="en">clip space</td><td lang="zh-CN">裁剪空间</td></tr>
+<tr><td lang="en">color attachment</td><td lang="zh-CN">颜色附件</td></tr>
+<tr><td lang="en">color blend state</td><td lang="zh-CN">颜色混合状态</td></tr>
+<tr><td lang="en">color blending</td><td lang="zh-CN">颜色混合</td></tr>
+<tr><td lang="en">compositing</td><td lang="zh-CN">合成</td></tr>
+<tr><td lang="en">conductor</td><td lang="zh-CN">导体</td></tr>
+<tr><td lang="en">Cook-Torrance</td><td lang="zh-CN">保留英文</td></tr>
+<tr><td lang="en">culling</td><td lang="zh-CN">剔除</td></tr>
+<tr><td lang="en">degenerate triangle</td><td lang="zh-CN">退化三角形</td></tr>
+<tr><td lang="en">depth bias</td><td lang="zh-CN">深度偏移</td></tr>
+<tr><td lang="en">depth buffer</td><td lang="zh-CN">深度缓冲区</td></tr>
+<tr><td lang="en">depth testing</td><td lang="zh-CN">深度测试</td></tr>
+<tr><td lang="en">descriptor</td><td lang="zh-CN">描述符</td></tr>
+<tr><td lang="en">descriptor set</td><td lang="zh-CN">描述符集</td></tr>
+<tr><td lang="en">descriptor set layout</td><td lang="zh-CN">描述符集布局</td></tr>
+<tr><td lang="en">dielectric</td><td lang="zh-CN">电介质</td></tr>
+<tr><td lang="en">diffuse</td><td lang="zh-CN">漫反射</td></tr>
+<tr><td lang="en">draw call</td><td lang="zh-CN">绘制调用</td></tr>
+<tr><td lang="en">driver</td><td lang="zh-CN">驱动</td></tr>
+<tr><td lang="en">dynamic range</td><td lang="zh-CN">动态范围</td></tr>
+<tr><td lang="en">dynamic rendering</td><td lang="zh-CN">动态渲染</td></tr>
+<tr><td lang="en">dynamic state</td><td lang="zh-CN">动态状态</td></tr>
+<tr><td lang="en">emissive</td><td lang="zh-CN">自发光</td></tr>
+<tr><td lang="en">energy conservation</td><td lang="zh-CN">能量守恒</td></tr>
+<tr><td lang="en">exposure</td><td lang="zh-CN">曝光</td></tr>
+<tr><td lang="en">face culling</td><td lang="zh-CN">面剔除</td></tr>
+<tr><td lang="en">flat shading</td><td lang="zh-CN">平面着色</td></tr>
+<tr><td lang="en">forward rendering</td><td lang="zh-CN">前向渲染</td></tr>
+<tr><td lang="en">fragment</td><td lang="zh-CN">片元</td></tr>
+<tr><td lang="en">fragment shader</td><td lang="zh-CN">片元着色器</td></tr>
+<tr><td lang="en">framebuffer</td><td lang="zh-CN">帧缓冲区</td></tr>
+<tr><td lang="en">Fresnel</td><td lang="zh-CN">菲涅耳</td></tr>
+<tr><td lang="en">Fresnel effect</td><td lang="zh-CN">菲涅耳效应</td></tr>
+<tr><td lang="en">gamma correction</td><td lang="zh-CN">伽马校正</td></tr>
+<tr><td lang="en">GGX distribution</td><td lang="zh-CN">GGX 分布</td></tr>
+<tr><td lang="en">glTF</td><td lang="zh-CN">保留英文</td></tr>
+<tr><td lang="en">graphics pipeline</td><td lang="zh-CN">图形管线</td></tr>
+<tr><td lang="en">grazing angle</td><td lang="zh-CN">掠射角</td></tr>
+<tr><td lang="en">handedness</td><td lang="zh-CN">手性</td></tr>
+<tr><td lang="en">HDR</td><td lang="zh-CN">高动态范围</td></tr>
+<tr><td lang="en">helper function</td><td lang="zh-CN">辅助函数</td></tr>
+<tr><td lang="en">IBL</td><td lang="zh-CN">基于图像的光照（IBL）</td></tr>
+<tr><td lang="en">index buffer</td><td lang="zh-CN">索引缓冲区</td></tr>
+<tr><td lang="en">input assembly</td><td lang="zh-CN">输入装配</td></tr>
+<tr><td lang="en">interoperability</td><td lang="zh-CN">互操作性</td></tr>
+<tr><td lang="en">interpolation</td><td lang="zh-CN">插值</td></tr>
+<tr><td lang="en">light volume</td><td lang="zh-CN">光照体积</td></tr>
+<tr><td lang="en">memory hierarchy</td><td lang="zh-CN">内存层次结构</td></tr>
+<tr><td lang="en">metallic-roughness workflow</td><td lang="zh-CN">金属度-粗糙度工作流</td></tr>
+<tr><td lang="en">metalness</td><td lang="zh-CN">金属度</td></tr>
+<tr><td lang="en">microfacet theory</td><td lang="zh-CN">微表面理论</td></tr>
+<tr><td lang="en">middle gray</td><td lang="zh-CN">中间灰</td></tr>
+<tr><td lang="en">model space</td><td lang="zh-CN">模型空间</td></tr>
+<tr><td lang="en">MSAA</td><td lang="zh-CN">多重采样抗锯齿</td></tr>
+<tr><td lang="en">multi-pass rendering</td><td lang="zh-CN">多通道渲染</td></tr>
+<tr><td lang="en">multisampling</td><td lang="zh-CN">多重采样</td></tr>
+<tr><td lang="en">non-linear</td><td lang="zh-CN">非线性</td></tr>
+<tr><td lang="en">normal distribution function</td><td lang="zh-CN">法线分布函数</td></tr>
+<tr><td lang="en">normal incidence</td><td lang="zh-CN">垂直入射</td></tr>
+<tr><td lang="en">normal map</td><td lang="zh-CN">法线贴图</td></tr>
+<tr><td lang="en">normal mapping</td><td lang="zh-CN">法线贴图</td></tr>
+<tr><td lang="en">normal matrix</td><td lang="zh-CN">法线矩阵</td></tr>
+<tr><td lang="en">normalized device coordinate</td><td lang="zh-CN">归一化设备坐标</td></tr>
+<tr><td lang="en">numerical stability</td><td lang="zh-CN">数值稳定性</td></tr>
+<tr><td lang="en">PBR</td><td lang="zh-CN">基于物理的渲染</td></tr>
+<tr><td lang="en">per-sample shading</td><td lang="zh-CN">逐样本着色</td></tr>
+<tr><td lang="en">pipeline layout</td><td lang="zh-CN">管线布局</td></tr>
+<tr><td lang="en">pipeline stage</td><td lang="zh-CN">管线阶段</td></tr>
+<tr><td lang="en">pipeline state object</td><td lang="zh-CN">管线状态对象</td></tr>
+<tr><td lang="en">polygon offset</td><td lang="zh-CN">多边形偏移</td></tr>
+<tr><td lang="en">post-processing</td><td lang="zh-CN">后处理</td></tr>
+<tr><td lang="en">presentation</td><td lang="zh-CN">呈现</td></tr>
+<tr><td lang="en">primitive restart</td><td lang="zh-CN">图元重启</td></tr>
+<tr><td lang="en">primitive topology</td><td lang="zh-CN">图元拓扑</td></tr>
+<tr><td lang="en">push constant</td><td lang="zh-CN">推送常量</td></tr>
+<tr><td lang="en">rasterization</td><td lang="zh-CN">光栅化</td></tr>
+<tr><td lang="en">reflection</td><td lang="zh-CN">反射</td></tr>
+<tr><td lang="en">render pass</td><td lang="zh-CN">渲染通道</td></tr>
+<tr><td lang="en">render target</td><td lang="zh-CN">渲染目标</td></tr>
+<tr><td lang="en">rendering pipeline</td><td lang="zh-CN">渲染管线</td></tr>
+<tr><td lang="en">roughness</td><td lang="zh-CN">粗糙度</td></tr>
+<tr><td lang="en">sample shading</td><td lang="zh-CN">样本着色</td></tr>
+<tr><td lang="en">sampler</td><td lang="zh-CN">采样器</td></tr>
+<tr><td lang="en">sampling</td><td lang="zh-CN">采样</td></tr>
+<tr><td lang="en">scissor</td><td lang="zh-CN">裁剪矩形</td></tr>
+<tr><td lang="en">screen coordinates</td><td lang="zh-CN">屏幕坐标</td></tr>
+<tr><td lang="en">self-shadowing</td><td lang="zh-CN">自阴影</td></tr>
+<tr><td lang="en">separation of concerns</td><td lang="zh-CN">关注点分离</td></tr>
+<tr><td lang="en">shader core</td><td lang="zh-CN">着色器核心</td></tr>
+<tr><td lang="en">shader module</td><td lang="zh-CN">着色器模块</td></tr>
+<tr><td lang="en">shader stage</td><td lang="zh-CN">着色器阶段</td></tr>
+<tr><td lang="en">shadow map</td><td lang="zh-CN">阴影贴图</td></tr>
+<tr><td lang="en">shadow mapping</td><td lang="zh-CN">阴影贴图</td></tr>
+<tr><td lang="en">Slang</td><td lang="zh-CN">保留英文（一种着色语言）</td></tr>
+<tr><td lang="en">standardization</td><td lang="zh-CN">标准化</td></tr>
+<tr><td lang="en">stencil</td><td lang="zh-CN">模板（深度 / 模板）</td></tr>
+<tr><td lang="en">stencil testing</td><td lang="zh-CN">模板测试</td></tr>
+<tr><td lang="en">stereo rendering</td><td lang="zh-CN">立体渲染（stereo rendering）</td></tr>
+<tr><td lang="en">stride</td><td lang="zh-CN">步长</td></tr>
+<tr><td lang="en">tangent space</td><td lang="zh-CN">切线空间</td></tr>
+<tr><td lang="en">texture coordinates</td><td lang="zh-CN">纹理坐标</td></tr>
+<tr><td lang="en">texture sampling</td><td lang="zh-CN">纹理采样</td></tr>
+<tr><td lang="en">tone mapper</td><td lang="zh-CN">色调映射器</td></tr>
+<tr><td lang="en">tone mapping</td><td lang="zh-CN">色调映射</td></tr>
+<tr><td lang="en">topology</td><td lang="zh-CN">拓扑</td></tr>
+<tr><td lang="en">triangle list</td><td lang="zh-CN">三角形列表</td></tr>
+<tr><td lang="en">triangle strip</td><td lang="zh-CN">三角形带</td></tr>
+<tr><td lang="en">UBO</td><td lang="zh-CN">统一缓冲区对象</td></tr>
+<tr><td lang="en">uniform buffer</td><td lang="zh-CN">统一缓冲区</td></tr>
+<tr><td lang="en">vertex attribute</td><td lang="zh-CN">顶点属性</td></tr>
+<tr><td lang="en">vertex buffer</td><td lang="zh-CN">顶点缓冲区</td></tr>
+<tr><td lang="en">vertex shader</td><td lang="zh-CN">顶点着色器</td></tr>
+<tr><td lang="en">viewer</td><td lang="zh-CN">查看器</td></tr>
+<tr><td lang="en">viewport</td><td lang="zh-CN">视口</td></tr>
+<tr><td lang="en">visual fidelity</td><td lang="zh-CN">视觉保真度</td></tr>
+<tr><td lang="en">winding order</td><td lang="zh-CN">环绕顺序</td></tr>
+<tr><td lang="en">wireframe</td><td lang="zh-CN">线框</td></tr>
+<tr><td lang="en">wireframe rendering</td><td lang="zh-CN">线框渲染</td></tr>
+<tr><td lang="en">world space</td><td lang="zh-CN">世界空间</td></tr>
+</tbody></table></section>
+    </article>
+<footer class="footer"><p lang="en">Original © Holochip Corporation, licensed under <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a>. Source: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html</a>. The Chinese translation is a derivative work published under the same license; translator’s notes are marked as such and are not part of the original. Generated on 2026-12-06. Source revision: latest.</p><p lang="zh-CN">原文 © Holochip Corporation，遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；原文地址：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/04_lighting_implementation.html</a>。中文译文为原作的衍生作品，同样遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；标注“译注”的内容为译者补充，不属于原文。生成日期 2026-12-06。来源版本：latest。</p></footer>
+  </main>
+</div>
+<button type="button" id="top-btn" title="Back to top / 回到顶部" aria-label="Back to top"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+
+<button type="button" id="speak-btn" aria-pressed="false" title="Read the selected text aloud / 朗读选中内容"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span class="idle"><span class="src" lang="en">Listen</span><span class="tgt" lang="zh-CN">朗读</span></span><span class="busy"><span class="src" lang="en">Stop</span><span class="tgt" lang="zh-CN">停止</span></span><span class="miss" role="status"></span>
+</button>
+
+<script>
+/*
+Behaviour of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+State: <html data-lang="src|tgt|both"> decides what is visible (see style.css). On top of that a block
+(a `.bi` element) shows its other language while it is "pinned" (clicked) or "revealed" (touched by the
+text selection). The three placeholders are filled by build.py before the script is inlined.
+*/
+(function () {
+  'use strict';
+
+  const LANGS = {"src": "en", "tgt": "zh-CN"};            // { src: 'en', tgt: 'zh-CN' }: language tags of the two sides
+  const UI = {"src": {"no_voice": "No {lang} voice", "install_voice": "Install a voice for that language in the system settings, then restart the browser (Windows: Settings → Time & language → Speech → Add voices)", "names": {"en": "English", "zh": "Chinese"}}, "tgt": {"no_voice": "没有可用的{lang}语音", "install_voice": "请在系统设置中安装该语言的语音，然后重启浏览器（Windows：设置 → 时间和语言 → 语音 → 添加语音）", "names": {"en": "英文", "zh": "中文"}}};                  // strings that depend on the language being read
+  const KEYS = { lang: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang', theme: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme', hint: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'hint' };
+  const root = document.documentElement;
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const read = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+  const write = (key, value) => {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* storage blocked: the choice just does not persist */ }
+  };
+
+  /* ---------- click / selection -> counterpart ---------- */
+  let lang = root.getAttribute('data-lang');
+  const article = document.getElementById('article');
+  const blocks = Array.from(article.querySelectorAll('.bi'));
+  const pinned = new Set();   // opened by clicking the paragraph; stays until clicked again
+  let revealed = [];          // touched by the current text selection; goes away with it
+
+  // The spans of one language inside a block: direct children for paragraphs and
+  // list items, one per cell for table rows, the caption for figures.
+  const partsOf = (el, cls) => {
+    const own = el.querySelectorAll(':scope > ' + cls);
+    return own.length ? own : el.querySelectorAll(cls);
+  };
+  const other = () => '.' + (lang === 'src' ? 'tgt' : 'src');
+
+  // The language being read comes first in each block, so a revealed
+  // counterpart always shows up below the text it belongs to.
+  let tgtFirst = false;
+  function orderBlocks(tgtWanted) {
+    if (tgtWanted === tgtFirst) return;
+    tgtFirst = tgtWanted;
+    for (const el of blocks) {
+      for (const src of partsOf(el, '.src')) {
+        const box = src.parentElement;
+        if (tgtWanted) box.appendChild(src); else box.insertBefore(src, box.firstChild);
+      }
+    }
+  }
+
+  // A block shows its counterpart while it is pinned or touched by the selection.
+  function render() {
+    const shown = new Set(pinned);
+    for (const el of revealed) shown.add(el);
+    for (const el of blocks) {
+      if (shown.has(el)) { el.classList.add('reveal'); el.dataset.reveal = lang === 'src' ? 'tgt' : 'src'; }
+      else if (el.classList.contains('reveal')) { el.classList.remove('reveal'); el.removeAttribute('data-reveal'); }
+    }
+  }
+
+  const scrollIntoView = (el) => {
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
+  /* Clicking a paragraph toggles its translation. */
+  let lastPin = null;  // the paragraph the latest click opened, so a double-click can take it back
+  function onArticleClick(e) {
+    if (lang === 'both') return;
+    const el = e.target.closest('.bi');
+    if (!el || el.classList.contains('byline')) return;
+    if (e.target.closest('a, button')) return;                  // links and buttons keep their own behaviour
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;                        // that was a drag-select, not a click
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) return;
+    if (Array.from(partsOf(el, other())).some((part) => part.contains(e.target))) return;  // never close it from inside itself
+    lastPin = null;
+    if (pinned.has(el) || revealed.includes(el)) {
+      pinned.delete(el);
+      revealed = revealed.filter((x) => x !== el);
+      render();
+    } else {
+      pinned.add(el);
+      lastPin = el;
+      render();
+      scrollIntoView(el);
+    }
+  }
+  article.addEventListener('click', onArticleClick);
+
+  // A double-click is the user selecting a word, not opening a paragraph: take
+  // back what its first click opened and leave the paragraph to the selection.
+  article.addEventListener('dblclick', (e) => {
+    if (lastPin && e.target.closest('.bi') === lastPin) {
+      pinned.delete(lastPin);
+      lastPin = null;
+      updateReveal();
+    }
+  });
+
+  /* Selecting text reveals every paragraph the selection touches. */
+  function updateReveal() {
+    if (lang === 'both') return;
+    const sel = window.getSelection();
+    const keep = '.' + lang;  // the language being read; the other one is revealed
+    // True when the caret / selection starts inside an already shown translation
+    // (not in the paragraph that was read): that translation must stay visible.
+    const startsInTranslation = (el) => el.contains(sel.anchorNode) && !Array.from(partsOf(el, keep)).some((part) => part.contains(sel.anchorNode));
+    const next = [];
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      for (const el of blocks) {
+        const touched = Array.from(partsOf(el, keep)).some((part) => range.intersectsNode(part));
+        if (touched || (revealed.includes(el) && startsInTranslation(el))) next.push(el);
+      }
+    } else if (sel) {
+      for (const el of revealed) if (startsInTranslation(el)) next.push(el);
+    }
+    const before = new Set(revealed);
+    revealed = next;
+    render();
+    scrollIntoView(next.find((el) => !before.has(el) && !pinned.has(el)));
+  }
+
+  // While a pointer is held down the user may still be dragging out a selection;
+  // inserting paragraphs then would move the text under the cursor. The press
+  // position tells a click apart from such a drag.
+  let dragging = false, timer = 0, press = null;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => { updateReveal(); updateSpeakButton(); }, 140); };
+  document.addEventListener('selectionchange', () => { if (!dragging) schedule(); });
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) { dragging = true; press = { x: e.clientX, y: e.clientY }; }
+  }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, () => {
+      if (!dragging) return;
+      dragging = false;
+      schedule();
+      setTimeout(() => { press = null; }, 0);  // the click event has fired by now
+    }, true);
+  }
+  window.addEventListener('blur', () => { if (dragging) { dragging = false; schedule(); } });
+
+  /* ---------- read the selected text aloud ---------- */
+  // Uses the speech engine built into the browser (Web Speech API): nothing is
+  // sent anywhere and it works offline with the voices installed on the system.
+  const synth = window.speechSynthesis;
+  const speakBtn = document.getElementById('speak-btn');
+  const canSpeak = !!(synth && window.SpeechSynthesisUtterance && speakBtn);
+  let speaking = false, speechSession = 0, spokenText = '';
+  if (canSpeak) synth.getVoices();  // makes the browser load its voice list
+  const selectionInArticle = () => {
+    const sel = window.getSelection();
+    return !!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(article);
+  };
+
+  // Selection.toString() also returns the hidden counterpart of every paragraph,
+  // so collect the rendered text node by node instead, one entry per language: a
+  // selection can span both in bilingual mode, and each is read with its own voice.
+  function selectedSegments() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return [];
+    const range = sel.getRangeAt(0);
+    const rendered = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length > 0);
+    const top = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(top.nodeType === 1 ? top : top.parentNode, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (range.intersectsNode(node) && rendered(node.parentElement) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    });
+    const segments = [];
+    let current = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const piece = node.nodeValue.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.nodeValue.length);
+      if (!piece) continue;
+      const el = node.parentElement;
+      const group = el.closest('[lang]') || el.closest('p, li, h1, h2, h3, h4, h5, h6, pre, td, th, figcaption');
+      if (!current || group !== current.el) {
+        current = { el: group, lang: el.closest('pre') ? LANGS.src : (group && group.lang) || root.lang || LANGS.src, text: '' };
+        segments.push(current);
+      }
+      current.text += piece;
+    }
+    return segments.map((s) => ({ lang: s.lang, text: s.text.replace(/\s+/g, ' ').trim() })).filter((s) => s.text);
+  }
+
+  // Browsers can cut off one long utterance, so the text goes in sentence by sentence.
+  function sentences(text) {
+    const out = [];
+    let buf = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i], next = text[i + 1];
+      buf += ch;
+      const end = '。！？!?'.includes(ch) || ((ch === '.' || ch === ';' || ch === '；') && (next === undefined || /\s/.test(next)));
+      if (end || buf.length >= 200) { buf = buf.trim(); if (buf) out.push(buf); buf = ''; }
+    }
+    buf = buf.trim();
+    if (buf) out.push(buf);
+    return out;
+  }
+
+  // Offline voices first: they keep working without a network. Then the system
+  // default, Microsoft's online "natural" voices (Edge), and US English.
+  function pickVoice(langCode) {
+    const norm = (l) => String(l || '').toLowerCase().replace('_', '-');
+    const want = norm(langCode), base = want.split('-')[0];
+    const voices = synth.getVoices();
+    const exact = voices.filter((v) => norm(v.lang) === want);
+    const pool = exact.length ? exact : voices.filter((v) => norm(v.lang).split('-')[0] === base);
+    const score = (v) => (v.localService ? 0 : 4) + (v.default ? 0 : 1) + (/natural/i.test(v.name) ? 0 : 2) + (base === 'en' && norm(v.lang) !== 'en-us' ? 1 : 0);
+    return pool.sort((a, b) => score(a) - score(b))[0] || null;
+  }
+
+  // A system often lacks a voice for one of the two languages (a Chinese Windows
+  // usually has no English voice). Reading it with the wrong voice sounds wrong,
+  // so the button says what is missing instead.
+  const SPEAK_TITLE = speakBtn ? speakBtn.title : '';
+  let missTimer = 0;
+  function missingVoice(langCode) {
+    const strings = UI[lang === 'tgt' ? 'tgt' : 'src'];
+    const name = strings.names[langCode.toLowerCase().split('-')[0]] || langCode;
+    speakBtn.querySelector('.miss').textContent = strings.no_voice.replace('{lang}', name);
+    speakBtn.title = strings.install_voice;
+    speakBtn.classList.add('missing');
+    clearTimeout(missTimer);
+    missTimer = setTimeout(() => { speakBtn.classList.remove('missing'); speakBtn.title = SPEAK_TITLE; }, 3200);
+  }
+
+  function speak(segments) {
+    if (!canSpeak) return;
+    const voices = synth.getVoices();
+    const queue = [], reading = [];
+    let missing = '';
+    for (const seg of segments) {
+      const voice = pickVoice(seg.lang);
+      // an empty voice list may still fill in later: let the engine pick by language then
+      if (!voice && voices.length) { missing = seg.lang; continue; }
+      reading.push(seg);
+      for (const text of sentences(seg.text)) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = seg.lang;
+        if (voice) u.voice = voice;
+        queue.push(u);
+      }
+    }
+    if (!queue.length) { if (missing) missingVoice(missing); return; }
+    const session = ++speechSession;   // whatever was queued before belongs to an earlier run now
+    synth.cancel();
+    let started = false;
+    const idle = () => { if (session === speechSession && !synth.speaking && !synth.pending) stopSpeaking(); };
+    queue[0].onstart = () => { started = true; };
+    for (const u of queue) u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') setTimeout(idle, 0); };
+    queue[queue.length - 1].onend = () => { if (session === speechSession) stopSpeaking(); };
+    spokenText = reading.map((s) => s.text).join('\n');
+    speaking = true;
+    speakBtn.classList.add('speaking');
+    speakBtn.setAttribute('aria-pressed', 'true');
+    if (missing) missingVoice(missing);
+    // Chrome drops a speak() that follows cancel() too closely
+    setTimeout(() => {
+      if (session !== speechSession) return;
+      for (const u of queue) synth.speak(u);
+      // an engine that cannot use the voice reports nothing at all: do not stay "speaking" forever
+      setTimeout(() => {
+        if (session !== speechSession || started || synth.speaking || synth.pending) return;
+        stopSpeaking();
+        missingVoice(reading[0].lang);
+      }, 4000);
+    }, 60);
+  }
+
+  function stopSpeaking() {
+    if (!canSpeak) return;
+    speechSession++;
+    synth.cancel();
+    speaking = false;
+    spokenText = '';
+    speakBtn.classList.remove('speaking');
+    speakBtn.setAttribute('aria-pressed', 'false');
+    updateSpeakButton();
+  }
+
+  // The button sits by the end of the selection while there is one (it follows
+  // on scroll and comes back when the selection is scrolled into view again),
+  // and stays within reach while something is being read.
+  function updateSpeakButton() {
+    if (!canSpeak) return;
+    const has = selectionInArticle();
+    if (speaking && has && selectedSegments().map((s) => s.text).join('\n') !== spokenText) stopSpeaking();  // the user moved on to another selection
+    if (!has && !speaking) { speakBtn.classList.remove('show'); return; }
+    speakBtn.classList.add('show');
+    if (has) placeSpeakButton();
+  }
+
+  function placeSpeakButton() {
+    if (!canSpeak) return;
+    const rects = Array.from(window.getSelection().getRangeAt(0).getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const visible = rects.filter((r) => r.bottom > 60 && r.top < vh);
+    if (!visible.length) { if (!speaking) speakBtn.classList.remove('show'); return; }   // scrolled away from the selection
+    speakBtn.classList.add('show');                      // and back in view again
+    const end = visible[visible.length - 1], start = visible[0];
+    const bw = speakBtn.offsetWidth, bh = speakBtn.offsetHeight;
+    // the translation of the selected paragraph (if shown) sits right below it: keep off it
+    const anchor = window.getSelection().anchorNode;
+    const boxBelow = !!(anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement).closest('.bi.reveal'));
+    let left, top;
+    if (end.right + 8 + bw <= vw - 8) {                 // beside the end of the selection
+      left = end.right + 8; top = end.top + end.height / 2 - bh / 2;
+    } else if (end.bottom + 8 + bh <= vh - 8 && !(boxBelow && start.top - 8 - bh >= 66)) {   // below it
+      left = end.right - bw; top = end.bottom + 8;
+    } else {                                            // above where it starts
+      left = start.left; top = start.top - 8 - bh;
+    }
+    left = Math.max(8, Math.min(left, vw - bw - 8));
+    top = Math.max(66, Math.min(top, vh - bh - 8));     // clear of the top bar
+    speakBtn.style.left = Math.round(left) + 'px';
+    speakBtn.style.top = Math.round(top) + 'px';
+  }
+
+  if (canSpeak) {
+    // Pressing the button must not replace the selection with a caret
+    speakBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    speakBtn.addEventListener('click', () => {
+      if (speaking) { stopSpeaking(); return; }
+      const segments = selectedSegments();
+      if (segments.length) speak(segments);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && speaking) stopSpeaking(); });
+  }
+
+  /* ---------- language ---------- */
+  const langButtons = Array.from(document.querySelectorAll('[data-set-lang]'));
+  const hint = document.getElementById('hint');
+
+  function updateHint() {
+    if (hint) hint.classList.toggle('show', lang !== 'both' && read(KEYS.hint) !== '1');
+  }
+
+  function applyLang(next, persist) {
+    lang = next;
+    root.setAttribute('data-lang', next);
+    root.setAttribute('lang', next === 'tgt' ? LANGS.tgt : LANGS.src);
+    for (const b of langButtons) {
+      const on = b.getAttribute('data-set-lang') === next;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    orderBlocks(next === 'tgt');
+    revealed = [];   // the selection is gone after the switch; clicked-open paragraphs stay open
+    stopSpeaking();
+    render();
+    updateHint();
+    if (persist) write(KEYS.lang, next === 'src' ? null : next);
+  }
+
+  for (const b of langButtons) b.addEventListener('click', () => applyLang(b.getAttribute('data-set-lang'), true));
+  document.getElementById('hint-close').addEventListener('click', () => { write(KEYS.hint, '1'); updateHint(); });
+
+  /* ---------- theme ---------- */
+  const themeBtn = document.getElementById('theme-btn');
+  const NEXT_THEME = { auto: 'light', light: 'dark', dark: 'auto' };
+  function applyTheme(mode, persist) {
+    if (mode === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode);
+    themeBtn.dataset.mode = mode;
+    if (persist) write(KEYS.theme, mode === 'auto' ? null : mode);
+  }
+  themeBtn.addEventListener('click', () => applyTheme(NEXT_THEME[themeBtn.dataset.mode] || 'light', true));
+
+  /* ---------- table of contents ---------- */
+  const toc = document.getElementById('toc');
+  const tocToggle = document.getElementById('toc-toggle');
+  const hasToc = !!(toc && tocToggle);      // a short page has no table of contents
+  function setToc(open) {
+    document.body.classList.toggle('toc-open', open);
+    tocToggle.setAttribute('aria-expanded', String(open));
+  }
+  if (hasToc) {
+    tocToggle.addEventListener('click', () => setToc(!document.body.classList.contains('toc-open')));
+    toc.addEventListener('click', (e) => { if (e.target.closest('a')) setToc(false); });
+  }
+
+  const headings = Array.from(article.querySelectorAll('h2[id], h3[id], h4[id]'));
+  const tocLinks = Array.from(toc ? toc.querySelectorAll('.toc-link') : []);
+  const topBtn = document.getElementById('top-btn');
+  let spyQueued = false;
+  function onScroll() {
+    spyQueued = false;
+    let current = '';
+    for (const h of headings) {
+      if (h.getBoundingClientRect().top - 110 > 0) break;
+      current = h.id;
+    }
+    for (const a of tocLinks) a.classList.toggle('on', a.getAttribute('href') === '#' + current);
+    topBtn.classList.toggle('show', window.scrollY > 700);
+    if (!dragging && selectionInArticle()) placeSpeakButton();
+  }
+  const queueScroll = () => { if (!spyQueued) { spyQueued = true; requestAnimationFrame(onScroll); } };
+  window.addEventListener('scroll', queueScroll, { passive: true });
+  window.addEventListener('resize', queueScroll);
+  new MutationObserver(queueScroll).observe(article, { attributes: true, attributeFilter: ['data-reveal'], subtree: true });
+  topBtn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' }));
+
+  /* ---------- copy buttons ---------- */
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  for (const btn of document.querySelectorAll('.copy-btn')) {
+    btn.addEventListener('click', async () => {
+      const text = btn.closest('.code').querySelector('code').textContent;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = fallbackCopy(text); }
+      btn.classList.remove('ok', 'fail');
+      btn.classList.add(ok ? 'ok' : 'fail');
+      setTimeout(() => btn.classList.remove('ok', 'fail'), ok ? 1300 : 2500);
+    });
+  }
+
+  /* ---------- syntax highlighting ----------
+     A small tokenizer, enough to make listings readable: comments, strings,
+     numbers, keywords, types, function calls. Unknown languages get the C-style rules. */
+  const KEYWORDS = {
+    c: 'auto bool break case char class const constexpr continue default delete do double else enum extern false float for if inline int long namespace new nullptr private protected public return short signed sizeof static struct switch template this true typedef typename typeof unsigned using virtual void while',
+    js: 'async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield',
+    py: 'and as assert break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield',
+    rust: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return Self self static struct super trait true type unsafe use where while',
+    go: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var',
+    sh: 'alias bg break case cd command continue do done echo elif else esac exit export fi for function if in local read return select set shift then trap unset until while',
+    sql: 'alter and as by create default delete distinct drop from group having in index inner insert into join key left limit not null on or order primary references select set table update values where',
+  };
+  const FAMILY = {
+    c: ['c', 'cpp', 'h', 'hlsl', 'glsl', 'slang', 'java', 'kotlin', 'csharp', 'objc', 'php', 'swift', 'scala', 'dart'],
+    js: ['js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'mjs', 'cjs'],
+    py: ['py', 'python'], rust: ['rs', 'rust'], go: ['go'],
+    sh: ['sh', 'bash', 'shell', 'console', 'powershell', 'batch', 'cmd', 'dockerfile'],
+    sql: ['sql', 'mysql', 'postgres', 'sqlite'],
+  };
+  const ALIAS = {   // other spellings seen in the wild -> the names above
+    python2: 'python', python3: 'python', pycon: 'python', pycon3: 'python', ipython: 'python', ipython2: 'python', ipython3: 'python',
+    node: 'javascript', golang: 'go', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', kt: 'kotlin', cs: 'csharp',
+    zsh: 'bash', con: 'bash', 'shell-session': 'bash', ps1: 'powershell', postgresql: 'sql',
+  };
+  const PLAIN = new Set(['text', 'plain', 'txt', 'default', 'none', 'output', 'log', 'nohighlight']);   // never highlighted
+  const HASH_COMMENT = new Set(['py', 'python', 'sh', 'bash', 'shell', 'console', 'powershell', 'ps1', 'yaml', 'yml', 'toml', 'rb', 'ruby', 'elixir', 'ex', 'exs',
+    'make', 'makefile', 'cmake', 'r', 'perl', 'pl', 'nim', 'properties', 'ini', 'dockerfile', 'gitignore', 'editorconfig']);
+  const DASH_COMMENT = new Set(['sql', 'lua', 'hs', 'haskell', 'elm', 'ada', 'vhdl']);
+  const HTML_COMMENT = new Set(['html', 'xml', 'svg', 'vue', 'xhtml']);
+  const TYPES = new Set('uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t int float double char bool void string str bytes list dict tuple set object self this'.split(' '));
+  const familyOf = (lang) => Object.keys(FAMILY).find((name) => FAMILY[name].includes(lang)) || 'c';
+
+  function tokenRegExp(lang) {
+    const family = familyOf(lang);
+    const markup = HTML_COMMENT.has(lang);          // in markup "//" is not a comment (think of URLs): tags are coloured instead
+    const comments = ['\\/\\*[\\s\\S]*?\\*\\/'];
+    if (markup) comments.push('<!--[\\s\\S]*?-->');
+    if (family === 'py') comments.push('"""[\\s\\S]*?"""', "'''[\\s\\S]*?'''");
+    const line = markup ? null : HASH_COMMENT.has(lang) ? '#' : DASH_COMMENT.has(lang) ? '--' : '//';
+    if (line) comments.push(line + '[^\\n]*');
+    const template = family === 'js' ? '|`[^`]*`' : '';
+    const tag = markup ? '(<\\/?[A-Za-z][\\w:-]*|\\/?>)' : '((?!))';  // the group always exists, so the numbering below holds
+    return new RegExp('(' + comments.join('|') + ')|("(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'' + template + ')|' + tag
+      + '|(\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:[uUlLfF]+)?\\b)|([A-Za-z_]\\w*)|([^\\S\\n]+|\\n|[^\\s\\w"\'`]+|[^\\s\\w])', 'g');
+  }
+  const tokenCache = {};
+  const keywordsFor = (lang) => {
+    const family = familyOf(lang);
+    return tokenCache['kw:' + family] || (tokenCache['kw:' + family] = new Set(KEYWORDS[family].split(' ')));
+  };
+
+  function classify(tokens, i, keywords) {
+    const name = tokens[i].v;
+    if (keywords.has(name)) return 'kw';
+    if (TYPES.has(name)) return 'ty';
+    let j = i + 1, k = i - 1;
+    while (j < tokens.length && tokens[j].space) j++;
+    while (k >= 0 && tokens[k].space) k--;
+    const next = tokens[j], prev = tokens[k];
+    const call = !!next && next.v === '(';
+    if (next && next.v === '::') return 'ns';
+    if (prev && prev.v === '::') return call ? 'fn' : 'ty';
+    if (prev && prev.v === '.') return 'mem';           // .member / designated initializers
+    if (/^[A-Z][A-Z0-9_]+$/.test(name)) return 'const'; // ALL_CAPS constants; SV_POSITION-like semantics
+    if (call) return 'fn';
+    if (/^[A-Z]/.test(name) && /[a-z]/.test(name)) return 'ty'; // CamelCase types (Vertex, VkInstance, ...)
+    return '';
+  }
+
+  function highlight(code, lang) {
+    lang = ALIAS[lang] || lang;
+    if (PLAIN.has(lang)) return;                     // shown as it is
+    const tokens = [];
+    for (const m of code.textContent.matchAll(tokenRegExp(lang))) {
+      const space = /^\s/.test(m[0]);
+      const kind = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'kw' : m[4] ? 'n' : m[5] ? 'id' : space ? 'ws' : 'p';
+      tokens.push({ kind, v: m[0], space });
+    }
+    const keywords = keywordsFor(lang);
+    const frag = document.createDocumentFragment();
+    let plain = '';
+    const flush = () => { if (plain) { frag.appendChild(document.createTextNode(plain)); plain = ''; } };
+    const span = (cls, text) => { flush(); const s = document.createElement('span'); s.className = 'tok-' + cls; s.textContent = text; frag.appendChild(s); };
+    tokens.forEach((tok, i) => {
+      if (tok.kind === 'id') {
+        const cls = classify(tokens, i, keywords);
+        if (cls) span(cls, tok.v); else plain += tok.v;
+      } else if (tok.kind === 'ws' || tok.kind === 'p') {
+        plain += tok.v;
+      } else {
+        span(tok.kind, tok.v);
+      }
+    });
+    flush();
+    code.textContent = '';
+    code.appendChild(frag);
+  }
+
+  /* ---------- go ---------- */
+  applyLang(lang === 'tgt' || lang === 'both' ? lang : 'src', false);
+  applyTheme(root.getAttribute('data-theme') || 'auto', false);
+  for (const code of document.querySelectorAll('pre > code')) highlight(code, (code.className.match(/language-([\w+#.-]+)/) || [])[1] || '');
+  onScroll();
+})();
+
+</script>
+<div class="snav-backdrop" id="snav-backdrop"></div>
+<script src="../../../_shared/site-nav-data.js"></script>
+<script src="../../../_shared/site-nav.js"></script>
+</body>
+</html>

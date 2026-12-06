@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine Architecture: Component Systems :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Engine Architecture: Component Systems</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_component_systems">Component Systems</a><ul><li data-level="2"><a href="#_the_problem_with_deep_inheritance">The Problem with Deep Inheritance</a></li><li data-level="2"><a href="#_component_based_design_principles">Component-Based Design Principles</a></li><li data-level="2"><a href="#_basic_component_system_implementation">Basic Component System Implementation</a></li><li data-level="2"><a href="#_common_component_types">Common Component Types</a></li><li data-level="2"><a href="#_component_communication">Component Communication</a></li><li data-level="2"><a href="#_component_lifecycle_management">Component Lifecycle Management</a></li><li data-level="2"><a href="#_optimizing_component_access">Optimizing Component Access</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_component_systems"><a class="anchor" href="#_component_systems"></a>Component Systems</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous section, we introduced several architectural patterns and explained why we’re focusing on component-based architecture for our Vulkan rendering engine. As we established, component systems provide the ideal balance of flexibility, modularity, and performance for modern rendering engines. Now, let’s dive deeper into how to implement effective component systems in your rendering engine.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_problem_with_deep_inheritance"><a class="anchor" href="#_the_problem_with_deep_inheritance"></a>The Problem with Deep Inheritance</h3>
+<div class="paragraph">
+<p>Traditional game object systems often rely on deep inheritance hierarchies:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">GameObject</span> {</span> <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicalObject</span> :</span> <span class="hljs-keyword">public</span> GameObject { <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Character</span> :</span> <span class="hljs-keyword">public</span> PhysicalObject { <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Player</span> :</span> <span class="hljs-keyword">public</span> Character { <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Enemy</span> :</span> <span class="hljs-keyword">public</span> Character { <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">FlyingEnemy</span> :</span> <span class="hljs-keyword">public</span> Enemy { <span class="hljs-comment">/* ... */</span> };
+<span class="hljs-comment">// And so on...</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach has several drawbacks:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Rigidity</strong> - Adding new combinations of behaviors requires creating new classes.</p>
+</li>
+<li>
+<p><strong>Code Duplication</strong> - Similar functionality may be duplicated across different branches of the hierarchy.</p>
+</li>
+<li>
+<p><strong>Bloated Classes</strong> - Base classes tend to accumulate functionality over time.</p>
+</li>
+<li>
+<p><strong>Difficult Refactoring</strong> - Changes to base classes can have far-reaching consequences.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_component_based_design_principles"><a class="anchor" href="#_component_based_design_principles"></a>Component-Based Design Principles</h3>
+<div class="paragraph">
+<p>Component-based design addresses these issues by favoring composition over inheritance:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Single Responsibility</strong> - Each component should have a single, well-defined responsibility.</p>
+</li>
+<li>
+<p><strong>Encapsulation</strong> - Components should encapsulate their internal state and behavior.</p>
+</li>
+<li>
+<p><strong>Loose Coupling</strong> - Components should minimize dependencies on other components.</p>
+</li>
+<li>
+<p><strong>Reusability</strong> - Components should be designed for reuse across different entity types.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_component_system_implementation"><a class="anchor" href="#_basic_component_system_implementation"></a>Basic Component System Implementation</h3>
+<div class="paragraph">
+<p>Let’s build a more complete component system based on the example from the previous section:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Forward declarations</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Entity</span>;</span>
+
+<span class="hljs-comment">// Base component class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Component</span> {</span>
+<span class="hljs-keyword">protected</span>:
+    Entity* owner = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Component() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span> </span>{}
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{}
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">()</span> </span>{}
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetOwner</span><span class="hljs-params">(Entity* entity)</span> </span>{ owner = entity; }
+    <span class="hljs-function">Entity* <span class="hljs-title">GetOwner</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> owner; }
+};
+
+<span class="hljs-comment">// Entity class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Entity</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> name;
+    <span class="hljs-keyword">bool</span> active = <span class="hljs-literal">true</span>;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Component&gt;&gt; components;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">Entity</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; entityName)</span> : <span class="hljs-title">name</span><span class="hljs-params">(entityName)</span> </span>{}
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; <span class="hljs-title">GetName</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> name; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsActive</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> active; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetActive</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> isActive)</span> </span>{ active = isActive; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; component : components) {
+            component-&gt;Initialize();
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+        <span class="hljs-keyword">if</span> (!active) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; component : components) {
+            component-&gt;Update(deltaTime);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">if</span> (!active) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; component : components) {
+            component-&gt;Render();
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-keyword">typename</span>... Args&gt;
+    T* <span class="hljs-title">AddComponent</span><span class="hljs-params">(Args&amp;&amp;... args)</span> </span>{
+        <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">std</span>::is_base_of&lt;Component, T&gt;::value, <span class="hljs-string">"T must derive from Component"</span>);
+
+        <span class="hljs-comment">// Create new component</span>
+        <span class="hljs-keyword">auto</span> component = <span class="hljs-built_in">std</span>::make_unique&lt;T&gt;(<span class="hljs-built_in">std</span>::forward&lt;Args&gt;(args)...);
+        T* componentPtr = component.get();
+        componentPtr-&gt;SetOwner(<span class="hljs-keyword">this</span>);
+        components.push_back(<span class="hljs-built_in">std</span>::move(component));
+        <span class="hljs-keyword">return</span> componentPtr;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    T* <span class="hljs-title">GetComponent</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; component : components) {
+            <span class="hljs-keyword">if</span> (T* result = <span class="hljs-keyword">dynamic_cast</span>&lt;T*&gt;(component.get())) {
+                <span class="hljs-keyword">return</span> result;
+            }
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">bool</span> <span class="hljs-title">RemoveComponent</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> it = components.begin(); it != components.end(); ++it) {
+            <span class="hljs-keyword">if</span> (<span class="hljs-keyword">dynamic_cast</span>&lt;T*&gt;(it-&gt;get())) {
+                components.erase(it);
+                <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+            }
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_common_component_types"><a class="anchor" href="#_common_component_types"></a>Common Component Types</h3>
+<div class="paragraph">
+<p>Let’s implement some common component types that you might use in a rendering engine:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Transform component</span>
+<span class="hljs-comment">// Handles the position, rotation, and scale of an entity in 3D space</span>
+<span class="hljs-comment">// AffineTransform or "Pose" matrix.</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">TransformComponent</span> :</span> <span class="hljs-keyword">public</span> Component {
+<span class="hljs-keyword">private</span>:
+    glm::vec3 position = glm::vec3(<span class="hljs-number">0.0f</span>);
+    glm::quat rotation = glm::quat(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>); <span class="hljs-comment">// Identity quaternion</span>
+    glm::vec3 scale = glm::vec3(<span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Cached transformation matrix</span>
+    <span class="hljs-keyword">mutable</span> glm::mat4 transformMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">mutable</span> <span class="hljs-keyword">bool</span> transformDirty = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetPosition</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; pos)</span> </span>{
+        position = pos;
+        transformDirty = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetRotation</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::quat&amp; rot)</span> </span>{
+        rotation = rot;
+        transformDirty = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetScale</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; s)</span> </span>{
+        scale = s;
+        transformDirty = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetPosition</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> position; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::quat&amp; <span class="hljs-title">GetRotation</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> rotation; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetScale</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> scale; }
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">GetTransformMatrix</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">if</span> (transformDirty) {
+            <span class="hljs-comment">// Calculate transformation matrix</span>
+            glm::mat4 translationMatrix = glm::translate(glm::mat4(<span class="hljs-number">1.0f</span>), position);
+            glm::mat4 rotationMatrix = glm::mat4_cast(rotation);
+            glm::mat4 scaleMatrix = glm::scale(glm::mat4(<span class="hljs-number">1.0f</span>), scale);
+
+            transformMatrix = translationMatrix * rotationMatrix * scaleMatrix;
+            transformDirty = <span class="hljs-literal">false</span>;
+        }
+        <span class="hljs-keyword">return</span> transformMatrix;
+    }
+};
+
+<span class="hljs-comment">// Mesh component</span>
+<span class="hljs-comment">// Manages the visual representation of an entity by handling its 3D mesh and material</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">MeshComponent</span> :</span> <span class="hljs-keyword">public</span> Component {
+<span class="hljs-keyword">private</span>:
+    Mesh* mesh = <span class="hljs-literal">nullptr</span>;
+    Material* material = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-keyword">public</span>:
+    MeshComponent(Mesh* m, Material* mat) : mesh(m), material(mat) {}
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetMesh</span><span class="hljs-params">(Mesh* m)</span> </span>{ mesh = m; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetMaterial</span><span class="hljs-params">(Material* mat)</span> </span>{ material = mat; }
+
+    <span class="hljs-function">Mesh* <span class="hljs-title">GetMesh</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> mesh; }
+    <span class="hljs-function">Material* <span class="hljs-title">GetMaterial</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> material; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-keyword">if</span> (!mesh || !material) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-comment">// Get transform component</span>
+        <span class="hljs-keyword">auto</span> transform = GetOwner()-&gt;GetComponent&lt;TransformComponent&gt;();
+        <span class="hljs-keyword">if</span> (!transform) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-comment">// Render mesh with material and transform</span>
+        material-&gt;Bind();
+        material-&gt;SetUniform(<span class="hljs-string">"modelMatrix"</span>, transform-&gt;GetTransformMatrix());
+        mesh-&gt;Render();
+    }
+};
+
+<span class="hljs-comment">// Camera component</span>
+<span class="hljs-comment">// Defines a viewpoint for rendering the scene by managing view and projection matrices</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">CameraComponent</span> :</span> <span class="hljs-keyword">public</span> Component {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">float</span> fieldOfView = <span class="hljs-number">45.0f</span>;
+    <span class="hljs-keyword">float</span> aspectRatio = <span class="hljs-number">16.0f</span> / <span class="hljs-number">9.0f</span>;
+    <span class="hljs-keyword">float</span> nearPlane = <span class="hljs-number">0.1f</span>;
+    <span class="hljs-keyword">float</span> farPlane = <span class="hljs-number">1000.0f</span>;
+
+    glm::mat4 viewMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+    <span class="hljs-comment">// mutable: GetProjectionMatrix() is logically const (it just returns a</span>
+    <span class="hljs-comment">// matrix) even though it lazily recomputes and caches that matrix on</span>
+    <span class="hljs-comment">// first access after the projection parameters change.</span>
+    <span class="hljs-keyword">mutable</span> glm::mat4 projectionMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">mutable</span> <span class="hljs-keyword">bool</span> projectionDirty = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetPerspective</span><span class="hljs-params">(<span class="hljs-keyword">float</span> fov, <span class="hljs-keyword">float</span> aspect, <span class="hljs-keyword">float</span> near, <span class="hljs-keyword">float</span> far)</span> </span>{
+        fieldOfView = fov;
+        aspectRatio = aspect;
+        nearPlane = near;
+        farPlane = far;
+        projectionDirty = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">GetViewMatrix</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-comment">// Get transform component</span>
+        <span class="hljs-keyword">auto</span> transform = GetOwner()-&gt;GetComponent&lt;TransformComponent&gt;();
+        <span class="hljs-keyword">if</span> (transform) {
+            <span class="hljs-comment">// Calculate view matrix from transform</span>
+            glm::vec3 position = transform-&gt;GetPosition();
+            glm::quat rotation = transform-&gt;GetRotation();
+
+            <span class="hljs-comment">// Forward vector (local -Z)</span>
+            glm::vec3 forward = rotation * glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>);
+            <span class="hljs-comment">// Up vector (local +Y)</span>
+            glm::vec3 up = rotation * glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>);
+
+            <span class="hljs-keyword">return</span> glm::lookAt(position, position + forward, up);
+        }
+        <span class="hljs-keyword">return</span> glm::mat4(<span class="hljs-number">1.0f</span>);
+    }
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">GetProjectionMatrix</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">if</span> (projectionDirty) {
+            projectionMatrix = glm::perspective(
+                glm::radians(fieldOfView),
+                aspectRatio,
+                nearPlane,
+                farPlane
+            );
+            projectionDirty = <span class="hljs-literal">false</span>;
+        }
+        <span class="hljs-keyword">return</span> projectionMatrix;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_component_communication"><a class="anchor" href="#_component_communication"></a>Component Communication</h3>
+<div class="paragraph">
+<p>Components often need to communicate with each other. There are several approaches to component communication:</p>
+</div>
+<div class="sect3">
+<h4 id="_direct_references"><a class="anchor" href="#_direct_references"></a>Direct References</h4>
+<div class="paragraph">
+<p>The simplest approach is to use direct references:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">MeshComponent::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-keyword">auto</span> transform = GetOwner()-&gt;GetComponent&lt;TransformComponent&gt;();
+    <span class="hljs-keyword">if</span> (transform) {
+        <span class="hljs-comment">// Use transform data</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach is straightforward but creates tight coupling between
+components.  Tight coupling makes it challenging or impossible to create
+unit tests and properly test the engine, so this approach should be avoided
+in production code.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_event_system"><a class="anchor" href="#_event_system"></a>Event System</h4>
+<div class="paragraph">
+<p>A more flexible approach is to use an event system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Event base class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Event</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Event() = <span class="hljs-keyword">default</span>;
+};
+
+<span class="hljs-comment">// Specific event types</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">CollisionEvent</span> :</span> <span class="hljs-keyword">public</span> Event {
+<span class="hljs-keyword">private</span>:
+    Entity* entity1;
+    Entity* entity2;
+
+<span class="hljs-keyword">public</span>:
+    CollisionEvent(Entity* e1, Entity* e2) : entity1(e1), entity2(e2) {}
+
+    <span class="hljs-function">Entity* <span class="hljs-title">GetEntity1</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> entity1; }
+    <span class="hljs-function">Entity* <span class="hljs-title">GetEntity2</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> entity2; }
+};
+
+<span class="hljs-comment">// Event listener interface</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventListener</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~EventListener() = <span class="hljs-keyword">default</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">OnEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> </span>= <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-comment">// Event system</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventSystem</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;EventListener*&gt; listeners;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddListener</span><span class="hljs-params">(EventListener* listener)</span> </span>{
+        listeners.push_back(listener);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveListener</span><span class="hljs-params">(EventListener* listener)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::find(listeners.begin(), listeners.end(), listener);
+        <span class="hljs-keyword">if</span> (it != listeners.end()) {
+            listeners.erase(it);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">DispatchEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> </span>{
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> listener : listeners) {
+            listener-&gt;OnEvent(event);
+        }
+    }
+};
+
+<span class="hljs-comment">// Component that listens for events</span>
+<span class="hljs-comment">// Handles physics-related behavior and responds to collision events through the event system</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicsComponent</span> :</span> <span class="hljs-keyword">public</span> Component, <span class="hljs-keyword">public</span> EventListener {
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Register as event listener</span>
+        GetEventSystem().AddListener(<span class="hljs-keyword">this</span>);
+    }
+
+    ~PhysicsComponent() <span class="hljs-keyword">override</span> {
+        <span class="hljs-comment">// Unregister as event listener</span>
+        GetEventSystem().RemoveListener(<span class="hljs-keyword">this</span>);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">OnEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-keyword">if</span> (<span class="hljs-keyword">auto</span> collisionEvent = <span class="hljs-keyword">dynamic_cast</span>&lt;<span class="hljs-keyword">const</span> CollisionEvent*&gt;(&amp;event)) {
+            <span class="hljs-comment">// Handle collision event</span>
+        }
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function">EventSystem&amp; <span class="hljs-title">GetEventSystem</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get event system from somewhere (e.g., service locator)</span>
+        <span class="hljs-keyword">static</span> EventSystem eventSystem;
+        <span class="hljs-keyword">return</span> eventSystem;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach decouples components but adds complexity.  Crucially, a
+decoupled component is a component that can be tested independently of any
+other component.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_component_lifecycle_management"><a class="anchor" href="#_component_lifecycle_management"></a>Component Lifecycle Management</h3>
+<div class="paragraph">
+<p>Managing the lifecycle of components is crucial for a robust component system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Component</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">State</span> {</span>
+        Uninitialized,
+        Initializing,
+        Active,
+        Destroying,
+        Destroyed
+    };
+
+<span class="hljs-keyword">private</span>:
+    State state = State::Uninitialized;
+    Entity* owner = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Component() {
+        <span class="hljs-keyword">if</span> (state != State::Destroyed) {
+            OnDestroy();
+            state = State::Destroyed;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">if</span> (state == State::Uninitialized) {
+            state = State::Initializing;
+            OnInitialize();
+            state = State::Active;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Destroy</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">if</span> (state == State::Active) {
+            state = State::Destroying;
+            OnDestroy();
+            state = State::Destroyed;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsActive</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> state == State::Active; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetOwner</span><span class="hljs-params">(Entity* entity)</span> </span>{ owner = entity; }
+    <span class="hljs-function">Entity* <span class="hljs-title">GetOwner</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> owner; }
+
+<span class="hljs-keyword">protected</span>:
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">OnInitialize</span><span class="hljs-params">()</span> </span>{}
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">OnDestroy</span><span class="hljs-params">()</span> </span>{}
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{}
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">Render</span><span class="hljs-params">()</span> </span>{}
+
+    <span class="hljs-keyword">friend</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Entity</span>;</span> <span class="hljs-comment">// Allow Entity to call protected methods</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_optimizing_component_access"><a class="anchor" href="#_optimizing_component_access"></a>Optimizing Component Access</h3>
+<div class="paragraph">
+<p>The <code>GetComponent&lt;T&gt;()</code> method shown earlier uses dynamic_cast, which can be slow. Here’s an optimized approach using component type IDs:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Component type ID system</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ComponentTypeIDSystem</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">size_t</span> nextTypeID;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">size_t</span> <span class="hljs-title">GetTypeID</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">static</span> <span class="hljs-keyword">size_t</span> typeID = nextTypeID++;
+        <span class="hljs-keyword">return</span> typeID;
+    }
+};
+
+<span class="hljs-keyword">size_t</span> ComponentTypeIDSystem::nextTypeID = <span class="hljs-number">0</span>;
+
+<span class="hljs-comment">// Component base class with type ID</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Component</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Component() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">size_t</span> <span class="hljs-title">GetTypeID</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">return</span> ComponentTypeIDSystem::GetTypeID&lt;T&gt;();
+    }
+};
+
+<span class="hljs-comment">// Entity with optimized component access</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Entity</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Component&gt;&gt; components;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-keyword">size_t</span>, Component*&gt; componentMap;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-keyword">typename</span>... Args&gt;
+    T* <span class="hljs-title">AddComponent</span><span class="hljs-params">(Args&amp;&amp;... args)</span> </span>{
+        <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">std</span>::is_base_of&lt;Component, T&gt;::value, <span class="hljs-string">"T must derive from Component"</span>);
+
+        <span class="hljs-keyword">size_t</span> typeID = Component::GetTypeID&lt;T&gt;();
+
+        <span class="hljs-comment">// Check if component of this type already exists</span>
+        <span class="hljs-keyword">auto</span> it = componentMap.find(typeID);
+        <span class="hljs-keyword">if</span> (it != componentMap.end()) {
+            <span class="hljs-keyword">return</span> <span class="hljs-keyword">static_cast</span>&lt;T*&gt;(it-&gt;second);
+        }
+
+        <span class="hljs-comment">// Create new component</span>
+        <span class="hljs-keyword">auto</span> component = <span class="hljs-built_in">std</span>::make_unique&lt;T&gt;(<span class="hljs-built_in">std</span>::forward&lt;Args&gt;(args)...);
+        T* componentPtr = component.get();
+        componentMap[typeID] = componentPtr;
+        components.push_back(<span class="hljs-built_in">std</span>::move(component));
+        <span class="hljs-keyword">return</span> componentPtr;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    T* <span class="hljs-title">GetComponent</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">size_t</span> typeID = Component::GetTypeID&lt;T&gt;();
+        <span class="hljs-keyword">auto</span> it = componentMap.find(typeID);
+        <span class="hljs-keyword">if</span> (it != componentMap.end()) {
+            <span class="hljs-keyword">return</span> <span class="hljs-keyword">static_cast</span>&lt;T*&gt;(it-&gt;second);
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">bool</span> <span class="hljs-title">RemoveComponent</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">size_t</span> typeID = Component::GetTypeID&lt;T&gt;();
+        <span class="hljs-keyword">auto</span> it = componentMap.find(typeID);
+        <span class="hljs-keyword">if</span> (it != componentMap.end()) {
+            Component* componentPtr = it-&gt;second;
+            componentMap.erase(it);
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> compIt = components.begin(); compIt != components.end(); ++compIt) {
+                <span class="hljs-keyword">if</span> (compIt-&gt;get() == componentPtr) {
+                    components.erase(compIt);
+                    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+                }
+            }
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>Component systems provide a flexible and modular approach to building game objects in your engine. By following the principles outlined in this section, you can create a robust component system that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Promotes code reuse through composition</p>
+</li>
+<li>
+<p>Reduces coupling between different parts of your engine</p>
+</li>
+<li>
+<p>Allows for flexible entity creation without deep inheritance hierarchies</p>
+</li>
+<li>
+<p>Can be optimized for performance</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore resource management systems, which are crucial for efficiently handling assets in your engine.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_architectural_patterns.html" class="xref page">Previous: Architectural Patterns</a> | <a href="04_resource_management.html" class="xref page">Next: Resource Management</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Scene Graph & Transform Hierarchy :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Scene Graph &amp; Transform Hierarchy</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_unifying_the_world">Unifying the World</a></li><li data-level="1"><a href="#_the_performance_barrier_redundant_computation">The Performance Barrier: Redundant Computation</a></li><li data-level="1"><a href="#_bridging_animation_and_physics">Bridging Animation and Physics</a></li><li data-level="1"><a href="#_what_well_build">What We’ll Build</a></li></ul></div></aside><div class="sect1">
+<h2 id="_unifying_the_world"><a class="anchor" href="#_unifying_the_world"></a>Unifying the World</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the "Building a Simple Engine" series, we implemented a hybrid scene architecture. We maintained a flat collection of <code>ObjectInstance</code> entities in our world, each of which contained a <code>Model</code> that possessed its own internal glTF node hierarchy. This was a perfect middle ground for learning: it allowed us to load complex glTF assets while keeping the top-level engine logic simple.</p>
+</div>
+<div class="paragraph">
+<p>However, as we move into advanced character animation and physics, this separation becomes a barrier. A character isn’t just a self-contained model; it is a collection of interacting systems. Their hand might be a node that needs to grasp a separate sword entity. Their feet might be nodes that must interact with the terrain’s physics collider. To support these cross-entity interactions seamlessly, we need to move to a <strong>Unified Scene Graph</strong>.</p>
+</div>
+<div class="paragraph">
+<p>In this chapter, we will dissolve the boundary between "the world" and "the model." We will transition our engine to a single, global recursive node system where every object—whether it’s a 200-bone character, a static building, or a light source—is simply a <code>Node</code> in a universal hierarchy.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_performance_barrier_redundant_computation"><a class="anchor" href="#_the_performance_barrier_redundant_computation"></a>The Performance Barrier: Redundant Computation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The "Simple Engine" used a straightforward recursive traversal to calculate world-space transformation matrices:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNode</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+        <span class="hljs-comment">// ... render and recurse ...</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>While elegant, this approach has a major performance flaw: it recalculates the world matrix for every node, every single frame, regardless of whether anything actually moved. In a scene with thousands of nodes—common in modern character-heavy environments—this results in a massive waste of CPU cycles and memory bandwidth.</p>
+</div>
+<div class="paragraph">
+<p>To solve this, we will implement the <strong>Dirty Flag Pattern</strong>. Each node will track whether its local transform or its parent’s world transform has changed. We will only perform the expensive matrix multiplications when a node is "dirty." This optimization is the difference between an engine that chokes on a few characters and one that can handle a whole crowd.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_bridging_animation_and_physics"><a class="anchor" href="#_bridging_animation_and_physics"></a>Bridging Animation and Physics</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The Scene Graph is the architectural "nervous system" of our character pipeline. It is where the mathematical theory of skeletal animation meets the physical reality of the engine world.</p>
+</div>
+<div class="paragraph">
+<p>A character’s skeleton is, at its heart, just a specialized scene graph. By building a robust, optimized hierarchy first, we create a system that can handle both simple parent-child attachments and complex skeletal structures with the same underlying logic. Furthermore, this hierarchy provides the hooks for our physics engine. We will attach collision proxies (capsules, boxes) directly to nodes in our hierarchy. When the animation system moves a bone node, the physics engine’s collider follows automatically. This bi-directional syncing is what allows a character’s arm to react to collisions while it’s in the middle of a swing.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_well_build"><a class="anchor" href="#_what_well_build"></a>What We’ll Build</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we will lay the foundational "plumbing" for our advanced character pipeline across four key areas:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>The Engine Expansion</strong>: We’ll refactor our entity management into a global, recursive <code>Node</code> system. We’ll implement the Dirty Flag optimization and explore a more data-oriented layout to improve cache locality.</p>
+</li>
+<li>
+<p><strong>Metadata &amp; Physics Extras</strong>: We’ll explore the use of glTF "extras" to automate our physics setup. We’ll leverage custom properties defined in 3D tools to automatically generate colliders and physical properties within our engine.</p>
+</li>
+<li>
+<p><strong>Physics Syncing Theory</strong>: we’ll establish the mathematical link between our visual nodes and our physics rigid bodies, preparing us for the Kinematic-to-Dynamic handoff (Ragdolls) later in the series.</p>
+</li>
+<li>
+<p><strong>The Transformation Pipeline</strong>: We’ll refine our math to handle inverse transforms and global-to-local conversions, which are the prerequisites for Inverse Kinematics (IK).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Let’s begin by expanding our engine’s core and building a scene graph that is ready for the rigors of modern character animation.</p>
+</div>
+<div class="paragraph">
+<p><a href="../introduction.html" class="xref page">Previous: Advanced glTF Introduction</a> | <a href="02_engine_expansion.html" class="xref page">Next: The Engine Expansion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

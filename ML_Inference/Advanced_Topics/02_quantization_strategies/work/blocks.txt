@@ -1,0 +1,161 @@
+b001 h1       L10    | Quantization Strategies: Mastering the Bit-Budget
+b002 p        L12    | A standard ResNet-50 model takes roughly 100MB of memory and 20-30ms of GPU time in FP32. For a high-end desktop, that is fine. For a battery-powered VR headset or a mobile phone, it is a disaster.
+b003 p        L14    | **Quantization** is the process of reducing the precision of your model’s weights and activations. By moving from 32-bit floats to 8-bit (or even 4-bit) integers, we can achieve a **4x size reduction** and up to a **10x speedup** on hardware with specialized integer units.
+b004 p        L16    | In this chapter, we will move beyond the basics and look at the rigorous mathematics of quantization, learning how to shrink a model without destroying its "intelligence."
+b005 h2       L18    | The Maturity of Quantization: From Floats to Bits
+b006 p        L20    | You have built your inference engine, verified its correctness in FP32, and optimized your loops. But then you look at your binary size: 100MB for a single ResNet-50 model. You look at your frame time on a mobile device: 100ms. You look at your battery drain: massive.
+b007 p        L22    | **Quantization** is the process of reducing the precision of your model’s weights and activations. By moving from 32-bit floats to 8-bit (or even 4-bit) integers, we achieve three critical production goals: 1. **4x Memory Reduction**: A 100MB model becomes 25MB. 2. **4x Bandwidth Savings**: The "Memory Wall" is pushed back because we move fewer bytes per operation. 3. **10x Speedup**: Specialized hardware (like DP4A or Tensor Cores) can process multiple integers in the time it takes to process one float.
+b008 p        L24    | In this chapter, we move from "understanding quantization" to "performing quantization." We will explore both the **Pragmatic Path** (using ONNX Runtime’s toolchain) and the **Educational Path** (implementing custom integer shaders in Vulkan).
+b009 h2       L26    | The Intuition: Signal vs. Noise
+b010 p        L28    | Why does quantization work? Why don’t neural networks stop working when we throw away 75% of their numerical precision?
+b011 p        L30    | Neural networks are inherently **Robust to Noise**. During training, we use techniques like Dropout and Weight Decay that intentionally "mess with" the data. The network learns to find high-level patterns (the signal) and ignore the tiny details (the noise). Quantization is essentially adding a very specific type of "rounding noise." As long as that noise is smaller than the signal required to distinguish a "Dog" from a "Cat," the network functions perfectly.
+b012 p        L32    | Think of it like a digital photograph. An uncompressed RAW file (FP32) has millions of colors you can’t even see. A JPEG (INT8) reduces that detail, but to the human eye, the image looks identical.
+b013 h2       L34    | The Mathematical Foundation: Floating Point to Integer
+b014 p        L36    | Quantization is a mapping function `⟦f(x)⟧` that squashes a continuous infinite range of real numbers into a small, discrete set of integers.
+b015 figure   L38    | Diagram showing mapping from continuous float range to discrete integer points
+b016 p        L40    | Figure 1. Quantization Mapping: FP32 to INT8
+b017 h3       L42    | 1. Symmetric Quantization (The Speed King)
+b018 p        L44    | This is the simplest and fastest form. We assume the data is centered at zero. We map the range `⟦[-max, max⟧` \] to the integer range `⟦[-127, 127⟧` \] (for signed 8-bit).
+b019 p        L46    | `⟦\text{Scale} (S) = \frac{\max(|x|)}{127}⟧`
+b020 p        L48    | `⟦x_{int} = \text{clamp}(\text{round}(x_{float} / S), -127, 127)⟧`
+b021 li       L50    | **Pros**: Extremely fast math. Because there is no "offset," the hardware can perform pure integer dot products ( `⟦A \times B⟧` ).
+b022 li       L51    | **Cons**: If your data is heavily skewed (e.g., all values are between 10 and 20), symmetric quantization is wasteful. You’ll use only a tiny sliver of the available integer range.
+b023 h3       L53    | 2. Asymmetric Quantization (The Accuracy King)
+b024 p        L55    | This is what you use when your data is shifted or mostly positive (like ReLU activations). We map the range `⟦[min, max⟧` \] to the unsigned integer range `⟦[0, 255⟧` \].
+b025 p        L57    | `⟦S = \frac{max - min}{255}⟧`
+b026 p        L59    | `⟦Z = \text{round}\left(-\frac{min}{S}\right)⟧`
+b027 p        L61    | `⟦x_{int} = \text{clamp}(\text{round}(x_{float} / S + Z), 0, 255)⟧`
+b028 p        L63    | Where `⟦Z⟧` is the **Zero-Point**. It ensures that the floating-point value `0.0` maps perfectly to an integer. This is critical because neural networks use "Zero" to represent missing data or padded edges. If `0.0` became `0.3`, the network would see "signal" where there should be "silence."
+b029 h2       L65    | Fixed-Point Arithmetic: Doing Math in 8-bit
+b030 p        L67    | Here is the secret: Once you have integers, you **do not** convert them back to floats to do math. You do the math in integers and only "rescale" at the very end of the layer. This is how we achieve the `⟦10\times⟧` speedup on integer-optimized hardware.
+b031 p        L69    | Imagine a matrix multiplication `⟦Y = W \times X⟧` . In quantized space, this becomes:
+b032 p        L71    | `⟦Y_{float} = (S_w \cdot W_{int}) \times (S_x \cdot (X_{int} - Z_x))⟧`
+b033 p        L73    | `⟦Y_{float} = (S_w \cdot S_x) \cdot \sum (W_{int} \cdot (X_{int} - Z_x))⟧`
+b034 h3       L75    | The Integer Rescale Trick
+b035 p        L77    | In your Vulkan shader, the `⟦\sum (W \cdot X)⟧` is performed using 32-bit integer accumulators to prevent overflow. To get the final INT8 result for the next layer, we must rescale the 32-bit sum back down.
+b036 p        L79    | Mathematically, we want to compute:
+b037 p        L81    | `⟦Output_{int} = \text{round}\left( \text{Sum}_{int32} \cdot \frac{S_{in} \cdot S_{w}}{S_{out}} \right)⟧`
+b038 p        L83    | Since floating-point multiplication is slow, we pre-calculate the constant `⟦M = \frac{S_{in} S_{w}}{S_{out}}⟧` and represent it as a **Fixed-Point Multiplier** (a large integer) and a **Bit-Shift**. In your shader, the "Rescale" becomes a single integer multiply and a right-shift ( `⟦>>⟧` ), which is significantly faster than any float operation.
+b039 h2       L85    | The ONNX Runtime Quantization Workflow (The Pragmatic Path)
+b040 p        L87    | If you are using ONNX Runtime in your Vulkan app (as taught in the Third-Party Libraries chapter), you don’t need to write the math yourself. You use the **ONNX Runtime Quantization Toolchain**.
+b041 h3       L89    | Step 1: Choosing Your Strategy
+b042 p        L91    | You must choose between **Dynamic** and **Static** quantization.
+b043 li       L93    | **Dynamic Quantization**:
+b044 li       L94    | **How**: Weights are quantized offline. Activations are quantized **at runtime** by the engine.
+b045 li       L95    | **Pros**: No dataset required. Easy to use.
+b046 li       L96    | **Best for**: LSTMs, Transformers, and CPU-bound inference.
+b047 li       L97    | **Static Quantization (PTQ)**:
+b048 li       L98    | **How**: Both weights and activations are quantized offline.
+b049 li       L99    | **Pros**: Fastest possible performance. Allows the GPU to use specialized INT8 instructions.
+b050 li       L100   | **Requirements**: Requires a small **Calibration Dataset** (100-500 images) to "learn" the range of activations.
+b051 h3       L102   | Step 2: Implementing a Calibration Data Reader
+b052 p        L104   | To perform Static Quantization, the tool needs to know what "normal" data looks like so it can find the optimal scale factors. You provide this via a `CalibrationDataReader`.
+b053 code python   L107   (28 lines, kept as is)
+b054 h3       L137   | Step 3: The Quantization Script
+b055 p        L139   | With your reader ready, you run the quantization process. This script will produce a `.quant.onnx` file that is 4x smaller than your original.
+b056 code python   L142   (20 lines, kept as is)
+b057 h3       L164   | Step 4: Loading in C++ and Enabling Acceleration
+b058 p        L166   | Loading a quantized model in your Vulkan C++ app is identical to loading an FP32 model. However, to get the speedup, you must ensure your `SessionOptions` are configured to use a provider that supports INT8 hardware instructions.
+b059 code cpp      L169   (11 lines, kept as is)
+b060 p        L182   | **How do you know it’s working?** If you look at the ONNX Runtime logs (set `ORT_LOGGING_LEVEL_VERBOSE`), you should see messages like `Placing node …​ on DML_Execution_Provider`. If you see nodes staying on the `CPU_Execution_Provider`, it means your hardware doesn’t support the required INT8 operations or the driver is out of date.
+b061 h2       L184   | Transitioning: Mixed-Precision Inference
+b062 p        L186   | Quantization isn’t all-or-nothing. Sometimes, quantizing the **entire** model results in too much accuracy loss. Professional engines use **Mixed-Precision**.
+b063 li       L188   | **Sensitive Layers**: Early layers (which see raw pixels) or late layers (which produce probabilities) are often kept in **FP16** or **FP32** to preserve precision.
+b064 li       L189   | **Bottleneck Layers**: The middle 80% of the network (the expensive convolutions) are quantized to **INT8**.
+b065 h3       L191   | Excluding Fragile Nodes
+b066 p        L193   | In the `quantize_static` call, use the `nodes_to_exclude` parameter. You can find the node names using a tool like **Netron**.
+b067 code python   L196   (2 lines, kept as is)
+b068 p        L200   | If your model’s accuracy drops from 95% to 70%, try excluding the final layer—this often restores 90% of the lost accuracy with almost no performance penalty.
+b069 h2       L202   | Debugging Quantized Models: The Hunt for Error
+b070 p        L204   | When a quantized model fails, it doesn’t crash; it just gives the wrong answer. This is the "Silent Accuracy Bug."
+b071 li       L206   | **Cosine Similarity**: Compare the activations of your FP32 model vs. your INT8 model layer-by-layer.
+b072 li       L207   | `⟦Similarity = 1.0⟧` : Perfect quantization.
+b073 li       L208   | `⟦Similarity < 0.8⟧` : High distortion. This layer is a candidate for exclusion.
+b074 li       L209   | **Sensitivity Analysis**: Use the `onnxruntime.quantization.api.quantize` sensitivity analysis tools to automatically identify which layers contribute most to accuracy loss.
+b075 li       L210   | **Visualizing Clipping**: If your calibration histogram shows that 10% of your data is being "clipped" (pushed to 127), your scale factor is too small. Use a different **Calibration Method** (e.g., `Entropy` or `Percentile` instead of `MinMax`).
+b076 h2       L212   | Hardware Compatibility: Why INT8 isn’t always faster
+b077 p        L214   | Before you ship a quantized model, verify your user’s hardware capabilities.
+b078 li       L216   | **Modern GPUs (NVIDIA Turing+, AMD RDNA3+, Intel Xe)**: Feature dedicated INT8 units. Quantization provides a `⟦4\times \text{--} 10\times⟧` boost.
+b079 li       L217   | **Older GPUs**: Might lack specialized integer math. On these chips, the GPU has to "emulate" INT8 using FP32, which can actually be **slower** due to the packing/unpacking overhead.
+b080 li       L218   | **The Pro Move**: Ship both the FP32 and INT8 models. Use Vulkan to query `VkPhysicalDeviceFeatures` at runtime. If `shaderInt8` is supported, load the quantized model; otherwise, fall back to the float version.
+b081 h2       L220   | Calibration: Finding the Clipping Threshold
+b082 p        L222   | You cannot just use the absolute `⟦min/max⟧` of your weights to find the scale. If 99.9% of your weights are between -1 and 1, but one single outlier is at 50, your scale `⟦S⟧` will be huge, and you’ll lose all precision for the important 99.9%.
+b083 h3       L224   | The K-L Divergence Strategy
+b084 p        L226   | Professional engines use **K-L Divergence** (Kullback–Leibler) to find the optimal clipping threshold.
+b085 li       L228   | **Collect**: Run 100-500 real images through your model and record the distribution (histogram) of activations for every layer.
+b086 li       L229   | **Search**: Try different clipping values (e.g., clipping the range at 2.0, then 2.5, then 3.0).
+b087 li       L230   | **Compare**: Quantize the clipped data, then dequantize it. Compare this "distorted" distribution back to the original FP32 distribution.
+b088 li       L231   | **Pick**: Select the threshold that minimizes the **Information Loss**. Often, throwing away 0.1% of outlier values results in 10x better precision for the remaining 99.9%.
+b089 h2       L233   | PTQ vs. QAT: The Deployment Choice
+b090 p        L235   | When you decide to quantize, you must choose between two workflows:
+b091 li       L237   | **Post-Training Quantization (PTQ)**:
+b092 li       L238   | **The Process**: Take an existing FP32 model and apply calibration.
+b093 li       L239   | **Pros**: Fast (takes minutes), easy to use, no retraining required.
+b094 li       L240   | **Cons**: Can result in significant accuracy loss for "sensitive" models (like object detectors).
+b095 li       L241   | **Quantization-Aware Training (QAT)**:
+b096 li       L242   | **The Process**: You inject "Fake Quantization" nodes into your PyTorch graph and continue training for a few epochs. The network learns to adjust its weights to be robust to rounding errors.
+b097 li       L243   | **Pros**: High accuracy (often matches FP32 perfectly).
+b098 li       L244   | **Cons**: Slow (requires a training setup, GPU time, and a labeled dataset).
+b099 p        L246   | **The Expert Recommendation**: Start with PTQ. Only if the accuracy drop is more than 1% should you invest the time in QAT.
+b100 h2       L248   | Granularity: Per-Tensor vs. Per-Channel
+b101 p        L250   | The "Scale" `⟦S⟧` is the most precious number in quantization. How you calculate it determines your accuracy.
+b102 li       L252   | **Per-Tensor (Global)**:
+b103 li       L253   | You calculate one scale `⟦S⟧` for the entire weight buffer of a layer.
+b104 li       L254   | **Pros**: Simplest to implement. Minimal memory overhead (one float per layer).
+b105 li       L255   | **Cons**: If one output filter has weights in the range \[-10, 10\] and another has \[ -0.1, 0.1\], the global scale will be biased toward the large filter. The small filter will be crushed to zero, losing all its feature-detecting power.
+b106 li       L256   | **Per-Channel (Standard)**:
+b107 li       L257   | You calculate a unique scale `⟦S_c⟧` for every output filter (channel).
+b108 li       L258   | **Pros**: Preserves the unique dynamic range of every feature. This is **mandatory** for modern architectures like MobileNetV2 that use Depthwise Convolutions.
+b109 li       L259   | **Cons**: Slightly more complex shader math (you must index into a scale buffer).
+b110 h2       L261   | Hardware Acceleration: DP4A and the dotProduct Extension
+b111 p        L263   | Why is INT8 actually faster? It’s not just about smaller numbers; it’s about **Vector Throughput**.
+b112 p        L265   | Modern GPUs feature instructions designed for "Horizontal" math. In a standard multiply-add, one thread does one operation. With **DP4A** (Dot Product 4-way Accumulate), one thread can process four pairs of 8-bit integers in a single clock cycle.
+b113 h3       L267   | The Instruction: `dotProduct4x8bitPackedEXT`
+b114 p        L269   | This instruction takes two 32-bit registers, treats each as four 8-bit integers, multiplies them, and adds the result to an accumulator.
+b115 code glsl     L272   (9 lines, kept as is)
+b116 p        L283   | By using this, your compute shader moves from being a "one-at-a-time" calculator to a "batch processor," potentially increasing your arithmetic throughput by `⟦4\times⟧` instantly.
+b117 h2       L285   | Advanced: 4-Bit Quantization (INT4) and Grouped Stats
+b118 p        L287   | In the era of Large Language Models (LLMs), even 8-bit is sometimes too large. We are now seeing a shift to **INT4**.
+b119 li       L289   | **Grouped Quantization**: Instead of one scale per channel, we use one scale for every 32 or 64 weights. This handles the "locality" of weights in huge models.
+b120 li       L290   | **Storage**: Two 4-bit weights are packed into a single byte.
+b121 li       L291   | **Math**: Since most GPUs don’t have native 4-bit math units yet, we use **De-quantize on Load**.
+b122 li       L292   | The GPU reads the 4-bit weight from VRAM (saving bandwidth).
+b123 li       L293   | The shader immediately converts it to `float16` or `int8`.
+b124 li       L294   | The math proceeds as normal.
+b125 li       L295   | **The Benefit**: You are almost always "Memory Bound" in LLMs. Reducing weight size by `⟦8\times⟧` compared to FP32 provides a `⟦8\times⟧` speedup, even if the math itself isn’t faster.
+b126 h2       L297   | The Next Frontier: Weight Sparsity
+b127 p        L299   | Quantization reduces the **Precision** of weights. **Sparsity** reduces the **Number** of weights.
+b128 p        L301   | Neural networks are often "over-parameterized." Many weights are so close to zero that they have no effect on the output.
+b129 li       L303   | **Unstructured Sparsity**: You set individual small weights to zero.
+b130 li       L304   | **Problem**: GPUs hate "random" zeros. It creates branch divergence and uncoalesced memory access.
+b131 li       L305   | **Structured Sparsity (2:4)**: NVIDIA Ampere GPUs introduced hardware support for **2:4 Sparsity**.
+b132 li       L306   | **The Rule**: In every block of 4 weights, at least 2 must be zero.
+b133 li       L307   | **The Benefit**: The GPU hardware "skips" the zero multiplications, providing a `⟦2\times⟧` throughput boost on top of any quantization gains.
+b134 p        L309   | When you combine **INT8 Quantization** with **2:4 Sparsity**, you can achieve a `⟦20\times⟧` speedup over a naive FP32 implementation.
+b135 h2       L311   | Hands-on: Implementing Your First Quantized Layer (The Educational Path)
+b136 p        L313   | Let’s build a **Symmetric Per-Channel Quantized Convolution** pipeline from scratch. This is the path you take when you want full control over your Vulkan inference engine.
+b137 h3       L315   | Phase 1: Offline Weight Preparation (C++)
+b138 p        L317   | Before your app starts, you must transform your `float32` weights. We will calculate the scale factors and pack the weights into a byte array.
+b139 code cpp      L320   (34 lines, kept as is)
+b140 h3       L356   | Phase 2: Vulkan Pipeline Configuration
+b141 p        L358   | Quantized shaders require specific buffer layouts. You are no longer moving `float` arrays; you are moving `uint8_t` (packed) arrays.
+b142 li       L360   | **Buffer Storage**: Use `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT`.
+b143 li       L361   | **Descriptor Set**:
+b144 li       L362   | `Binding 0`: Input Activations (INT8)
+b145 li       L363   | `Binding 1`: Weights (INT8)
+b146 li       L364   | `Binding 2`: Rescale Factors (FP32 - One per channel)
+b147 li       L365   | `Binding 3`: Output Activations (INT8)
+b148 h3       L367   | Phase 3: The Optimized INT8 Shader
+b149 p        L369   | We will use the `dotProduct4x8bitPackedEXT` instruction. This requires the `GL_EXT_shader_dot_product` extension.
+b150 code glsl     L372   (34 lines, kept as is)
+b151 h3       L408   | Implementation Checklist: The "Gotchas"
+b152 li       L410   | **Alignment**: Your input channels **must** be a multiple of 4 to use `dp4a`. If they aren’t, you must pad your tensors with zeros.
+b153 li       L411   | **Zero-Point**: In this example, we used **Symmetric** quantization (zero-point = 0). If you use **Asymmetric** (needed for ReLU), your math becomes `⟦\sum (W \cdot (X - Z))⟧` . This requires an extra subtraction in the loop, which can reduce performance.
+b154 li       L412   | **Intermediate Overflow**: Ensure your `sum` doesn’t exceed `⟦2^{31}-1⟧` . For most 8-bit models, this is safe for up to 16,384 channels.
+b155 h2       L414   | Summary: The Quantization Roadmap
+b156 p        L416   | Quantization is the "Superpower" of ML deployment. It allows you to run models on hardware that would otherwise be impossible.
+b157 li       L418   | **The Pragmatic Path**: Use the **ONNX Runtime Quantization Toolchain**. Implement a `CalibrationDataReader` to capture activation ranges, run `quantize_static`, and load the `.quant.onnx` file in your app. It handles the math, the hardware mapping, and the optimizations for you.
+b158 li       L419   | **The Educational Path**: Build custom **INT8 shaders** using `dotProduct4x8bitPackedEXT`. Master the **Fixed-Point Rescale** trick to keep your math in integers as long as possible.
+b159 li       L420   | **Refinement**: Use **Mixed-Precision** to protect fragile layers, and use **Cosine Similarity** to debug accuracy drops.
+b160 p        L422   | Whether you choose the library or the shader, you are now equipped to shrink your models and saturate your silicon. In the next chapter, we will look at how to take these quantized models and tune them for the specific matrix hardware of NVIDIA, AMD, and Intel.
+b161 p        L424   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/01_introduction.html) \| [Next: Vendor-Specific Optimizations](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/03_vendor_optimizations.html)

@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>glTF Animation and Transform Composition :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">glTF Animation and Transform Composition</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_are_gltf_animations">What are glTF animations?</a></li><li data-level="1"><a href="#_understanding_transform_composition">Understanding transform composition</a></li><li data-level="1"><a href="#_how_it_works_in_our_engine">How it works in our engine</a><ul><li data-level="2"><a href="#_1_loading_extract_base_transforms_and_animation_data">1. Loading: Extract base transforms and animation data</a></li><li data-level="2"><a href="#_2_scene_setup_create_entities_and_apply_base_transforms">2. Scene setup: Create entities and apply base transforms</a></li></ul></li><li data-level="1"><a href="#_where_to_look_in_the_code">Where to look in the code</a></li><li data-level="1"><a href="#_future_work_ideas">Future work ideas</a></li><li data-level="1"><a href="#_what_to_read_next">What to read next</a><ul><li data-level="2"><a href="#_3_playback_compose_animation_with_base_transforms">3. Playback: Compose animation with base transforms</a></li></ul></li><li data-level="1"><a href="#_transform_composition_rules">Transform composition rules</a></li><li data-level="1"><a href="#_handling_multiple_instances">Handling multiple instances</a></li><li data-level="1"><a href="#_keyframe_interpolation">Keyframe interpolation</a></li><li data-level="1"><a href="#_performance_considerations">Performance considerations</a></li><li data-level="1"><a href="#_alternatives_and_extensions">Alternatives and extensions</a></li><li data-level="1"><a href="#_what_to_read_next_2">What to read next</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Animations bring life to 3D scenes — spinning ceiling fans, rotating gears, walking characters. This page explains how this engine loads and plays animations from glTF files, with a strong focus on <strong>transform composition</strong> (the thing that keeps objects animating in place instead of “drifting away”).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_are_gltf_animations"><a class="anchor" href="#_what_are_gltf_animations"></a>What are glTF animations?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>glTF (GL Transmission Format) is a standard for 3D assets that includes support for skeletal and node-based animations. Animations in glTF consist of:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Channels</strong>: Define which node property to animate (translation, rotation, or scale)</p>
+</li>
+<li>
+<p><strong>Samplers</strong>: Provide keyframe data and interpolation methods (step, linear, or cubic spline)</p>
+</li>
+<li>
+<p><strong>Timeline</strong>: Time values mapping to output values for smooth playback</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>When you export an animated model from Blender, Maya, or other 3D tools, the animation data captures how nodes move over time <strong>relative to their initial transforms</strong>. This is crucial: animations describe <strong>deltas</strong> (changes), not absolute world positions.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_transform_composition"><a class="anchor" href="#_understanding_transform_composition"></a>Understanding transform composition</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Transform composition is the foundation of how animations work in 3D engines. Understanding this concept is essential for implementing any animation system.</p>
+</div>
+<div class="paragraph">
+<p><strong>The core principle</strong>: Animation data in GLTF describes <strong>changes</strong> (deltas), not absolute positions. When an artist animates a ceiling fan spinning in Blender, they’re defining how much it rotates over time, not where it should be in world space.</p>
+</div>
+<div class="paragraph">
+<p>Consider a ceiling fan at position (10, 5, 8) with an animation that rotates it. The animation keyframes might specify:
+* Translation: (0, 0, 0) — no movement
+* Rotation: 0° → 360° around the Y axis — spinning
+* Scale: (1, 1, 1) — no scaling</p>
+</div>
+<div class="paragraph">
+<p>To display this correctly, we must <strong>compose</strong> the animation delta with the object’s base transform:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Base transform</strong>: The object’s initial position/rotation/scale from the scene hierarchy</p>
+</li>
+<li>
+<p><strong>Animation transform</strong>: The time-varying delta from the keyframes</p>
+</li>
+<li>
+<p><strong>Final transform</strong>: Base composed with Animation</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The composition rules are:
+* Translation: <code>final = base + animDelta</code> (addition)
+* Rotation: <code>final = base * animDelta</code> (quaternion multiplication)
+* Scale: <code>final = base * animDelta</code> (component-wise multiplication)</p>
+</div>
+<div class="paragraph">
+<p>With proper composition, our ceiling fan remains at (10, 5, 8) and spins in place.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_it_works_in_our_engine"><a class="anchor" href="#_how_it_works_in_our_engine"></a>How it works in our engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our animation system has three key components:</p>
+</div>
+<div class="sect2">
+<h3 id="_1_loading_extract_base_transforms_and_animation_data"><a class="anchor" href="#_1_loading_extract_base_transforms_and_animation_data"></a>1. Loading: Extract base transforms and animation data</h3>
+<div class="paragraph">
+<p>When loading a glTF file (<code>model_loader.cpp</code>), we extract:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Node transforms</strong>: Each GLTF node has a local transform matrix stored in <code>animatedNodeTransforms</code> map</p>
+</li>
+<li>
+<p><strong>Animation data</strong>: Channels, samplers, and keyframes stored in <code>Animation</code> objects</p>
+</li>
+<li>
+<p><strong>Node-to-mesh mapping</strong>: Links node indices to mesh indices for entity matching</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// In model_loader.cpp (conceptual)</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-keyword">int</span>, glm::mat4&gt; animatedNodeTransforms;  <span class="hljs-comment">// nodeIndex -&gt; base transform</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-keyword">int</span>, <span class="hljs-keyword">int</span>&gt; animatedNodeMeshes;            <span class="hljs-comment">// nodeIndex -&gt; meshIndex</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Animation&gt; animations;                          <span class="hljs-comment">// animation clips</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_scene_setup_create_entities_and_apply_base_transforms"><a class="anchor" href="#_2_scene_setup_create_entities_and_apply_base_transforms"></a>2. Scene setup: Create entities and apply base transforms</h3>
+<div class="paragraph">
+<p>In <code>scene_loading.cpp</code>, for each animated node:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Create separate entities</strong>: If multiple nodes share the same mesh (like two ceiling fans), create individual entities so each can animate independently</p>
+</li>
+<li>
+<p><strong>Apply base transforms</strong>: Decompose the node’s transform matrix into position/rotation/scale and set the entity’s TransformComponent</p>
+</li>
+<li>
+<p><strong>Build nodeToEntity map</strong>: Links GLTF node indices to entity pointers for animation targeting</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// For each animated node</span>
+glm::mat4 nodeTransform = animatedNodeTransforms[nodeIndex];
+glm::vec3 position, scale;
+glm::quat rotation;
+glm::decompose(nodeTransform, scale, rotation, position, ...);
+
+transform-&gt;SetPosition(position);      <span class="hljs-comment">// Base position (e.g., ceiling)</span>
+transform-&gt;SetRotation(eulerAngles(rotation));
+transform-&gt;SetScale(scale);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Critical insight</strong>: animated nodes that share geometry must have separate entities. GPU instancing (one entity, multiple transforms) doesn’t work for individual animation control.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to follow the data end-to-end:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>glTF parsing (nodes, animations, samplers):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>model_loader.cpp</code></p>
+</li>
+<li>
+<p><code>model_loader.h</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Scene/entity creation and node→entity mapping:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>scene_loading.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Animation playback and transform composition:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>animation_component.cpp</code></p>
+</li>
+<li>
+<p><code>animation_component.h</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Transform storage and composition helpers:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>transform_component.cpp</code></p>
+</li>
+<li>
+<p><code>transform_component.h</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_future_work_ideas"><a class="anchor" href="#_future_work_ideas"></a>Future work ideas</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to grow the animation system:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Support animation blending (cross-fade between clips).</p>
+</li>
+<li>
+<p>Add skeletal skinning (vertex blending) if you want character animation.</p>
+</li>
+<li>
+<p>Add an animation debug UI that shows the active clip/time per entity (development-only).</p>
+</li>
+<li>
+<p>Add “bake transforms” options (useful for static meshes that only need a single animated pose).</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next"><a class="anchor" href="#_what_to_read_next"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><code>Synchronization_and_Streaming.adoc</code> (animation + streaming can interact in large scenes)</p>
+</li>
+<li>
+<p><code>Rendering_Pipeline_Overview.adoc</code></p>
+</li>
+<li>
+<p><code>Push_Constants_Per_Object.adoc</code></p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="_3_playback_compose_animation_with_base_transforms"><a class="anchor" href="#_3_playback_compose_animation_with_base_transforms"></a>3. Playback: Compose animation with base transforms</h3>
+<div class="paragraph">
+<p>In <code>AnimationComponent::Update()</code>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Capture base transforms on first frame</strong>: Store each entity’s initial position/rotation/scale when animation starts</p>
+</li>
+<li>
+<p><strong>Sample keyframes</strong>: Interpolate animation data at current time</p>
+</li>
+<li>
+<p><strong>Compose transforms</strong>: Add/multiply animation deltas with base transforms</p>
+</li>
+<li>
+<p><strong>Apply to entity</strong>: Update the TransformComponent with the composed result</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Animation update logic</span>
+glm::vec3 basePos = basePositions[nodeIndex];           <span class="hljs-comment">// e.g., (10, 5, 8)</span>
+glm::vec3 animTranslation = SampleVec3(sampler, time);  <span class="hljs-comment">// e.g., (0, 0, 0)</span>
+transform-&gt;SetPosition(basePos + animTranslation);      <span class="hljs-comment">// Result: (10, 5, 8)</span>
+
+glm::quat baseRot = baseRotations[nodeIndex];           <span class="hljs-comment">// e.g., identity quaternion</span>
+glm::quat animRotation = SampleQuat(sampler, time);     <span class="hljs-comment">// e.g., 45° around Y</span>
+glm::quat finalRotation = baseRot * animRotation;       <span class="hljs-comment">// Compose using quaternion multiplication</span>
+transform-&gt;SetRotation(glm::eulerAngles(finalRotation)); <span class="hljs-comment">// Convert to Euler for transform</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_transform_composition_rules"><a class="anchor" href="#_transform_composition_rules"></a>Transform composition rules</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Different transform properties compose differently:</p>
+</div>
+<div class="paragraph">
+<p><strong>Translation</strong>: Additive</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">finalPosition = basePosition + animationTranslation</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Addition works naturally for positions in 3D space.</p>
+</div>
+<div class="paragraph">
+<p><strong>Rotation</strong>: Quaternion multiplication</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">finalRotation = baseRotation * animationRotation  // quaternion math
+finalEuler = eulerAngles(finalRotation)            // convert for display</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Rotations must be composed using quaternion multiplication to avoid gimbal lock and correctly preserve rotation order. Always work in quaternion space during composition, then convert to Euler angles only when setting the transform.</p>
+</div>
+<div class="paragraph">
+<p><strong>Scale</strong>: Multiplicative</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">finalScale = baseScale * animationScale  // component-wise</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Animation scale of (1, 1, 1) means "no change", (2, 1, 1) means "double X axis".</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_multiple_instances"><a class="anchor" href="#_handling_multiple_instances"></a>Handling multiple instances</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When two GLTF nodes reference the same mesh (e.g., two identical ceiling fans), you need separate entities for independent animation.</p>
+</div>
+<div class="paragraph">
+<p><strong>Why separate entities?</strong>
+* GPU instancing is designed for many identical, non-animated objects (trees, rocks, grass)
+* Instance transforms are set once per frame; you cannot animate each instance independently
+* Animation requires per-entity TransformComponents that update every frame</p>
+</div>
+<div class="paragraph">
+<p><strong>Implementation approach</strong>: Create separate entities</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// First node reuses existing entity</span>
+nodeEntity = geometryEntities[meshIndex];
+
+<span class="hljs-comment">// Second node creates new entity with cloned geometry</span>
+nodeEntity = engine-&gt;CreateEntity(<span class="hljs-string">"AnimNode_5"</span>);
+mesh-&gt;SetVertices(sourceMesh-&gt;vertices);  <span class="hljs-comment">// Clone mesh data</span>
+mesh-&gt;SetIndices(sourceMesh-&gt;indices);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each entity gets its own TransformComponent and can animate independently.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_keyframe_interpolation"><a class="anchor" href="#_keyframe_interpolation"></a>Keyframe interpolation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>GLTF supports three interpolation modes:</p>
+</div>
+<div class="paragraph">
+<p><strong>Step</strong>: Jump instantly to next keyframe (no smoothing)</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">return</span> keyframe0.value;  <span class="hljs-comment">// Robotic, retro feel</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Linear</strong>: Smooth linear blend between keyframes</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">return</span> glm::mix(v0, v1, t);  <span class="hljs-comment">// Most common, looks natural</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Cubic Spline</strong>: Smooth curves using tangents</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-comment">// Hermite spline using in-tangent, value, out-tangent</span>
+<span class="hljs-comment">// For production: implement full cubic interpolation for smoother motion</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For rotations, use spherical linear interpolation (slerp) instead of mix:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">return</span> glm::slerp(q0, q1, t);  <span class="hljs-comment">// Avoids gimbal lock</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Animation Update Cost</strong>: O(channels × entities)
+* For 10 animated objects with 3 channels each (translation, rotation, scale): ~30 transform updates per frame
+* This is cheap; transform math is fast</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory</strong>: Each animated entity needs:
+* Cloned mesh data (vertices, indices): ~100KB for a ceiling fan
+* Transform storage: 3×vec3 = 36 bytes per node</p>
+</div>
+<div class="paragraph">
+<p><strong>Optimization tip</strong>: If you have hundreds of identical animated objects (e.g., grass blades), consider GPU-side animation with compute shaders instead of per-entity CPU updates.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_alternatives_and_extensions"><a class="anchor" href="#_alternatives_and_extensions"></a>Alternatives and extensions</h2>
+<div class="sectionbody">
+<div class="dlist">
+<dl>
+<dt class="hdlist1"><strong>Skeletal animation (skinning)</strong></dt>
+<dd>
+<div class="ulist">
+<ul>
+<li>
+<p>For characters with bones/joints</p>
+</li>
+<li>
+<p>Requires vertex skinning (blend multiple bone transforms per vertex)</p>
+</li>
+<li>
+<p>More complex than node animation but enables realistic deformation</p>
+</li>
+</ul>
+</div>
+</dd>
+<dt class="hdlist1"><strong>Morph targets (blend shapes)</strong></dt>
+<dd>
+<div class="ulist">
+<ul>
+<li>
+<p>For facial animation or smooth shape transitions</p>
+</li>
+<li>
+<p>GLTF supports weights channel for morph targets</p>
+</li>
+<li>
+<p>Extends beyond node transforms to deform mesh vertices</p>
+</li>
+</ul>
+</div>
+</dd>
+<dt class="hdlist1"><strong>Procedural animation</strong></dt>
+<dd>
+<div class="ulist">
+<ul>
+<li>
+<p>Generate animation data at runtime (e.g., wind sway, noise-based motion)</p>
+</li>
+<li>
+<p>More flexible but requires custom authoring</p>
+</li>
+</ul>
+</div>
+</dd>
+</dl>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next_2"><a class="anchor" href="#_what_to_read_next_2"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to dive deeper:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Transform Component</strong>: See <code>transform_component.h</code> for how we store and compute model matrices</p>
+</li>
+<li>
+<p><strong>GLTF Specification</strong>: <a href="https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations">GLTF Specification about animation</a></p>
+</li>
+<li>
+<p><strong>Synchronization</strong>: How animation updates interact with render frame timing</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The key takeaway: <strong>Always compose animation transforms with base transforms</strong>. This fundamental principle is what makes objects animate in their correct world positions while the animation data itself describes relative changes. Understanding this composition is essential for any animation system.</p>
+</div>
+<div class="paragraph">
+<p>Now you have the foundation to implement GLTF animations in your own projects. Happy animating! 🚁</p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

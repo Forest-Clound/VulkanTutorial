@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_testing_for_xr_mode">Testing for XR Mode</a></li><li data-level="1"><a href="#_modifying_the_renderer_initialization">Modifying the Renderer Initialization</a></li><li data-level="1"><a href="#_supporting_code_the_xrcontext_helper">Supporting Code: The XrContext Helper</a></li><li data-level="1"><a href="#_1_instance_creation_with_xr_extensions">1. Instance Creation with XR Extensions</a><ul><li data-level="2"><a href="#_2_hardware_alignment_runtime_enforced_device">2. Hardware Alignment (Runtime-Enforced Device)</a></li><li data-level="2"><a href="#_3_enabling_vulkan_1_3_features">3. Enabling Vulkan 1.3 Features</a></li></ul></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ve explored the fundamental handshake between OpenXR and Vulkan 1.3. To bring these concepts into our <code>simple_game_engine</code>, we must evolve our core initialization logic in <code>renderer_core.cpp</code> and <code>xr_context.cpp</code>. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/xr_context.cpp">xr_context.cpp</a> and <a href="../../../attachments/openxr_engine/renderer_core.cpp">renderer_core.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_testing_for_xr_mode"><a class="anchor" href="#_testing_for_xr_mode"></a>Testing for XR Mode</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before we change the engine, we need a way to detect if we should even try to use OpenXR. In <code>main.cpp</code>, within the <code>main</code> function, we can add a check before initializing the engine:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// main.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">main</span><span class="hljs-params">(<span class="hljs-keyword">int</span>, <span class="hljs-keyword">char</span> *[])</span> </span>{
+    <span class="hljs-comment">// ... initial setup ...</span>
+
+    Engine engine;
+
+    <span class="hljs-comment">// Test if we are able to run in XR mode</span>
+    <span class="hljs-keyword">bool</span> useXR = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">if</span> (XrContext::checkRuntimeAvailable()) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"OpenXR Runtime detected. Attempting spatial initialization..."</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        useXR = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-keyword">if</span> (!engine.Initialize(<span class="hljs-string">"Simple Engine"</span>, WINDOW_WIDTH, WINDOW_HEIGHT, ENABLE_VALIDATION_LAYERS, useXR)) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Failed to initialize engine"</span>);
+    }
+
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_modifying_the_renderer_initialization"><a class="anchor" href="#_modifying_the_renderer_initialization"></a>Modifying the Renderer Initialization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_core.cpp</code>, we need to update <code>Renderer::Initialize</code> and its helper methods to handle the OpenXR handshake.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_supporting_code_the_xrcontext_helper"><a class="anchor" href="#_supporting_code_the_xrcontext_helper"></a>Supporting Code: The XrContext Helper</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Throughout this tutorial, we will use a helper class named <code>XrContext</code> (or <code>xrContext</code> as an instance) to wrap the OpenXR API. This keeps our engine code clean and focused on spatial logic. Before modifying the renderer, ensure your engine has a basic structure for this helper.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// xr_context.h</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">XrContext</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// Core Handshake (Chapter 2)</span>
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; <span class="hljs-title">getVulkanInstanceExtensions</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-comment">// The runtime hands back the exact VkPhysicalDevice it requires — no matching needed.</span>
+    <span class="hljs-function">vk::PhysicalDevice <span class="hljs-title">getRequiredPhysicalDevice</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Swapchain Management (Chapter 3)</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSwapchains</span><span class="hljs-params">(vk::Device device, vk::Format format, vk::Extent2D extent)</span></span>;
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Image&gt; <span class="hljs-title">enumerateSwapchainImages</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function">vk::Extent2D <span class="hljs-title">getSwapchainExtent</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function">vk::Format <span class="hljs-title">getSwapchainFormat</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">waitSwapchainImage</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">acquireSwapchainImage</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">releaseSwapchainImage</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Frame Lifecycle (Chapter 5)</span>
+    <span class="hljs-function">XrFrameState <span class="hljs-title">waitFrame</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">beginFrame</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">endFrame</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::ImageView&gt;, <span class="hljs-number">2</span>&gt;&amp; eyeViews)</span></span>;
+
+    <span class="hljs-comment">// View &amp; Projection (Chapter 4 &amp; 11)</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">locateViews</span><span class="hljs-params">(XrTime predictedTime)</span></span>;
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrView&gt; <span class="hljs-title">getLatestViews</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;XrPosef, 2&gt; <span class="hljs-title">getLatestViewPoses</span><span class="hljs-params">()</span></span>; <span class="hljs-comment">// Added for Late Latching</span>
+    <span class="hljs-function">vk::Viewport <span class="hljs-title">getViewport</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> eye)</span></span>;
+    <span class="hljs-function">vk::Rect2D <span class="hljs-title">getScissor</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> eye)</span></span>;
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">getProjectionMatrix</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> eye)</span></span>;
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">getViewMatrix</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> eye)</span></span>;
+    <span class="hljs-function">glm::vec3 <span class="hljs-title">getEyePosition</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> eye)</span></span>; <span class="hljs-comment">// Added for UBO updates</span>
+
+    <span class="hljs-comment">// Input Actions (Chapter 7)</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">pollActions</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">isActionActive</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span></span>;
+    <span class="hljs-function">XrPosef <span class="hljs-title">getActionPose</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span></span>;
+
+    <span class="hljs-comment">// Scene Understanding (Chapter 16)</span>
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrSpatialMesh&gt; <span class="hljs-title">getLatestSpatialMeshes</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// ML &amp; Occlusion (Chapter 17 &amp; 18)</span>
+    <span class="hljs-function">glm::vec2 <span class="hljs-title">getGazeNDC</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function">XrReferenceSpaceType <span class="hljs-title">getReferenceSpace</span><span class="hljs-params">()</span></span>;
+};
+
+<span class="hljs-comment">// Common Helper: Convert XrPosef to glm::mat4</span>
+<span class="hljs-function"><span class="hljs-keyword">inline</span> glm::mat4 <span class="hljs-title">xrPoseToMatrix</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrPosef&amp; pose)</span> </span>{
+    <span class="hljs-function">glm::quat <span class="hljs-title">q</span><span class="hljs-params">(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z)</span></span>;
+    glm::mat4 m = glm::mat4_cast(q);
+    m[<span class="hljs-number">3</span>] = glm::vec4(pose.position.x, pose.position.y, pose.position.z, <span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">return</span> m;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_instance_creation_with_xr_extensions"><a class="anchor" href="#_1_instance_creation_with_xr_extensions"></a>1. Instance Creation with XR Extensions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Renderer::createInstance</code>, we must append the extensions required by OpenXR. Instead of only relying on GLFW, we query the XR runtime:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createInstance</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; appName, <span class="hljs-keyword">bool</span> enableValidationLayers)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span> *&gt; extensions;
+
+    <span class="hljs-comment">// Standard GLFW extensions</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(PLATFORM_DESKTOP)</span>
+    <span class="hljs-keyword">uint32_t</span> glfwExtensionCount = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>** glfwExtensions = glfwGetRequiredInstanceExtensions(&amp;glfwExtensionCount);
+    extensions.insert(extensions.end(), glfwExtensions, glfwExtensions + glfwExtensionCount);
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+    <span class="hljs-comment">// NEW: Add OpenXR mandatory extensions</span>
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-keyword">auto</span> xrExtensions = xrContext.getVulkanInstanceExtensions();
+        extensions.insert(extensions.end(), xrExtensions.begin(), xrExtensions.end());
+    }
+
+    <span class="hljs-comment">// ... create vk::raii::Instance ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_2_hardware_alignment_runtime_enforced_device"><a class="anchor" href="#_2_hardware_alignment_runtime_enforced_device"></a>2. Hardware Alignment (Runtime-Enforced Device)</h3>
+<div class="paragraph">
+<p>In <code>Renderer::pickPhysicalDevice</code>, we must ensure we select the GPU that OpenXR requires. The runtime does not merely suggest a device—it enforces one, and hands it back to us directly from <code>xrGetVulkanGraphicsDevice2KHR</code>. We just compare handles:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::pickPhysicalDevice</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... enumerate devices ...</span>
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; _device : devices) {
+        <span class="hljs-keyword">if</span> (xrMode) {
+            <span class="hljs-comment">// The OpenXR runtime already told us which VkPhysicalDevice to use.</span>
+            vk::PhysicalDevice required = xrContext.getRequiredPhysicalDevice();
+            <span class="hljs-keyword">if</span> (<span class="hljs-keyword">static_cast</span>&lt;VkPhysicalDevice&gt;(required) == VK_NULL_HANDLE) {
+                <span class="hljs-keyword">continue</span>; <span class="hljs-comment">// Could not query the runtime's required device.</span>
+            }
+            <span class="hljs-keyword">if</span> (*_device != required) {
+                <span class="hljs-keyword">continue</span>; <span class="hljs-comment">// Not the GPU OpenXR requires.</span>
+            }
+        }
+        <span class="hljs-comment">// ... rest of suitability scoring ...</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+Earlier versions of this tutorial matched devices by comparing their LUID (<code>VkPhysicalDeviceIDProperties::deviceLUID</code>) against a LUID extracted from the runtime’s device. That extra step was unnecessary—<code>xrGetVulkanGraphicsDevice2KHR</code> already gives you the <code>VkPhysicalDevice</code> handle itself—and unreliable on runtimes/drivers where <code>deviceLUIDValid</code> isn’t set. Compare handles directly instead.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_3_enabling_vulkan_1_3_features"><a class="anchor" href="#_3_enabling_vulkan_1_3_features"></a>3. Enabling Vulkan 1.3 Features</h3>
+<div class="paragraph">
+<p>In <code>Renderer::createLogicalDevice</code>, we must explicitly enable the Vulkan 1.3 features required for spatial computing, particularly <strong>Dynamic Rendering</strong> and <strong>Synchronization 2</strong>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createLogicalDevice</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enableValidationLayers)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// Enable Vulkan 1.3 features using designated initializers</span>
+    vk::PhysicalDeviceVulkan13Features vulkan13Features{
+        .synchronization2 = vk::True,
+        .dynamicRendering = vk::True
+    };
+
+    <span class="hljs-comment">// Enable Multiview (if in XR mode) using designated initializers</span>
+    vk::PhysicalDeviceMultiviewFeatures multiviewFeatures{
+        .pNext = &amp;vulkan13Features,
+        .multiview = xrMode ? vk::True : vk::False
+    };
+
+    <span class="hljs-comment">// ... create vk::raii::Device with multiviewFeatures in pNext ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By referencing the specific locations in <code>renderer_core.cpp</code>, we can see that OpenXR isn’t just an "add-on"—it’s a <strong>collaborator</strong> in the Vulkan lifecycle. Without honoring the runtime-enforced device in <code>pickPhysicalDevice</code>, our engine might initialize on a discrete GPU while the VR headset is tethered to an integrated one, leading to a complete failure to display. Similarly, the extension negotiation ensures that the XR compositor and our engine speak the same "dialect" of Vulkan.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_vulkan_1_3_feature_requirements.html" class="xref page">Previous</a> | <a href="../03_Runtime_Owned_Swapchains/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

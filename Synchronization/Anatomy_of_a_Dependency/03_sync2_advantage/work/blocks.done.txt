@@ -1,0 +1,43 @@
+b001 h1       L10    | The Synchronization 2 Advantage
+b002 h2       L12    | Introduction
+b003 p        L14    | In the early days of Vulkan 1.0, defining dependencies was a fragmented and often frustrating process. You had to juggle multiple structures like `VkMemoryBarrier`, `VkBufferMemoryBarrier`, and `VkImageMemoryBarrier`. These structures weren’t just numerous; they were also functionally separate, which meant the logic of your synchronization was spread across several different parts of your code.
+b004 p        L16    | **Synchronization 2** (VK_KHR_synchronization2), which is now core in Vulkan 1.3, fundamentally changes this. It unifies these disparate barriers into a single, cohesive structure: `vk::DependencyInfo`.
+b005 h2       L18    | The Fragmented Past: Why Legacy Was Hard
+b006 p        L20    | To appreciate the advantage of Synchronization 2, we have to look at what we’re leaving behind. In the legacy Vulkan 1.0 API, a pipeline barrier was a single function call that took three separate arrays of barriers: global, buffer, and image.
+b007 code cpp      L23    (10 lines, kept as is)
+b008 p        L35    | Notice the problem? The `srcStageMask` and `dstStageMask` were passed as arguments to the **function**, not as part of the individual barrier structures. This meant that if you had two different image transitions in the same call—say, one from `Transfer` to `Fragment Shader` and another from `Compute` to `Vertex Shader`—you had to combine all those stages into a single, broad mask.
+b009 p        L37    | This led to "over-synchronization." By merging the stages at the function level, you were inadvertently telling the GPU to wait for **all** the source stages to finish before **any** of the destination stages could start. You were creating a bottleneck where one didn’t need to exist.
+b010 figure   L39    | Legacy Synchronization Log Jam
+b011 h2       L41    | The "Chain of Intent": Unification with vk::DependencyInfo
+b012 p        L43    | Synchronization 2 solves this by moving the stage masks into the barrier structures themselves. In our engine, we use `vk::DependencyInfo`, which acts as a container for all our synchronization needs.
+b013 p        L45    | When we unify synchronization, we aren’t just cleaning up the syntax. We are grouping the entire "intent" of the dependency in one place. With `vk::DependencyInfo`, each individual `vk::ImageMemoryBarrier2` or `vk::BufferMemoryBarrier2` contains its own `srcStageMask` and `dstStageMask`.
+b014 code cpp      L48    (15 lines, kept as is)
+b015 figure   L65    | Synchronization 2 Granular Control
+b016 p        L67    | This is a massive win for human readability. When you look at that `imageBarrier` block, you see a complete "handshake." You know exactly what work is finishing (`src`) and exactly what work is waiting (`dst`). There’s no need to hunt through function arguments or global variables to find the other half of the dependency.
+b017 h2       L69    | Granular Control with 64-bit Masks
+b018 p        L71    | Another technical reason for the switch was simple math. The original Vulkan 1.0 flags were 32-bit bitmasks. As Vulkan evolved, we added Ray Tracing, Mesh Shading, Video Encoding, and more. We were literally running out of bits.
+b019 p        L73    | With `vk::PipelineStageFlagBits2`, we’ve moved to 64-bit masks. This gives us the headroom to target specific hardware units with surgical precision.
+b020 h3       L75    | The Power of "None"
+b021 p        L77    | In legacy Vulkan, if you didn’t need a memory dependency (just an execution one), you often had to pass `0` or use confusing flags like `BOTTOM_OF_PIPE`. In Sync 2, we have an explicit `vk::PipelineStageFlagBits2::eNone` and `vk::AccessFlagBits2::eNone`.
+b022 p        L79    | If you’re doing a layout transition that doesn’t require a memory flush (very rare, but possible), or if you just want to be absolutely clear that a certain barrier has no effect on a specific stage, `eNone` is your best friend. It makes the code self-documenting.
+b023 h2       L81    | Sync 2 as a Mental Model
+b024 p        L83    | Think of Synchronization 2 not as a new API, but as a better way to talk to the GPU. In the old system, you were shouting broad commands at the hardware: "EVERYONE STOP UNTIL THE RENDERING IS DONE!"
+b025 p        L85    | In Synchronization 2, you’re having a more nuanced conversation: "Hey, Color Attachment Output, once you’re done writing this specific image, let the Fragment Shader know it’s safe to start reading it."
+b026 p        L87    | This "human-to-human" level of clarity is why we’ve built our entire engine around these structures. It reduces the cognitive load on you, the developer, and it gives the driver the exact information it needs to keep the GPU’s "pipeline" full of work.
+b027 h2       L89    | Putting it Together in the Engine
+b028 p        L91    | In a real-world engine, synchronization isn’t just about single transitions; it’s about orchestrating the entire flow of data between passes. A perfect example of the Synchronization 2 "win" can be found in our `Renderer` class, specifically during a complex operation like a reflection pass.
+b029 p        L93    | When rendering reflections, we often need to transition multiple resources at once—for example, a color buffer and a depth buffer. In the legacy API, these would be forced into a "log jam" where both would have to wait for the union of all stages. With Synchronization 2, we can batch them while maintaining their unique requirements.
+b030 code cpp      L96    (39 lines, kept as is)
+b031 p        L137   | To see the "win" here, let’s look at the legacy alternative for that same `renderReflectionPass` operation. You would have been forced to combine your stage masks at the function level:
+b032 code cpp      L140   (28 lines, kept as is)
+b033 p        L170   | In this legacy version, you are forced to pass a single `srcStageMask` that is the union of `eColorAttachmentOutput` and `eEarlyFragmentTests`. This means the GPU would have to wait for **both** the color writes and the depth tests of all previous work to finish before it could even **start** transitioning either image.
+b034 p        L172   | With Synchronization 2, if the depth tests finish early, the driver can begin the `toDepth` transition immediately, even if the color hardware is still busy. This keeps the GPU’s "log jam" from forming, allowing different parts of the hardware to work at their own pace.
+b035 p        L174   | This code typically lives inside your frame recording logic, often in a dedicated pass function like `renderReflectionPass`, just before calling `beginRendering`. By placing the synchronization logic right where the resource is needed, and grouping related transitions into a single `vk::DependencyInfo`, you create a "Chain of Intent" that is both easy for you to read and optimal for the hardware to execute.
+b036 h2       L176   | Implementation: Modernizing Simple Engine
+b037 p        L178   | While ``Simple Engine’s renderer has been largely modernized to use the `pipelineBarrier2`` calls we’ve discussed, the codebase still contains "legacy islands" that we are in the process of refactoring. A prime example is the `PhysicsSystem` (`physics_system.cpp`), which still uses the old-style `pipelineBarrier` for synchronizing its compute dispatches.
+b038 p        L180   | If you look into `PhysicsSystem::SimulatePhysicsOnGPU`, you’ll see transitions that look like this:
+b039 code cpp      L183   (8 lines, kept as is)
+b040 p        L193   | In the upcoming "Synchronization Upgrade" branch of `Simple Engine`, we will replace these with the cleaner `vk::DependencyInfo` and `vk::BufferMemoryBarrier2`. This will allow us to move away from global memory barriers and target the specific physics buffers, reducing the performance penalty on architectures with complex cache hierarchies.
+b041 p        L195   | In the next section, we’ll dive deeper into how to pick the right stages and flags to squeeze every last drop of performance out of the hardware.
+b042 h2       L197   | Navigation
+b043 p        L199   | Previous: [Execution vs. Memory Dependencies](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/02_execution_vs_memory.html) \| Next: [Refined Pipeline Stages](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/04_refined_pipeline_stages.html)

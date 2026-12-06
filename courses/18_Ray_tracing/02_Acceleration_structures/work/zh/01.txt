@@ -1,0 +1,94 @@
+# Acceleration Structures (BLAS/TLAS) — b001–b063（17 个代码块不译）
+
+@@ b001
+加速结构（BLAS/TLAS）
+@@ b002
+**目标**：为模型的几何体创建**底层加速结构**（Bottom-Level Acceleration Structure，BLAS），并创建**顶层加速结构**（Top-Level Acceleration Structure，TLAS）来实例化这些 BLAS。再把 TLAS 绑定到着色器，这样我们就能使用光线查询（ray query）了。
+@@ b003
+在场景中投射光线时，我们需要一个经过优化的结构，来快速判断光线命中了哪个三角形。GPU 使用加速结构把几何体分组装进包围盒（bounding box）里，从而可以跳过场景中的大片区域。光线遍历沿着一棵树向下进行，高效地缩小范围，直到找到相交的那个三角形。具体实现因 GPU 而异，并且对用户来说是不透明的。
+@@ b004
+一个盆栽场景的渲染结果，物体周围画有细白色线框盒。一个高盒子包住了带红色叶子的植物，另一个盒子包住了带绿色叶子的植物；还有几个盒子分别包住花盆、土壤和地面。一支橙色箭头指向包住红叶植物的那个高盒子。
+@@ b005
+我们的场景是一个简单的 3D 模型（桌上的一盆植物），从 OBJ 文件加载。提供的代码已经把模型的顶点、索引、法线和纹理加载进缓冲区，并把模型拆分成若干子网格（submesh），每个子网格都有自己的材质。
+@@ b006
+一个 BLAS 保存一个网格或物体的几何体（三角形）。一个 TLAS 保存 BLAS 的实例（带变换），构成完整的场景。我们会为每个不同的网格 / 材质各创建一个 BLAS，再创建一个引用它们的 TLAS。光线查询将使用这个 TLAS。在 Vulkan 中，构建一个加速结构（AS）涉及几个步骤：描述几何体、查询构建大小、分配缓冲区、创建 AS 句柄，然后发出构建命令。
+@@ b007
+任务 2：为每个子网格创建一个 BLAS
+@@ b008
+找到 `createAccelerationStructures` 的定义。在这一步，我们先为模型中的每个子网格创建 BLAS。代码里已经有一个遍历 `submeshes` 的循环，其中包含几何体数据。
+@@ b009
+首先，我们需要描述 BLAS 的几何体。`vk::AccelerationStructureGeometryKHR` 结构体就是用来做这件事的：
+@@ b011
+随后把它记录到构建信息（build info）结构体中：
+@@ b013
+接下来，我们需要查询 BLAS 的内存需求：
+@@ b015
+这个辅助函数使用 `device.getAccelerationStructureBuildSizesKHR()`，返回 BLAS 所需的内存大小。我们需要分配：
+@@ b016
+一个缓冲区，存放 BLAS 本身。
+@@ b017
+另一个缓冲区，用作构建过程中所需的临时空间（scratch）。
+@@ b018
+然后我们就可以创建这些缓冲区，并把它们存进持久数组，因为后面还会用到它们。
+@@ b019
+我们还需要创建 BLAS 句柄本身，这要用到 `vk::AccelerationStructureCreateInfoKHR`，以及这个使用了 `device.createAccelerationStructureKHR()` 的设备函数辅助函数。句柄会存进一个 vector 以备后用（记住每个子网格都需要一个）：
+@@ b021
+下面的示意图总结了我们到目前为止创建的所有结构和缓冲区：
+@@ b022
+用于创建底层加速结构的各结构示意图。一个类型为 BottomLevel、geometryCount 为 1 的 vk::AccelerationStructureBuildGeometryInfoKHR，其 pGeometries 持有一个 geometryType 为 Triangles 的 vk::AccelerationStructureGeometryKHR；它持有 vk::AccelerationStructureGeometryDataKHR，后者又持有带 vertexFormat、vertexData、vertexStride、indexType 和 indexData 的 vk::AccelerationStructureGeometryTrianglesDataKHR。构建信息传给 vkGetAccelerationStructureBuildSizesKHR()，后者填充一个带 accelerationStructureSize 和 buildScratchSize 的 vk::AccelerationStructureBuildSizesInfoKHR。一个 blasBuffer 用于类型为 BottomLevel 的 vk::AccelerationStructureCreateInfoKHR，传给 vkCreateAccelerationStructureKHR()，产生名为 blas 的 vk::AccelerationStructureKHR。scratchBuffer 成为构建信息的 scratchData，blas 成为构建信息的 dstAccelerationStructure。
+@@ b023
+把所有东西合起来：我们需要提交一个命令缓冲区，在 GPU 上构建 BLAS。这通过命令缓冲区的 `buildAccelerationStructuresKHR()` 方法完成，它接受构建信息和一个范围（range）。范围提供了灵活性，可以一次性构建多个几何体，但这里每个 BLAS 只有一个几何体，所以保持最简单的形式：
+@@ b025
+最后，准备并提交一个命令缓冲区，为底层加速结构保存一个有效的句柄：
+@@ b027
+底层加速结构的构建示意图。一个类型为 BottomLevel、dstAccelerationStructure 设为 vk::AccelerationStructureKHR blas 的 vk::AccelerationStructureBuildGeometryInfoKHR，和一个带 primitiveCount 与 primitiveOffset 的 vk::AccelerationStructureBuildRangeInfoKHR，都传给 vkCmdBuildAccelerationStructuresKHR()，由它构建出 blas。
+@@ b028
+现在，场景中的每个模型都有一个 BLAS 了。接下来我们要把它们全部合并进一个 TLAS，供我们的片元着色器（fragment shader）使用。
+@@ b029
+任务 3：用 BLAS 的实例创建一个 TLAS
+@@ b030
+有了这些 BLAS 之后，我们需要创建一个引用它们的 TLAS。TLAS 将保存这些 BLAS 的实例，让我们可以用变换（位置、旋转、缩放）把它们摆放到场景中。
+@@ b031
+我们可以在创建 BLAS 的同一个子网格循环里创建实例。对于每个子网格，我们创建一个引用对应 BLAS 句柄的实例。`vk::AccelerationStructureInstanceKHR` 结构体就是用来做这件事的：
+@@ b033
+注意我们需要用 `device.getAccelerationStructureAddressKHR()` 获取 BLAS 的设备地址。我们还把变换矩阵暂时设成了单位矩阵，稍后在实验中会回过头来处理它。
+@@ b034
+所有实例都存进一个 vector 之后，我们需要为 TLAS 准备实例数据。这需要创建一个保存实例数据的缓冲区。
+@@ b035
+采用与 BLAS 非常相似的方法，我们需要为 TLAS 构建准备数据、查询缓冲区大小、分配缓冲区、创建 TLAS 句柄，并发出构建命令。下面的示意图标出了 TLAS 需要的主要改动：
+@@ b036
+用于创建顶层加速结构的各结构示意图，布局与底层那张相同。一个类型为 TopLevel、geometryCount 为 1 的 vk::AccelerationStructureBuildGeometryInfoKHR，其 pGeometries 持有一个 geometryType 为 Instances 的 vk::AccelerationStructureGeometryKHR；它持有 vk::AccelerationStructureGeometryDataKHR，以及一个 data 为 instanceBuffer 的 vk::AccelerationStructureGeometryInstancesDataKHR。构建信息传给 vkGetAccelerationStructureBuildSizesKHR()，后者填充一个带 accelerationStructureSize 和 buildScratchSize 的 vk::AccelerationStructureBuildSizesInfoKHR。一个 tlasBuffer 用于类型为 TopLevel 的 vk::AccelerationStructureCreateInfoKHR，传给 vkCreateAccelerationStructureKHR()，产生名为 tlas 的 vk::AccelerationStructureKHR。scratchBuffer 成为构建信息的 scratchData，tlas 成为构建信息的 dstAccelerationStructure。
+@@ b037
+为了给 TLAS 准备几何体数据，我们使用 `vk::GeometryTypeKHR::eInstances` 来表明我们要从 BLAS 的实例构建一个 TLAS：
+@@ b039
+随后把它记录到构建信息结构体中：
+@@ b041
+接下来，我们需要查询 TLAS 的内存需求：
+@@ b043
+然后我们再次创建所需的缓冲区。
+@@ b044
+创建 TLAS 句柄时，我们像之前一样使用 `device.createAccelerationStructureKHR()`：
+@@ b046
+我们还需要再一次为 TLAS 准备构建范围。这和 BLAS 那边类似，只是这次使用的是实例数量。然后就可以提交命令缓冲区来构建 TLAS 了：
+@@ b048
+完成了！你现在创建好了一个 TLAS，它引用了模型中所有子网格的 BLAS。这个 TLAS 已经可以在片元着色器的光线查询中使用了。
+@@ b049
+任务 4：把加速结构绑定到着色器
+@@ b050
+为了在着色器中使用加速结构，我们需要为 TLAS 添加一个描述符集绑定。这要在 `createDescriptorSetLayout()` 函数中完成（目前可以忽略编号更高的那些绑定）：
+@@ b052
+接下来，我们需要更新描述符集来绑定 TLAS。这要在 `updateDescriptorSets()` 函数中完成：
+@@ b054
+稍后调用 `device.updateDescriptorSets()`，把 TLAS 也放进列表里：
+@@ b056
+最后，在着色器中添加对应的属性：
+@@ b058
+使用以下命令重新构建并运行：
+@@ b060
+你不会看到任何视觉上的差别，但请放心，你的加速结构现在已经设置完毕，随时可以在片元着色器中使用了。
+@@ b061
+导航
+@@ b062
+上一页：[动态渲染](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/01_Dynamic_rendering.html)
+@@ b063
+下一页：[光线查询阴影](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/03_Ray_query_shadows.html)

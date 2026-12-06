@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Non-Uniform Indexing: Resource Arrays in Subgroups :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Non-Uniform Indexing: Resource Arrays in Subgroups</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_descriptor_limit">The Descriptor Limit</a></li><li data-level="1"><a href="#_non_uniform_indexing_descriptor_indexing">Non-Uniform Indexing (Descriptor Indexing)</a><ul><li data-level="2"><a href="#_glsl_nonuniformext">GLSL: nonuniformEXT</a></li></ul></li><li data-level="1"><a href="#_why_is_this_a_subgroup_feature">Why Is This a Subgroup Feature?</a></li><li data-level="1"><a href="#_performance_best_practices">Performance Best Practices</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_descriptor_limit"><a class="anchor" href="#_the_descriptor_limit"></a>The Descriptor Limit</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In traditional Vulkan, <strong>descriptor sets</strong> (collections of resources like textures or buffers) are "uniform" across a draw call or dispatch. This means that every thread in a workgroup must access the same resource from a given descriptor set index.</p>
+</div>
+<div class="paragraph">
+<p>But what happens if you have an array of textures, and you want thread A to access texture index 5 while thread B in the same subgroup wants texture index 12? In early Vulkan, this would result in undefined behavior or a device crash.</p>
+</div>
+<div class="paragraph">
+<p>This is where <strong>Non-Uniform Indexing</strong> comes in.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_non_uniform_indexing_descriptor_indexing"><a class="anchor" href="#_non_uniform_indexing_descriptor_indexing"></a>Non-Uniform Indexing (Descriptor Indexing)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan’s <strong>Descriptor Indexing</strong> (standard since 1.2 and refined in 1.4) allows you to use a variable as an index into a descriptor array. However, because threads in a subgroup execute in lockstep, the hardware needs to know when an index might be different ("non-uniform") across the subgroup.</p>
+</div>
+<div class="paragraph">
+<p>In Slang (which inherits from HLSL), we use the <code>NonUniformResourceIndex</code> function to tell the compiler: "This index might be different for every thread, so don’t optimize it as a uniform value."</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// An array of textures in a descriptor set</span>
+<span class="hljs-type">Texture2D</span> textures<span class="hljs-meta">[]</span>;
+
+<span class="hljs-comment">// Each thread picks its own texture based on a material ID</span>
+<span class="hljs-type">uint</span> materialID = getMaterialID();
+
+<span class="hljs-comment">// We must explicitly mark the index as non-uniform</span>
+<span class="hljs-type">float4</span> color = textures<span class="hljs-meta">[NonUniformResourceIndex(materialID)]</span>.Sample(sampler, uv);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_glsl_nonuniformext"><a class="anchor" href="#_glsl_nonuniformext"></a>GLSL: nonuniformEXT</h3>
+<div class="paragraph">
+<p>In GLSL, this requires the <code>GL_EXT_nonuniform_qualifier</code> extension. Instead of a function call, you use a special keyword: <code>nonuniformEXT</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-meta">#extension GL_EXT_nonuniform_qualifier : enable</span>
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">uniform</span> <span class="hljs-type">sampler2D</span> textures[];
+
+<span class="hljs-comment">// The GLSL equivalent of NonUniformResourceIndex</span>
+<span class="hljs-type">uint</span> materialID = getMaterialID();
+<span class="hljs-type">vec4</span> color = <span class="hljs-built_in">texture</span>(textures[nonuniformEXT(materialID)], uv);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Without <code>nonuniformEXT</code>, the compiler might assume <code>materialID</code> is the same for all threads in a subgroup and optimize the access, which would lead to incorrect results (all threads would get the same texture value, likely from the first thread’s index).</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_is_this_a_subgroup_feature"><a class="anchor" href="#_why_is_this_a_subgroup_feature"></a>Why Is This a Subgroup Feature?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You might wonder why this is in the subgroup chapter instead of the memory chapter. The reason is how the hardware executes this instruction.</p>
+</div>
+<div class="paragraph">
+<p>When a subgroup encounters a non-uniform index, the GPU must <strong>scalarize</strong> (serialize the access for each unique index) the access. It effectively loops through the unique indices present in the subgroup:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Find all threads wanting texture 5.</p>
+</li>
+<li>
+<p>Perform the load for those threads.</p>
+</li>
+<li>
+<p>Find all threads wanting texture 12.</p>
+</li>
+<li>
+<p>Perform the load for those threads.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This process is handled by the hardware, but it relies on the same subgroup partitioning logic we discussed in the previous section. By understanding that this "looping" happens at the subgroup level, you can better predict the performance impact of divergent resource access.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_best_practices"><a class="anchor" href="#_performance_best_practices"></a>Performance Best Practices</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Minimize Divergence</strong>: If all 32 threads in a subgroup access the same texture, the hardware only needs to do one load. If all 32 threads access <strong>different</strong> textures, the load operation might take up to 32 times longer.</p>
+</li>
+<li>
+<p><strong>Subgroup Sorting</strong>: If you have a large workload, consider sorting it so that threads in the same subgroup are more likely to access the same or nearby resources.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Subgroup operations represent a paradigm shift in GPU programming. By moving from "workgroup-wide synchronization" to "wave-aware communication," you can unlock the full potential of modern GPU architectures.</p>
+</div>
+<div class="paragraph">
+<p>In the next chapter, we’ll step back and look at how these Vulkan compute concepts interact with the broader ecosystem, starting with <strong>OpenCL on Vulkan</strong>.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_subgroup_partitioning.html" class="xref page">Previous: Subgroup Partitioning</a> | <a href="../05_OpenCL_on_Vulkan/01_introduction.html" class="xref page">Next: OpenCL on Vulkan</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

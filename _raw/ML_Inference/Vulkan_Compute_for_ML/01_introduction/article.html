@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vulkan Compute for ML: Introduction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vulkan Compute for ML: Introduction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_what_this_chapter_covers">What This Chapter Covers</a></li><li data-level="1"><a href="#_prerequisites">Prerequisites</a></li><li data-level="1"><a href="#_why_this_chapter_matters">Why This Chapter Matters</a></li><li data-level="1"><a href="#_what_youll_build">What You’ll Build</a></li><li data-level="1"><a href="#_how_to_use_this_chapter">How to Use This Chapter</a></li><li data-level="1"><a href="#_whats_inside">What’s Inside</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You’ve learned what machine learning inference is, how neural networks work, and how to integrate third-party ML libraries with your Vulkan applications. Now it’s time to dive deeper: implementing ML inference operations yourself using Vulkan compute shaders.</p>
+</div>
+<div class="paragraph">
+<p>This chapter bridges the gap between ML concepts and GPU implementation. We’ll review Vulkan compute pipelines with an ML focus, implement fundamental operations as compute shaders, build a complete working example, and establish patterns you’ll use throughout the rest of the tutorial.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_this_chapter_covers"><a class="anchor" href="#_what_this_chapter_covers"></a>What This Chapter Covers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter is structured to build your understanding progressively, from Vulkan compute fundamentals to complete ML operations.</p>
+</div>
+<div class="paragraph">
+<p><strong>Vulkan Compute Pipeline Review</strong>: We’ll start by reviewing Vulkan’s compute pipeline, but with a specific focus on ML workloads. You already know how to create compute pipelines from the main tutorial, but ML inference has specific patterns and requirements. We’ll discuss descriptor set layouts for tensor data, work group sizing for different operations, and memory access patterns that matter for ML.</p>
+</div>
+<div class="paragraph">
+<p><strong>Compute Shaders for ML Operations</strong>: The heart of this chapter is implementing ML operations as compute shaders. We’ll start simple—element-wise operations like ReLU activation—and build up to more complex operations like matrix multiplication and convolution. Each operation will be explained both mathematically (what it does) and computationally (how to implement it efficiently on the GPU).</p>
+</div>
+<div class="paragraph">
+<p><strong>Data Management</strong>: ML inference involves moving large amounts of data—input tensors, weights, intermediate activations, outputs. We’ll cover how to organize this data in GPU memory, how to transfer it efficiently, and how to reuse memory to minimize footprint. This is where theory meets practice: understanding tensor layouts, alignment requirements, and buffer management.</p>
+</div>
+<div class="paragraph">
+<p><strong>Synchronization</strong>: Neural networks are sequences of dependent operations. Layer 2 can’t start until layer 1 finishes. We’ll cover how to use pipeline barriers, memory barriers, and execution dependencies to ensure correct ordering while maximizing parallelism where possible.</p>
+</div>
+<div class="paragraph">
+<p><strong>Complete Working Example</strong>: Theory without practice is hollow. We’ll build a complete, runnable example: vector addition. This might seem trivial compared to neural networks, but it demonstrates the entire pipeline—loading data, dispatching compute work, synchronizing, reading results—in a form simple enough to understand completely. Once you grasp this pattern, scaling to more complex operations is straightforward.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_prerequisites"><a class="anchor" href="#_prerequisites"></a>Prerequisites</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter assumes you’re comfortable with Vulkan compute pipelines. Specifically, you should understand:</p>
+</div>
+<div class="paragraph">
+<p><strong>Compute Pipeline Basics</strong>: Creating compute pipelines, binding descriptor sets, dispatching work groups. If you need a refresher, revisit the Compute Shader chapters in the main Vulkan tutorial.</p>
+</div>
+<div class="paragraph">
+<p><strong>Slang Compute Shaders</strong>: Writing compute shaders in Slang, understanding work group organization, using shared memory. We’ll write several compute shaders in this chapter, and you need to be comfortable with the basics.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory Management</strong>: Allocating buffers, managing device memory, transferring data between host and device. ML inference involves significant memory management, and you need to understand Vulkan’s memory model.</p>
+</div>
+<div class="paragraph">
+<p><strong>Synchronization Primitives</strong>: Pipeline barriers, memory barriers, execution dependencies. We’ll use these extensively to coordinate ML operations.</p>
+</div>
+<div class="paragraph">
+<p>Throughout this chapter, we use vk::raii (Vulkan HPP RAII wrappers) for resource management, consistent with the Building a Simple Engine tutorial. This provides automatic resource cleanup and cleaner code compared to C-style Vulkan API.</p>
+</div>
+<div class="paragraph">
+<p>You should also understand the ML concepts from the previous chapters—what tensors are, how neural network layers work, what operations like convolution and activation functions do. We’ll implement these operations, so you need to know what they’re supposed to compute.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_this_chapter_matters"><a class="anchor" href="#_why_this_chapter_matters"></a>Why This Chapter Matters</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The previous chapter covered when to use third-party libraries versus custom implementation. As a reminder: for most production applications, use established libraries like ONNX Runtime or TensorFlow Lite. They’re battle-tested, optimized, and maintained.</p>
+</div>
+<div class="paragraph">
+<p>This chapter takes the "custom implementation" path for two reasons. First, understanding how ML operations map to GPU compute makes you better at using libraries—you’ll understand performance characteristics, debug issues more effectively, and make informed optimization decisions. Second, there are specialized scenarios (tight graphics integration, rendering AI, novel operations, embedded constraints) where custom implementation is the right choice.</p>
+</div>
+<div class="paragraph">
+<p>Even if you never deploy custom implementations in production, the knowledge you gain here is valuable. Let’s dive into the technical details.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_youll_build"><a class="anchor" href="#_what_youll_build"></a>What You’ll Build</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By the end of this chapter, you’ll have implemented:</p>
+</div>
+<div class="paragraph">
+<p><strong>A complete Vulkan compute infrastructure for ML operations</strong>: Descriptor set layouts, pipeline creation, memory management, and synchronization patterns that work for ML workloads.</p>
+</div>
+<div class="paragraph">
+<p><strong>Several fundamental ML operations as compute shaders</strong>: Element-wise operations (ReLU, sigmoid), matrix operations (matrix-vector multiply, matrix-matrix multiply), and the foundation for more complex operations like convolution.</p>
+</div>
+<div class="paragraph">
+<p><strong>A working vector addition example</strong>: A complete, runnable application that demonstrates the entire pipeline from data loading to result verification. This serves as a template for more complex operations.</p>
+</div>
+<div class="paragraph">
+<p><strong>Patterns and techniques you’ll use throughout the tutorial</strong>: Memory management strategies, synchronization patterns, debugging approaches, and optimization techniques that apply to all ML operations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_to_use_this_chapter"><a class="anchor" href="#_how_to_use_this_chapter"></a>How to Use This Chapter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter is hands-on. We’ll explain concepts, then implement them. You should follow along, writing and running the code yourself. Don’t just read—type the code, compile it, run it, experiment with it.</p>
+</div>
+<div class="paragraph">
+<p>Start with the Vulkan compute review even if you think you know it. The ML-specific focus will highlight aspects you might not have considered. Then work through the operations in order—each builds on the previous ones.</p>
+</div>
+<div class="paragraph">
+<p>When we implement operations, we’ll show both the mathematical definition and the compute shader implementation. Make sure you understand both. The math tells you what the operation should compute; the shader tells you how to compute it efficiently on the GPU.</p>
+</div>
+<div class="paragraph">
+<p>The vector addition example is crucial. It’s simple enough to understand completely, but complete enough to demonstrate all the patterns you’ll use for more complex operations. Study it carefully, make sure you understand every line, and use it as a template for your own implementations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_whats_inside"><a class="anchor" href="#_whats_inside"></a>What’s Inside</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Here’s what we’ll cover in the following sections:</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="02_compute_pipeline_review.html" class="xref page">Vulkan Compute Pipeline Review</a></strong> - A focused review of Vulkan compute pipelines with emphasis on ML-specific requirements: descriptor layouts for tensors, work group sizing strategies, memory access patterns, and pipeline creation patterns that work well for ML operations.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="03_element_wise_operations.html" class="xref page">Element-Wise Operations</a></strong> - The simplest ML operations: ReLU, sigmoid, tanh, and other activation functions. We’ll implement these as compute shaders, discussing parallelization strategies, numerical stability, and performance considerations.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="04_matrix_operations.html" class="xref page">Matrix Operations</a></strong> - Matrix-vector and matrix-matrix multiplication, the workhorses of neural networks. We’ll cover naive implementations, tiled implementations using shared memory, and optimization techniques for different matrix sizes.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="05_data_management.html" class="xref page">Data Management</a></strong> - How to organize tensor data in GPU memory, transfer data efficiently, manage memory allocation and reuse, and handle different tensor layouts (NCHW vs NHWC, row-major vs column-major).</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="06_synchronization.html" class="xref page">Synchronization</a></strong> - Using pipeline barriers, memory barriers, and execution dependencies to coordinate ML operations. We’ll cover synchronization patterns for sequential operations, parallel branches, and memory reuse.</p>
+</div>
+<div class="paragraph">
+<p><strong><a href="07_vector_addition_example.html" class="xref page">Vector Addition Example</a></strong> - A complete, working example that demonstrates the entire pipeline: setting up Vulkan compute, loading data, dispatching work, synchronizing, and verifying results. This serves as a template for more complex operations.</p>
+</div>
+<div class="paragraph">
+<p>Each section builds on the previous ones, creating a complete picture of how to implement ML inference with Vulkan compute shaders. By the end of this chapter, you’ll have both the understanding and the practical code to implement neural network operations on the GPU.</p>
+</div>
+<div class="paragraph">
+<p>Let’s begin by reviewing Vulkan compute pipelines with an ML focus.</p>
+</div>
+<div class="paragraph">
+<p><a href="../Third_Party_Libraries/16_choosing_compiler.html" class="xref page">Previous: Choosing the Right ML Compiler</a> | <a href="02_compute_pipeline_review.html" class="xref page">Next: Vulkan Compute Pipeline Review</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

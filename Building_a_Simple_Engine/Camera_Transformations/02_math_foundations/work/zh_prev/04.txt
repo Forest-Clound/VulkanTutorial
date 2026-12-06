@@ -1,0 +1,220 @@
+# 02_math_foundations 译文 4/5（b245–b320，代码块未译）
+
+@@ b245
+用四元数表示旋转
+
+@@ b246
+旋转矩阵虽然够用，但四元数（quaternion）在某些旋转操作上更有优势，尤其是平滑的相机运动，以及避免"万向节死锁"（gimbal lock，在某些朝向下会失去一个自由度）。
+
+@@ b247
+为什么使用四元数？
+
+@@ b248
+表示更紧凑（4 个分量，而旋转矩阵需要 9 个）
+
+@@ b249
+更容易在朝向之间做平滑插值（对相机动画很重要）
+
+@@ b250
+避免欧拉角（pitch 俯仰、yaw 偏航、roll 翻滚）可能出现的万向节死锁问题
+
+@@ b252
+3D 图形中的坐标系
+
+@@ b253
+理解不同的坐标系对实现相机系统至关重要。数据在渲染管线中流动时会经历多次变换：
+
+@@ b254
+**局部空间（物体空间）**：相对于物体原点的坐标
+
+@@ b255
+顶点最初就是相对于它们自己的物体来定义的
+
+@@ b256
+**世界空间**：相对于世界原点的坐标
+
+@@ b257
+物体在场景中相对于彼此摆放的位置
+
+@@ b258
+**视图空间（相机空间）**：相对于相机的坐标
+
+@@ b259
+从相机的位置和朝向所看到的世界
+
+@@ b260
+相机位于原点 (0,0,0)，沿负 Z 轴方向观察
+
+@@ b261
+**裁剪空间**：投影之后的坐标，每个轴上的范围都是 \[-w, w\]
+
+@@ b262
+决定屏幕上什么是可见的（位于视锥之内）
+
+@@ b263
+**屏幕空间**：用于在屏幕上显示的最终 2D 坐标
+
+@@ b264
+物体实际出现的像素位置
+
+@@ b265
+坐标系的手性
+
+@@ b266
+图形 API 和引擎使用的坐标系非右手即左手：
+
+@@ b267
+**右手系**（OpenGL 和 Vulkan 按约定采用）：
+
+@@ b268
+X 轴指向右
+
+@@ b269
+Y 轴指向上
+
+@@ b270
+Z 轴指向屏幕外（朝向观察者）
+
+@@ b271
+叉积：Z = X × Y（使用右手定则）
+
+@@ b272
+**左手系**（DirectX 采用）：
+
+@@ b273
+X 轴指向右
+
+@@ b274
+Y 轴指向上
+
+@@ b275
+Z 轴指向屏幕内（背离观察者）
+
+@@ b276
+叉积：Z = X × Y（使用左手定则）
+
+@@ b278
+对相机系统的影响
+
+@@ b279
+坐标系的手性会影响你设置相机的方式：
+
+@@ b280
+在右手系中（Vulkan 约定）：
+
+@@ b281
+相机通常沿负 Z 轴方向观察
+
+@@ b282
+"look"向量通常以负 Z 方向存储
+
+@@ b283
+视图矩阵的构造对叉积使用右手定则
+
+@@ b284
+从视图矩阵中提取坐标轴时：
+
+@@ b285
+右向量：视图矩阵的 X 轴
+
+@@ b286
+上向量：视图矩阵的 Y 轴
+
+@@ b287
+前向向量：视图矩阵的负 Z 轴
+
+@@ b288
+变换管线
+
+@@ b289
+变换管线通常遵循这样的顺序：局部空间 → 世界空间 → 视图空间 → 裁剪空间 → 屏幕空间
+
+@@ b291
+在下一节中，我们将实现这些数学概念，为我们的 Vulkan 应用程序创建一个灵活的相机系统。
+
+@@ b292
+延伸资源
+
+@@ b293
+如果你觉得其中一些数学概念颇有难度，或者想加深理解，下面按主题整理了一些有用的资源：
+
+@@ b294
+通用 3D 数学资源
+
+@@ b295
+**书籍**：
+
+@@ b296
+Eric Lengyel 的《Mathematics for 3D Game Programming and Computer Graphics》——全面的 3D 数学参考书
+
+@@ b297
+Fletcher Dunn 和 Ian Parberry 的《3D Math Primer for Graphics and Game Development》——对初学者非常友好的入门书
+
+@@ b298
+James M. Van Verth 和 Lars M. Bishop 的《Essential Mathematics for Games and Interactive Applications》——讲究实用，附有代码示例
+
+@@ b299
+**在线课程**：
+
+@@ b300
+[Khan Academy 线性代数](https://www.khanacademy.org/math/linear-algebra)——涵盖向量和矩阵基础的免费课程
+
+@@ b301
+[Mathematics for Machine Learning：线性代数](https://www.coursera.org/learn/linear-algebra-machine-learning)——涵盖向量、矩阵和变换
+
+@@ b302
+**交互式工具**：
+
+@@ b303
+[Quaternion Visualizer](https://eater.net/quaternions)——四元数旋转的交互式可视化
+
+@@ b304
+[交互式 3D 变换](https://math.hws.edu/graphicsbook/c3/s5.html)——试验各种不同的变换
+
+@@ b305
+向量与向量运算
+
+@@ b306
+**教程**：
+
+@@ b307
+[Scratchapixel：向量](https://www.scratchapixel.com/lessons/mathematics-physics-for-computer-graphics/geometry/vectors.html)——配图的详细讲解
+
+@@ b308
+[3Blue1Brown：线性代数的本质](https://www.youtube.com/watch?v=fNk_zzaMoSs&list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab)——对向量的精彩可视化讲解
+
+@@ b309
+**交互式工具**：
+
+@@ b310
+[GeoGebra：向量运算](https://www.geogebra.org/m/qCHzkpXh)——交互式地演示向量加法、减法、点积和叉积
+
+@@ b311
+[点积可视化](https://www.falstad.com/dotproduct/)——点积的交互式可视化
+
+@@ b312
+矩阵与变换
+
+@@ b313
+**教程**：
+
+@@ b314
+[Scratchapixel：变换](https://www.scratchapixel.com/lessons/mathematics-physics-for-computer-graphics/geometry/transformations.html)——变换矩阵的详细讲解
+
+@@ b315
+[LearnOpenGL：变换](https://learnopengl.com/Getting-started/Transformations)——图形学中变换的实用指南
+
+@@ b316
+**交互式工具**：
+
+@@ b317
+[ShaderToy：矩阵变换](https://www.shadertoy.com/view/ltBXW3)——矩阵变换的交互式可视化
+
+@@ b318
+[Red Blob Games：交互式变换](https://www.redblobgames.com/articles/transform/)——2D 变换的可视化讲解（概念可以推广到 3D）
+
+@@ b319
+四元数
+
+@@ b320
+**教程**：

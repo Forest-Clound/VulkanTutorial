@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synchronization :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Synchronization</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_understanding_the_problem">Understanding the Problem</a><ul><li data-level="2"><a href="#_dependencies_in_neural_networks">Dependencies in Neural Networks</a></li><li data-level="2"><a href="#_parallel_branches">Parallel Branches</a></li><li data-level="2"><a href="#_memory_reuse">Memory Reuse</a></li></ul></li><li data-level="1"><a href="#_vulkan_synchronization_primitives">Vulkan Synchronization Primitives</a><ul><li data-level="2"><a href="#_pipeline_barriers_the_workhorse">Pipeline Barriers: The Workhorse</a></li><li data-level="2"><a href="#_buffer_memory_barriers_fine_grained_control">Buffer Memory Barriers: Fine-Grained Control</a></li><li data-level="2"><a href="#_execution_vs_memory_dependencies">Execution vs Memory Dependencies</a></li></ul></li><li data-level="1"><a href="#_synchronization_patterns_for_ml_operations">Synchronization Patterns for ML Operations</a><ul><li data-level="2"><a href="#_pattern_1_sequential_layers">Pattern 1: Sequential Layers</a></li><li data-level="2"><a href="#_pattern_2_parallel_branches">Pattern 2: Parallel Branches</a></li><li data-level="2"><a href="#_pattern_3_memory_reuse">Pattern 3: Memory Reuse</a></li></ul></li><li data-level="1"><a href="#_optimizing_synchronization">Optimizing Synchronization</a><ul><li data-level="2"><a href="#_barrier_granularity">Barrier Granularity</a></li><li data-level="2"><a href="#_batching_barriers">Batching Barriers</a></li><li data-level="2"><a href="#_avoiding_unnecessary_barriers">Avoiding Unnecessary Barriers</a></li></ul></li><li data-level="1"><a href="#_debugging_synchronization_issues">Debugging Synchronization Issues</a><ul><li data-level="2"><a href="#_validation_layers">Validation Layers</a></li><li data-level="2"><a href="#_systematic_testing">Systematic Testing</a></li><li data-level="2"><a href="#_overly_conservative_synchronization">Overly Conservative Synchronization</a></li><li data-level="2"><a href="#_renderdoc_and_gpu_debuggers">RenderDoc and GPU Debuggers</a></li></ul></li><li data-level="1"><a href="#_complete_example_three_layer_network">Complete Example: Three-Layer Network</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Neural networks are sequences of dependent operations. Layer 2 can’t start until layer 1 completes. Layer 5 can’t read from a buffer that layer 4 is still writing to. This creates a fundamental challenge: how do you enforce these dependencies while still allowing parallelism where possible?</p>
+</div>
+<div class="paragraph">
+<p>Vulkan gives you explicit control over synchronization, which is both powerful and dangerous. Too little synchronization leads to race conditions—operations reading data before it’s written, producing incorrect results. Too much synchronization serializes execution, wasting the GPU’s parallel processing power and hurting performance.</p>
+</div>
+<div class="paragraph">
+<p>This chapter explores how to synchronize ML operations correctly and efficiently. We’ll cover Vulkan’s synchronization primitives, patterns for sequential and parallel operations, and practical techniques for managing dependencies in neural network inference.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_the_problem"><a class="anchor" href="#_understanding_the_problem"></a>Understanding the Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into Vulkan’s synchronization mechanisms, let’s understand what we’re trying to solve.</p>
+</div>
+<div class="sect2">
+<h3 id="_dependencies_in_neural_networks"><a class="anchor" href="#_dependencies_in_neural_networks"></a>Dependencies in Neural Networks</h3>
+<div class="paragraph">
+<p>Consider a simple three-layer network:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">Input → Layer 1 (Conv) → Layer 2 (ReLU) → Layer 3 (Pool) → Output</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The dependencies are clear:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Layer 2 depends on Layer 1’s output</p>
+</li>
+<li>
+<p>Layer 3 depends on Layer 2’s output</p>
+</li>
+<li>
+<p>Each layer must complete before the next begins</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This is a <strong>sequential dependency chain</strong>. Without proper synchronization, Layer 2 might start reading Layer 1’s output buffer before Layer 1 finishes writing to it. The result? Garbage data, incorrect predictions, and hours of debugging.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_parallel_branches"><a class="anchor" href="#_parallel_branches"></a>Parallel Branches</h3>
+<div class="paragraph">
+<p>Modern networks aren’t always sequential. Consider a residual network (ResNet) block:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">Input → Conv1 → Conv2 → Add → Output
+  ↓                        ↑
+  └────────────────────────┘</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The input flows through two paths: one through Conv1 and Conv2, another directly to the Add operation (the skip connection). These paths are independent—Conv1 and the skip connection can execute in parallel. But the Add operation depends on both paths completing.</p>
+</div>
+<div class="paragraph">
+<p>This creates <strong>parallel branches with a synchronization point</strong>. You want Conv1 and the skip connection to run concurrently (maximizing GPU utilization), but you need to ensure both complete before Add starts.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_memory_reuse"><a class="anchor" href="#_memory_reuse"></a>Memory Reuse</h3>
+<div class="paragraph">
+<p>To minimize memory usage, you reuse buffers. Layer 1’s output buffer might be reused for Layer 3’s output (since Layer 2 doesn’t need Layer 1’s output anymore after it completes).</p>
+</div>
+<div class="paragraph">
+<p>This creates <strong>write-after-read dependencies</strong>. Layer 3 can’t start writing to the buffer until Layer 2 finishes reading from it. Without synchronization, Layer 3 might overwrite data that Layer 2 is still using.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vulkan_synchronization_primitives"><a class="anchor" href="#_vulkan_synchronization_primitives"></a>Vulkan Synchronization Primitives</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan provides several synchronization mechanisms. Understanding each one and when to use it is essential.</p>
+</div>
+<div class="sect2">
+<h3 id="_pipeline_barriers_the_workhorse"><a class="anchor" href="#_pipeline_barriers_the_workhorse"></a>Pipeline Barriers: The Workhorse</h3>
+<div class="paragraph">
+<p>Pipeline barriers are the primary synchronization mechanism for compute workloads. A pipeline barrier says: "All operations before this point must complete before any operations after this point begin."</p>
+</div>
+<div class="paragraph">
+<p>More precisely, a pipeline barrier specifies:</p>
+</div>
+<div class="paragraph">
+<p><strong>Source Stage</strong>: Which pipeline stage must complete before the barrier
+<strong>Destination Stage</strong>: Which pipeline stage must wait for the barrier
+<strong>Memory Barriers</strong>: What memory accesses must be made visible</p>
+</div>
+<div class="paragraph">
+<p>For ML inference, we typically use:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,  <span class="hljs-comment">// Previous layer wrote</span>
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead    <span class="hljs-comment">// Next layer reads</span>
+};
+
+commandBuffer.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,  <span class="hljs-comment">// Source: compute shader finished</span>
+    vk::PipelineStageFlagBits::eComputeShader,  <span class="hljs-comment">// Dest: compute shader waits</span>
+    {},
+    barrier,
+    <span class="hljs-literal">nullptr</span>,
+    <span class="hljs-literal">nullptr</span>
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This ensures that shader writes from the previous layer are visible to shader reads in the next layer.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_buffer_memory_barriers_fine_grained_control"><a class="anchor" href="#_buffer_memory_barriers_fine_grained_control"></a>Buffer Memory Barriers: Fine-Grained Control</h3>
+<div class="paragraph">
+<p>For more control, use buffer memory barriers that specify exactly which buffer is involved:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::BufferMemoryBarrier bufferBarrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+    .buffer = *intermediateBuffer,
+    .offset = <span class="hljs-number">0</span>,
+    .size = VK_WHOLE_SIZE
+};
+
+commandBuffer.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {},
+    <span class="hljs-literal">nullptr</span>,
+    bufferBarrier,
+    <span class="hljs-literal">nullptr</span>
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is more explicit: "This specific buffer was written by the previous shader and will be read by the next shader."</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_execution_vs_memory_dependencies"><a class="anchor" href="#_execution_vs_memory_dependencies"></a>Execution vs Memory Dependencies</h3>
+<div class="paragraph">
+<p>Vulkan distinguishes between two types of dependencies:</p>
+</div>
+<div class="paragraph">
+<p><strong>Execution Dependency</strong>: Operation A must finish before operation B starts. This is about ordering.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory Dependency</strong>: Writes from operation A must be visible to reads in operation B. This is about visibility.</p>
+</div>
+<div class="paragraph">
+<p>You need both. An execution dependency without a memory dependency means operation B waits for operation A to finish, but might not see A’s writes (due to caching). A memory dependency without an execution dependency is meaningless—you can’t make writes visible if the write hasn’t happened yet.</p>
+</div>
+<div class="paragraph">
+<p>Pipeline barriers provide both: the stage masks create the execution dependency, and the access masks create the memory dependency.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronization_patterns_for_ml_operations"><a class="anchor" href="#_synchronization_patterns_for_ml_operations"></a>Synchronization Patterns for ML Operations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s explore common synchronization patterns you’ll use in ML inference.</p>
+</div>
+<div class="sect2">
+<h3 id="_pattern_1_sequential_layers"><a class="anchor" href="#_pattern_1_sequential_layers"></a>Pattern 1: Sequential Layers</h3>
+<div class="paragraph">
+<p>The simplest pattern: a chain of dependent layers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Dispatch Layer 1</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer1Pipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *layer1DescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: Layer 1 writes must be visible to Layer 2 reads</span>
+vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead
+};
+
+cmd.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Dispatch Layer 2</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer2Pipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *layer2DescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: Layer 2 writes must be visible to Layer 3 reads</span>
+cmd.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Dispatch Layer 3</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer3Pipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *layer3DescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This pattern is straightforward: dispatch, barrier, dispatch, barrier, dispatch. Each barrier ensures the previous layer’s writes are visible to the next layer’s reads.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_pattern_2_parallel_branches"><a class="anchor" href="#_pattern_2_parallel_branches"></a>Pattern 2: Parallel Branches</h3>
+<div class="paragraph">
+<p>For networks with parallel paths (like ResNet), you want branches to execute concurrently but synchronize at merge points.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-comment">// Dispatch both branches (no barrier between them - they're independent)</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *branch1Pipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *branch1DescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX1, workGroupsY1, <span class="hljs-number">1</span>);
+
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *branch2Pipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *branch2DescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX2, workGroupsY2, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: Both branches must complete before merge</span>
+vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead
+};
+
+cmd.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Dispatch merge operation (reads from both branches)</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *mergePipeline);
+cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                       *pipelineLayout, <span class="hljs-number">0</span>, *mergeDescSet, <span class="hljs-literal">nullptr</span>);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key insight: no barrier between the two branches. They can execute in parallel. The barrier comes before the merge, ensuring both branches complete before the merge reads their outputs.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_pattern_3_memory_reuse"><a class="anchor" href="#_pattern_3_memory_reuse"></a>Pattern 3: Memory Reuse</h3>
+<div class="paragraph">
+<p>When reusing buffers, you need write-after-read synchronization:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Layer 1 writes to buffer A</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer1Pipeline);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: Layer 1 writes must be visible to Layer 2 reads</span>
+vk::MemoryBarrier barrier{
+    .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+    .dstAccessMask = vk::AccessFlagBits::eShaderRead
+};
+cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                    vk::PipelineStageFlagBits::eComputeShader,
+                    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Layer 2 reads from buffer A, writes to buffer B</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer2Pipeline);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);
+
+<span class="hljs-comment">// Barrier: Layer 2 reads must complete before Layer 3 writes to buffer A</span>
+barrier.srcAccessMask = vk::AccessFlagBits::eShaderRead;
+barrier.dstAccessMask = vk::AccessFlagBits::eShaderWrite;
+cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                    vk::PipelineStageFlagBits::eComputeShader,
+                    {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+<span class="hljs-comment">// Layer 3 writes to buffer A (reusing Layer 1's buffer)</span>
+cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *layer3Pipeline);
+cmd.dispatch(workGroupsX, workGroupsY, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The second barrier is crucial: it ensures Layer 2 finishes reading from buffer A before Layer 3 starts writing to it. Without this, Layer 3 might overwrite data Layer 2 is still using.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_optimizing_synchronization"><a class="anchor" href="#_optimizing_synchronization"></a>Optimizing Synchronization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synchronization has cost. Every barrier potentially stalls the GPU. Let’s explore how to minimize this cost.</p>
+</div>
+<div class="sect2">
+<h3 id="_barrier_granularity"><a class="anchor" href="#_barrier_granularity"></a>Barrier Granularity</h3>
+<div class="paragraph">
+<p>You could insert a barrier after every single operation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">dispatch(op1);
+barrier();
+dispatch(op2);
+barrier();
+dispatch(op3);
+barrier();
+<span class="hljs-comment">// ... and so on</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is correct but inefficient. Each barrier forces the GPU to wait, even if the next operation doesn’t actually depend on the previous one.</p>
+</div>
+<div class="paragraph">
+<p>Better: only insert barriers where dependencies exist:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">dispatch(op1);  <span class="hljs-comment">// Writes to buffer A</span>
+dispatch(op2);  <span class="hljs-comment">// Writes to buffer B (independent of op1)</span>
+barrier();      <span class="hljs-comment">// Both must complete before op3</span>
+dispatch(op3);  <span class="hljs-comment">// Reads from buffers A and B</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Operations 1 and 2 can overlap. The barrier comes only when necessary—before operation 3 that depends on both.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_batching_barriers"><a class="anchor" href="#_batching_barriers"></a>Batching Barriers</h3>
+<div class="paragraph">
+<p>If multiple buffers need synchronization at the same point, use a single barrier with multiple buffer memory barriers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">vk::BufferMemoryBarrier barriers[<span class="hljs-number">3</span>] = {
+    {<span class="hljs-comment">/* buffer A */</span>},
+    {<span class="hljs-comment">/* buffer B */</span>},
+    {<span class="hljs-comment">/* buffer C */</span>}
+};
+
+cmd.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {}, <span class="hljs-literal">nullptr</span>, barriers, <span class="hljs-literal">nullptr</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is more efficient than three separate pipeline barrier calls.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_avoiding_unnecessary_barriers"><a class="anchor" href="#_avoiding_unnecessary_barriers"></a>Avoiding Unnecessary Barriers</h3>
+<div class="paragraph">
+<p>Some operations don’t need barriers:</p>
+</div>
+<div class="paragraph">
+<p><strong>Read-only operations</strong>: If two operations both read from the same buffer without writing, no barrier is needed between them. Reads don’t conflict.</p>
+</div>
+<div class="paragraph">
+<p><strong>Independent buffers</strong>: If operation A writes to buffer X and operation B writes to buffer Y, and neither reads the other’s buffer, no barrier is needed.</p>
+</div>
+<div class="paragraph">
+<p><strong>Same shader invocation</strong>: Within a single shader dispatch, work groups are implicitly synchronized at the end. You don’t need barriers within a single dispatch.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_debugging_synchronization_issues"><a class="anchor" href="#_debugging_synchronization_issues"></a>Debugging Synchronization Issues</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synchronization bugs are notoriously difficult to debug. The symptoms—incorrect results, occasional crashes, non-deterministic behavior—can be subtle.</p>
+</div>
+<div class="sect2">
+<h3 id="_validation_layers"><a class="anchor" href="#_validation_layers"></a>Validation Layers</h3>
+<div class="paragraph">
+<p>Enable Vulkan validation layers during development:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* validationLayers[] = {
+    <span class="hljs-string">"VK_LAYER_KHRONOS_validation"</span>
+};
+
+vk::InstanceCreateInfo createInfo{
+    .enabledLayerCount = <span class="hljs-number">1</span>,
+    .ppEnabledLayerNames = validationLayers
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Validation layers catch many synchronization errors: missing barriers, incorrect access masks, write-after-write hazards.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_systematic_testing"><a class="anchor" href="#_systematic_testing"></a>Systematic Testing</h3>
+<div class="paragraph">
+<p>Test with different input sizes and batch sizes. Synchronization bugs often appear only with specific data sizes or when the GPU is under heavy load.</p>
+</div>
+<div class="paragraph">
+<p>Run the same inference multiple times and verify results are identical. Non-deterministic results suggest a race condition.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_overly_conservative_synchronization"><a class="anchor" href="#_overly_conservative_synchronization"></a>Overly Conservative Synchronization</h3>
+<div class="paragraph">
+<p>When debugging, try adding barriers everywhere:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">dispatch(layer1);
+barrier();  <span class="hljs-comment">// Overly conservative</span>
+dispatch(layer2);
+barrier();  <span class="hljs-comment">// Overly conservative</span>
+dispatch(layer3);
+barrier();  <span class="hljs-comment">// Overly conservative</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If this fixes the problem, you know it’s a synchronization issue. Then remove barriers one by one to find the minimum necessary set.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_renderdoc_and_gpu_debuggers"><a class="anchor" href="#_renderdoc_and_gpu_debuggers"></a>RenderDoc and GPU Debuggers</h3>
+<div class="paragraph">
+<p>Tools like RenderDoc can capture and visualize command buffer execution. You can see the order of dispatches and barriers, helping identify where synchronization is missing or incorrect.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_complete_example_three_layer_network"><a class="anchor" href="#_complete_example_three_layer_network"></a>Complete Example: Three-Layer Network</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s put it all together with a complete example: a three-layer network with proper synchronization.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">SynchronizedInference</span> {</span>
+<span class="hljs-keyword">private</span>:
+    vk::raii::Device device;
+    vk::raii::CommandBuffer cmd;
+
+    <span class="hljs-comment">// Pipelines for each layer</span>
+    vk::raii::Pipeline convPipeline;
+    vk::raii::Pipeline reluPipeline;
+    vk::raii::Pipeline poolPipeline;
+
+    <span class="hljs-comment">// Descriptor sets for each layer</span>
+    vk::raii::DescriptorSet convDescSet;
+    vk::raii::DescriptorSet reluDescSet;
+    vk::raii::DescriptorSet poolDescSet;
+
+    vk::raii::PipelineLayout pipelineLayout;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">runInference</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height)</span> </span>{
+        <span class="hljs-comment">// Begin command buffer</span>
+        vk::CommandBufferBeginInfo beginInfo{
+            .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+        };
+        cmd.begin(beginInfo);
+
+        <span class="hljs-comment">// Layer 1: Convolution</span>
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *convPipeline);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                               *pipelineLayout, <span class="hljs-number">0</span>, *convDescSet, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-keyword">uint32_t</span> groupsX = (width + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+        <span class="hljs-keyword">uint32_t</span> groupsY = (height + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+        cmd.dispatch(groupsX, groupsY, <span class="hljs-number">1</span>);
+
+        <span class="hljs-comment">// Barrier: Convolution writes must be visible to ReLU reads</span>
+        vk::MemoryBarrier barrier{
+            .srcAccessMask = vk::AccessFlagBits::eShaderWrite,
+            .dstAccessMask = vk::AccessFlagBits::eShaderRead
+        };
+
+        cmd.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eComputeShader,
+            {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Layer 2: ReLU activation</span>
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *reluPipeline);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                               *pipelineLayout, <span class="hljs-number">0</span>, *reluDescSet, <span class="hljs-literal">nullptr</span>);
+        cmd.dispatch(groupsX, groupsY, <span class="hljs-number">1</span>);
+
+        <span class="hljs-comment">// Barrier: ReLU writes must be visible to Pooling reads</span>
+        cmd.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eComputeShader,
+            {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Layer 3: Max pooling</span>
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *poolPipeline);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                               *pipelineLayout, <span class="hljs-number">0</span>, *poolDescSet, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Pooling reduces dimensions by 2x</span>
+        cmd.dispatch(groupsX / <span class="hljs-number">2</span>, groupsY / <span class="hljs-number">2</span>, <span class="hljs-number">1</span>);
+
+        <span class="hljs-comment">// Final barrier: Ensure pooling completes before reading results</span>
+        barrier.srcAccessMask = vk::AccessFlagBits::eShaderWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eTransferRead;
+
+        cmd.pipelineBarrier(
+            vk::PipelineStageFlagBits::eComputeShader,
+            vk::PipelineStageFlagBits::eTransfer,
+            {}, barrier, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+        cmd.end();
+
+        <span class="hljs-comment">// Submit and wait</span>
+        vk::SubmitInfo submitInfo{
+            .commandBufferCount = <span class="hljs-number">1</span>,
+            .pCommandBuffers = &amp;*cmd
+        };
+
+        vk::<span class="hljs-function">raii::Fence <span class="hljs-title">fence</span><span class="hljs-params">(device, vk::FenceCreateInfo{})</span></span>;
+        <span class="hljs-comment">// RAII handles cleanup automatically</span>
+
+        <span class="hljs-built_in">queue</span>.submit(submitInfo, *fence);
+        <span class="hljs-keyword">auto</span> result = device.waitForFences(*fence, VK_TRUE, UINT64_MAX);
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This example demonstrates:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Sequential layer execution with barriers between layers</p>
+</li>
+<li>
+<p>Proper access masks (SHADER_WRITE → SHADER_READ)</p>
+</li>
+<li>
+<p>Final barrier before reading results (SHADER_WRITE → TRANSFER_READ)</p>
+</li>
+<li>
+<p>Work group calculation for different layer dimensions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synchronization is essential for correct ML inference with Vulkan compute. Pipeline barriers enforce execution and memory dependencies, ensuring operations complete in the correct order and writes are visible to subsequent reads.</p>
+</div>
+<div class="paragraph">
+<p>Key patterns include sequential layers (barrier between each layer), parallel branches (no barrier between branches, barrier before merge), and memory reuse (write-after-read barriers). Optimization involves minimizing barrier count, batching barriers, and avoiding unnecessary synchronization.</p>
+</div>
+<div class="paragraph">
+<p>Debugging synchronization issues requires validation layers, systematic testing, and tools like RenderDoc. When in doubt, start with conservative synchronization and optimize once correctness is established.</p>
+</div>
+<div class="paragraph">
+<p>With proper synchronization in place, you can build correct and efficient ML inference pipelines that leverage the GPU’s parallel processing power while maintaining the sequential dependencies inherent in neural networks.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_data_management.html" class="xref page">Previous: Data Management</a> | <a href="07_vector_addition_example.html" class="xref page">Next: Vector Addition Example</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

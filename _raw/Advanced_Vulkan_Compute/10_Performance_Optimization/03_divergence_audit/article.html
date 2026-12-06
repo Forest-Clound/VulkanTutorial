@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Divergence Audit: Identifying and Refactoring Branch Divergence :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Divergence Audit: Identifying and Refactoring Branch Divergence</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_identifying_divergence">Identifying Divergence</a><ul><li data-level="2"><a href="#_tool_based_identification">Tool-Based Identification</a></li><li data-level="2"><a href="#_in_shader_visualization">In-Shader Visualization</a></li></ul></li><li data-level="1"><a href="#_refactoring_strategies">Refactoring Strategies</a><ul><li data-level="2"><a href="#_strategy_1_subgroup_level_branching">Strategy 1: Subgroup-Level Branching</a></li><li data-level="2"><a href="#_strategy_2_replacing_control_flow_with_data_flow">Strategy 2: Replacing Control Flow with Data Flow</a></li><li data-level="2"><a href="#_strategy_3_work_sorting">Strategy 3: Work Sorting</a></li></ul></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the most insidious performance killers in GPU compute is <strong>Branch Divergence</strong>. To understand why, we need to remember that GPUs operate on groups of invocations (wavefronts or warps) that execute the same instruction in lock-step. When your code includes a branch—like an <code>if-else</code> statement—and some invocations in the subgroup take the <code>if</code> path while others take the <code>else</code> path, the hardware is forced to <strong>serialize</strong> those paths.</p>
+</div>
+<div class="paragraph">
+<p>The hardware will execute the <code>if</code> path for all relevant invocations (while masking out the others), and then it will execute the <code>else</code> path for the remaining invocations (masking out the first group). During this time, the ALUs for the inactive invocations are essentially idle, and you’re effectively cutting your GPU’s throughput in half.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_identifying_divergence"><a class="anchor" href="#_identifying_divergence"></a>Identifying Divergence</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A <strong>Divergence Audit</strong> is a methodical process for identifying where these "divergent" branches are occurring and refactoring your code to minimize their impact.</p>
+</div>
+<div class="sect2">
+<h3 id="_tool_based_identification"><a class="anchor" href="#_tool_based_identification"></a>Tool-Based Identification</h3>
+<div class="paragraph">
+<p>Look for metrics in your profiler like <strong>Active Lane Ratio</strong> or <strong>Instruction Execution Efficiency</strong>. A low ratio indicates that many lanes in your subgroups are being idled by divergent control flow.</p>
+</div>
+<div class="paragraph">
+<p>For example, in NVIDIA Nsight, you might look at the "Warp Execution Efficiency" metric. If it’s consistently below 50%, you likely have a significant divergence problem. The mobile profilers introduced for mobile work (Arm Performance Studio, Qualcomm Snapdragon Profiler) expose the same idea under names like "warp/wave occupancy" or "thread divergence" — and divergence is <strong>especially</strong> costly on mobile, where wasted lanes still consume power even while idled. See <a href="../12_Mobile_and_Embedded_Compute/03_mobile_optimization.html" class="xref page">Optimizing for Mobile GPUs</a> for the device-side profiling workflow.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_in_shader_visualization"><a class="anchor" href="#_in_shader_visualization"></a>In-Shader Visualization</h3>
+<div class="paragraph">
+<p>You can also use <strong>Subgroup Operations</strong> (Chapter 4) to manually inspect divergence directly in your shader. By using <code>WaveActiveBallot()</code>, you can generate a bitmask of which invocations are taking a particular path.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Visualize divergence in your shader</span>
+<span class="hljs-type">bool</span> local_test = data<span class="hljs-meta">[globalID.x]</span> &gt; threshold;
+
+<span class="hljs-comment">// Ballot tells us exactly which lanes in the subgroup are 'true'</span>
+<span class="hljs-type">uint4</span> lane_mask = WaveActiveBallot(local_test);
+
+<span class="hljs-comment">// If only some lanes are true, we are divergent!</span>
+<span class="hljs-type">uint</span> active_lanes = <span class="hljs-built_in">countbits</span>(lane_mask.x) + <span class="hljs-built_in">countbits</span>(lane_mask.y) +
+                    <span class="hljs-built_in">countbits</span>(lane_mask.z) + <span class="hljs-built_in">countbits</span>(lane_mask.w);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_refactoring_strategies"><a class="anchor" href="#_refactoring_strategies"></a>Refactoring Strategies</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once you’ve identified a divergent branch, there are several ways to refactor it.</p>
+</div>
+<div class="sect2">
+<h3 id="_strategy_1_subgroup_level_branching"><a class="anchor" href="#_strategy_1_subgroup_level_branching"></a>Strategy 1: Subgroup-Level Branching</h3>
+<div class="paragraph">
+<p>If a branch can be evaluated identically for all invocations in a subgroup, the hardware can execute it without any penalty. This is often called "Uniform Branching."</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Refactored, subgroup-aware branch</span>
+<span class="hljs-type">bool</span> local_test = data<span class="hljs-meta">[globalID.x]</span> &gt; threshold;
+
+<span class="hljs-keyword">if</span> (WaveActiveAllTrue(local_test)) {
+    <span class="hljs-comment">// Fast path: everyone is doing the same work!</span>
+    do_complex_work_fast();
+} <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (WaveActiveAnyTrue(local_test)) {
+    <span class="hljs-comment">// Slow path: only some are doing work, but we only enter if necessary</span>
+    do_complex_work_slow();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_strategy_2_replacing_control_flow_with_data_flow"><a class="anchor" href="#_strategy_2_replacing_control_flow_with_data_flow"></a>Strategy 2: Replacing Control Flow with Data Flow</h3>
+<div class="paragraph">
+<p>A more advanced technique is to <strong>Replace Control Flow with Data Flow</strong>. Instead of using an <code>if</code> to choose between two calculations, you can perform both and use a mathematical trick to select the result. This keeps the execution pipeline "saturated" and avoids the serialization penalty of branching.</p>
+</div>
+<div class="paragraph">
+<p>Functions like <code>lerp()</code>, <code>clamp()</code>, and <code>step()</code> are your best friends here. In many cases, performing a few extra arithmetic operations is faster than the cost of a divergent branch.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_strategy_3_work_sorting"><a class="anchor" href="#_strategy_3_work_sorting"></a>Strategy 3: Work Sorting</h3>
+<div class="paragraph">
+<p>If your divergence is caused by processing different types of data (e.g., in a ray tracer where some rays hit a complex material and others hit a simple one), you can use a <strong>sorting pass</strong> to group similar workloads together. By ensuring that all invocations in a subgroup are processing the same type of data, you can eliminate divergence entirely at the cost of the sort.</p>
+</div>
+<div class="paragraph">
+<p>By conducting regular divergence audits, you can identify the "hidden" costs in your compute kernels and refactor them into more efficient, SIMD-friendly patterns. This is the difference between code that "just runs" and code that truly masters the GPU’s architecture.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_instruction_throughput.html" class="xref page">Previous: Instruction Throughput Analysis</a> | <a href="../11_Diagnostics_and_Refinement/01_introduction.html" class="xref page">Next: Diagnostics and Refinement</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

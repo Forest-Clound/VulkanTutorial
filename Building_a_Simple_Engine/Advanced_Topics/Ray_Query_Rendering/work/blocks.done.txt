@@ -1,0 +1,63 @@
+b001 h1       L9     | Ray query rendering
+b002 h2       L11    | Ray Query Rendering
+b003 p        L13    | This engine includes a ray-traced rendering mode built on Vulkan’s **ray queries**. Instead of building a full ray tracing pipeline (raygen / miss / hit shaders), ray queries let you perform intersection tests directly from regular shaders.
+b004 p        L15    | In this sample we use ray queries from a **compute shader** to render the whole frame:
+b005 li       L17    | Build **BLAS** (per mesh) and a **TLAS** (scene instances).
+b006 li       L18    | Dispatch a compute shader that:
+b007 li       L19    | Generates one primary ray per pixel from the camera.
+b008 li       L20    | Uses `TraceRayInline()` to find intersections in the TLAS.
+b009 li       L21    | Shades the hit using the same PBR utilities as the raster path.
+b010 li       L22    | Write the result into a storage image, then composite to the swapchain.
+b011 h3       L24    | Why ray queries?
+b012 p        L26    | Ray queries are a good fit for a “hybrid” renderer:
+b013 li       L28    | You can call them from compute, fragment, or other shader stages.
+b014 li       L29    | They reuse the standard descriptor system.
+b015 li       L30    | They keep control flow in your shader code: you decide how to traverse, when to accept hits, and how to shade.
+b016 h3       L32    | High-level architecture
+b017 p        L34    | At a high level, Ray Query mode touches three areas:
+b018 li       L36    | **Acceleration structures**: built from the scene’s vertex and index buffers.
+b019 li       L37    | **Descriptors**: bind the TLAS, the output storage image, and the scene data needed for shading.
+b020 li       L38    | **Shader**: generate rays, do the query, shade the hit.
+b021 p        L40    | The important idea is that the ray query shader does not “own” the scene. It reads the same scene assets as rasterization (meshes, materials, textures), but through a separate descriptor set designed for the compute path.
+b022 h3       L42    | Acceleration structure build (BLAS/TLAS)
+b023 p        L44    | We build acceleration structures once the scene is ready:
+b024 li       L46    | A BLAS is created per unique mesh.
+b025 li       L47    | Each scene instance is added to the TLAS with its transform.
+b026 li       L48    | Each TLAS instance encodes a custom instance index so the shader can index into a matching `GeometryInfo` table.
+b027 p        L50    | The Ray Query shader uses that per-instance index to look up:
+b028 li       L52    | device addresses for vertex and index buffers
+b029 li       L53    | the material index
+b030 li       L54    | a per-instance normal transform for correct world-space normals
+b031 h3       L56    | Descriptor layout
+b032 p        L58    | Ray Query mode uses a dedicated descriptor set layout. The exact binding numbers matter because they must match the shader.
+b033 p        L60    | Typical bindings in this engine are:
+b034 li       L62    | Binding 0: a small Ray Query-specific UBO (camera matrices, exposure/gamma, toggles)
+b035 li       L63    | Binding 1: the TLAS
+b036 li       L64    | Binding 2: output storage image
+b037 li       L65    | Binding 3: light buffer
+b038 li       L66    | Binding 4: `GeometryInfo` buffer
+b039 li       L67    | Binding 5: material buffer
+b040 li       L68    | Binding 6: a large combined image sampler array used as a texture table
+b041 h3       L70    | Streaming-safe texture access
+b042 p        L72    | This engine streams textures asynchronously. A key design choice for Ray Query mode is that the shader indexes textures through a fixed-size array (a “texture table”).
+b043 p        L74    | At runtime:
+b044 li       L76    | Materials store texture **indices** into the table (baseColor, normal, metallic-roughness, occlusion, emissive).
+b045 li       L77    | The renderer refreshes the table using the **current** texture handles.
+b046 li       L78    | Slots `0..4` are reserved for shared default textures (so sampling always has a valid fallback).
+b047 p        L80    | This approach keeps shading simple in the shader: sampling uses `NonUniformResourceIndex()` and `SampleLevel(…​, 0.0)` (explicit LOD is important for compute).
+b048 h3       L82    | Dispatch and presenting the result
+b049 p        L84    | The Ray Query compute shader writes to a storage image (typically HDR-capable).
+b050 p        L86    | After dispatch:
+b051 li       L88    | A barrier transitions the Ray Query output image from `GENERAL` (write) to `SHADER_READ_ONLY_OPTIMAL` (read).
+b052 li       L89    | A fullscreen composite pass samples the output image and writes to the swapchain.
+b053 li       L90    | A final transition prepares the swapchain for present.
+b054 p        L92    | This lets the engine reuse the same post-processing controls (exposure/gamma) for both raster and ray query paths.
+b055 h3       L94    | Where to look in the code
+b056 li       L96    | Shader:
+b057 li       L97    | `shaders/ray_query.slang`
+b058 li       L98    | CPU-side Ray Query build and descriptors:
+b059 li       L99    | `renderer_ray_query.cpp`
+b060 li       L100   | Render loop integration + UI:
+b061 li       L101   | `renderer_rendering.cpp`
+b062 li       L102   | Descriptor indexing features (for large sampler arrays):
+b063 li       L103   | `renderer_core.cpp`

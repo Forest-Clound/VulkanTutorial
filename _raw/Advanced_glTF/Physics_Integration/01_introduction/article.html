@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Physics Integration: Colliders & Ragdolls :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Physics Integration: Colliders &amp; Ragdolls</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_gap_between_looking_right_and_behaving_right">The Gap Between Looking Right and Behaving Right</a></li><li data-level="1"><a href="#_what_this_chapter_will_build">What This Chapter Will Build</a></li><li data-level="1"><a href="#_recommended_engine_jolt_physics">Recommended Engine: Jolt Physics</a><ul><li data-level="2"><a href="#_jolt_physics_setup">Jolt Physics Setup</a></li><li data-level="2"><a href="#_the_physicsworld_interface">The PhysicsWorld Interface</a></li><li data-level="2"><a href="#_concrete_implementation_jolt_physics">Concrete Implementation: Jolt Physics</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_the_gap_between_looking_right_and_behaving_right"><a class="anchor" href="#_the_gap_between_looking_right_and_behaving_right"></a>The Gap Between Looking Right and Behaving Right</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Everything we have built so far has been about making a character <strong>look</strong> correct. The scene graph ensures that child bones follow parent bones in a physically plausible hierarchy. The compute skinning pipeline deforms the mesh in a GPU buffer that every downstream system can read. The interpolation and blending system ensures that transitions between animations are smooth and natural.</p>
+</div>
+<div class="paragraph">
+<p>But a character that looks correct and a character that <strong>behaves</strong> correctly in a physics simulation are two very different things. A character can have a flawlessly animated walk cycle and completely nonsensical ragdoll physics. The arm that looks graceful during animation can fly off at impossible angles the moment the physics engine takes over. The body that falls down a flight of stairs can pass straight through the steps as if they weren’t there. These are not rendering problems—they are physics integration problems, and they are the focus of this chapter.</p>
+</div>
+<div class="paragraph">
+<p>The fundamental challenge is that animation systems and physics engines have fundamentally different world views. An animation system is deterministic and artist-controlled: it follows keyframe data, blends between clips, and drives joint transforms in a predictable sequence. A physics engine is a solver: it works with shapes, masses, forces, and constraints, and it produces joint transforms as an <strong>output</strong> rather than as an input. Bridging these two world views—making them cooperate rather than conflict—requires careful design and a clear definition of who is in control at any given moment.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_this_chapter_will_build"><a class="anchor" href="#_what_this_chapter_will_build"></a>What This Chapter Will Build</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We will construct the physical representation of our character’s body from the same glTF skeleton that drives the visual mesh. The key insight is that we don’t need—and shouldn’t want—a high-fidelity mesh collider for each body part. That would be enormously expensive and would produce an unstable simulation. Instead, we will generate <strong>proxy colliders</strong>: simple geometric shapes (capsules and boxes) that approximate each bone’s volume closely enough for plausible collision behavior, while remaining fast enough to simulate in real time.</p>
+</div>
+<div class="paragraph">
+<p>We will attach those collider shapes to the skeleton using <strong>physics constraints</strong>—specifically, hinge constraints and ball-and-socket constraints that mirror the joints of the human body. A real knee only bends in one plane. A real shoulder has a large but finite range of motion. By encoding these limits into our constraints, we prevent the ragdoll from producing the grotesque contortions that unconstrained simulations are infamous for.</p>
+</div>
+<div class="paragraph">
+<p>We will then build the machinery for the <strong>Ragdoll Handoff</strong>: the state transition where the animation controller, which has been driving the skeleton every frame, yields control to the physics solver. This is a surprisingly subtle problem. If you simply hand over control at the wrong moment—or without properly initializing the physics bodies' velocities from the character’s current motion—the ragdoll will snap, jitter, or pop in a way that immediately breaks immersion.</p>
+</div>
+<div class="paragraph">
+<p>Finally, we will address <strong>self-collision filtering</strong>. Without it, the character’s arm will collide with its own torso, the thighs will prevent the knees from bending, and the simulation will explode with internal constraint violations. We will use Vulkan-independent bitmask logic (since collision filtering is a physics engine concept, not a Vulkan one) to tell the simulation which body parts are allowed to interact with each other.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_recommended_engine_jolt_physics"><a class="anchor" href="#_recommended_engine_jolt_physics"></a>Recommended Engine: Jolt Physics</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Throughout this chapter, we will use <strong>Jolt Physics</strong> for our examples. Jolt is a high-performance, multi-threaded physics engine used in titles like <strong>Horizon Forbidden West</strong>. It is particularly well-suited for character physics due to its robust constraint solver and clean C++ API.</p>
+</div>
+<div class="sect2">
+<h3 id="_jolt_physics_setup"><a class="anchor" href="#_jolt_physics_setup"></a>Jolt Physics Setup</h3>
+<div class="paragraph">
+<p>To integrate Jolt into your project, you can use CMake’s <code>FetchContent</code> as shown in the series introduction. Once integrated, you must initialize the engine:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;Jolt/Jolt.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;Jolt/RegisterTypes.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;Jolt/Core/Factory.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;Jolt/Physics/PhysicsSystem.h&gt;</span></span>
+
+<span class="hljs-comment">// 1. Initialize Jolt global state</span>
+JPH::RegisterDefaultAllocator();
+JPH::Factory::sInstance = <span class="hljs-keyword">new</span> JPH::Factory();
+JPH::RegisterTypes();
+
+<span class="hljs-comment">// 2. Create the Physics System</span>
+JPH::PhysicsSystem physics_system;
+physics_system.Init(
+    max_bodies,
+    num_body_mutexes,
+    max_body_pairs,
+    max_contact_constraints,
+    broad_phase_layer_interface,
+    object_vs_broad_phase_layer_filter,
+    object_vs_object_layer_filter
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_physicsworld_interface"><a class="anchor" href="#_the_physicsworld_interface"></a>The PhysicsWorld Interface</h3>
+<div class="paragraph">
+<p>To keep our code clean and engine-agnostic, we will wrap the physics engine calls in a <code>PhysicsWorld</code> abstraction. Here is the interface we will use:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PhysicsPose</span> {</span>
+    glm::vec3 position;
+    glm::quat orientation;
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">to_matrix</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> glm::translate(glm::mat4(<span class="hljs-number">1.0f</span>), position) * glm::mat4_cast(orientation);
+    }
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicsWorld</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~PhysicsWorld() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-comment">// Global lifecycle — call once at app start/shutdown, before/after any instance.</span>
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">global_init</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">global_shutdown</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;PhysicsWorld&gt; <span class="hljs-title">create</span><span class="hljs-params">()</span></span>; <span class="hljs-comment">// Returns a JoltPhysicsWorld</span>
+
+    <span class="hljs-comment">// Body management</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> JPH::BodyID <span class="hljs-title">create_body</span><span class="hljs-params">(<span class="hljs-keyword">const</span> JPH::BodyCreationSettings&amp; settings)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">destroy_body</span><span class="hljs-params">(JPH::BodyID body_id)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">set_motion_type</span><span class="hljs-params">(JPH::BodyID body_id, JPH::EMotionType type)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">set_object_layer</span><span class="hljs-params">(JPH::BodyID body_id, <span class="hljs-keyword">uint16_t</span> layer)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">activate_body</span><span class="hljs-params">(JPH::BodyID body_id)</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Kinematic/dynamic sync</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">move_kinematic</span><span class="hljs-params">(JPH::BodyID body_id, <span class="hljs-keyword">const</span> PhysicsPose&amp; pose)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> PhysicsPose <span class="hljs-title">get_body_pose</span><span class="hljs-params">(JPH::BodyID body_id)</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> glm::vec3   <span class="hljs-title">get_linear_velocity</span><span class="hljs-params">(JPH::BodyID body_id)</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span>        <span class="hljs-title">set_linear_velocity</span><span class="hljs-params">(JPH::BodyID body_id, <span class="hljs-keyword">const</span> glm::vec3&amp; velocity)</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Constraints (angles in radians)</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">create_ball_socket_constraint</span><span class="hljs-params">(JPH::BodyID p1, JPH::BodyID p2,
+                                               <span class="hljs-keyword">float</span> swing_rad, <span class="hljs-keyword">float</span> twist_rad)</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">create_hinge_constraint</span><span class="hljs-params">(JPH::BodyID p1, JPH::BodyID p2,
+                                         <span class="hljs-keyword">const</span> glm::vec3&amp; axis,
+                                         <span class="hljs-keyword">float</span> min_angle_rad, <span class="hljs-keyword">float</span> max_angle_rad)</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Simulation</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">step</span><span class="hljs-params">(<span class="hljs-keyword">float</span> delta_seconds)</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Queries</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">raycast</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; origin, <span class="hljs-keyword">const</span> glm::vec3&amp; direction, <span class="hljs-keyword">float</span> max_distance,
+                         <span class="hljs-keyword">float</span>&amp; out_distance, glm::vec3&amp; out_normal,
+                         JPH::BodyID&amp; out_body_id)</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In a real implementation, <code>move_kinematic</code> would call <code>JPH::BodyInterface::SetPositionAndRotation</code> with the <code>EActivation::Activate</code> flag, and <code>get_body_pose</code> would read from <code>JPH::BodyInterface::GetPositionAndRotation</code>.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_concrete_implementation_jolt_physics"><a class="anchor" href="#_concrete_implementation_jolt_physics"></a>Concrete Implementation: Jolt Physics</h3>
+<div class="paragraph">
+<p>To bridge our engine-agnostic <code>PhysicsWorld</code> to Jolt, we implement the methods using Jolt’s <code>BodyInterface</code>. The <code>BodyInterface</code> is the primary way to interact with bodies in Jolt, handling thread safety and state synchronization automatically.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// JoltPhysicsWorld owns its JPH::PhysicsSystem (does not take a pointer to one).</span>
+<span class="hljs-comment">// Call PhysicsWorld::create() rather than constructing this directly.</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">JoltPhysicsWorld</span> <span class="hljs-title">final</span> :</span> <span class="hljs-keyword">public</span> PhysicsWorld {
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">JoltPhysicsWorld</span><span class="hljs-params">(
+        <span class="hljs-keyword">uint32_t</span> max_bodies             = <span class="hljs-number">20480</span>,
+        <span class="hljs-keyword">uint32_t</span> max_body_pairs         = <span class="hljs-number">65536</span>,
+        <span class="hljs-keyword">uint32_t</span> max_contact_constraints = <span class="hljs-number">32768</span>,
+        <span class="hljs-keyword">uint32_t</span> num_worker_threads     = <span class="hljs-number">4</span>)</span>
+    </span>{
+        temp_allocator_ = <span class="hljs-built_in">std</span>::make_unique&lt;JPH::TempAllocatorImpl&gt;(<span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>);
+        job_system_     = <span class="hljs-built_in">std</span>::make_unique&lt;JPH::JobSystemThreadPool&gt;(
+            JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, num_worker_threads);
+
+        system_.Init(max_bodies, <span class="hljs-number">0</span>, max_body_pairs, max_contact_constraints,
+                     bp_layer_interface_, obj_vs_bp_filter_, obj_vs_obj_filter_);
+        body_interface_ = &amp;system_.GetBodyInterface();
+    }
+
+    <span class="hljs-function">JPH::BodyID <span class="hljs-title">create_body</span><span class="hljs-params">(<span class="hljs-keyword">const</span> JPH::BodyCreationSettings&amp; settings)</span> <span class="hljs-keyword">override</span> </span>{
+        JPH::Body* body = body_interface_-&gt;CreateBody(settings);
+        <span class="hljs-keyword">if</span> (!body) <span class="hljs-keyword">return</span> JPH::BodyID(); <span class="hljs-comment">// allocation failed</span>
+        body_interface_-&gt;AddBody(body-&gt;GetID(), JPH::EActivation::Activate);
+        <span class="hljs-keyword">return</span> body-&gt;GetID();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">destroy_body</span><span class="hljs-params">(JPH::BodyID id)</span> <span class="hljs-keyword">override</span> </span>{
+        body_interface_-&gt;RemoveBody(id);
+        body_interface_-&gt;DestroyBody(id);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">set_motion_type</span><span class="hljs-params">(JPH::BodyID id, JPH::EMotionType type)</span> <span class="hljs-keyword">override</span> </span>{
+        body_interface_-&gt;SetMotionType(id, type, JPH::EActivation::Activate);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">set_object_layer</span><span class="hljs-params">(JPH::BodyID id, <span class="hljs-keyword">uint16_t</span> layer)</span> <span class="hljs-keyword">override</span> </span>{
+        body_interface_-&gt;SetObjectLayer(id, layer);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">activate_body</span><span class="hljs-params">(JPH::BodyID id)</span> <span class="hljs-keyword">override</span> </span>{
+        body_interface_-&gt;ActivateBody(id);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">move_kinematic</span><span class="hljs-params">(JPH::BodyID id, <span class="hljs-keyword">const</span> PhysicsPose&amp; pose)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// JPH::RVec3 is used for world-space positions (double precision in large-world builds).</span>
+        body_interface_-&gt;SetPositionAndRotation(
+            id,
+            JPH::RVec3(pose.position.x, pose.position.y, pose.position.z),
+            JPH::Quat(pose.orientation.x, pose.orientation.y,
+                      pose.orientation.z, pose.orientation.w),
+            JPH::EActivation::Activate);
+    }
+
+    <span class="hljs-function">PhysicsPose <span class="hljs-title">get_body_pose</span><span class="hljs-params">(JPH::BodyID id)</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">override</span> </span>{
+        JPH::RVec3 pos;
+        JPH::Quat  rot;
+        body_interface_-&gt;GetPositionAndRotation(id, pos, rot);
+        <span class="hljs-keyword">return</span> {
+            glm::vec3(pos.GetX(), pos.GetY(), pos.GetZ()),
+            glm::quat(rot.GetW(), rot.GetX(), rot.GetY(), rot.GetZ()),
+        };
+    }
+
+    <span class="hljs-function">glm::vec3 <span class="hljs-title">get_linear_velocity</span><span class="hljs-params">(JPH::BodyID id)</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">override</span> </span>{
+        JPH::Vec3 v = body_interface_-&gt;GetLinearVelocity(id);
+        <span class="hljs-keyword">return</span> glm::vec3(v.GetX(), v.GetY(), v.GetZ());
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">set_linear_velocity</span><span class="hljs-params">(JPH::BodyID id, <span class="hljs-keyword">const</span> glm::vec3&amp; v)</span> <span class="hljs-keyword">override</span> </span>{
+        body_interface_-&gt;SetLinearVelocity(id, JPH::Vec3(v.x, v.y, v.z));
+    }
+
+    <span class="hljs-comment">// Ball-socket joints use SwingTwistConstraint (not PointConstraint).</span>
+    <span class="hljs-comment">// Body access requires BodyLockWrite for thread safety.</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create_ball_socket_constraint</span><span class="hljs-params">(JPH::BodyID p1, JPH::BodyID p2,
+                                       <span class="hljs-keyword">float</span> swing_rad, <span class="hljs-keyword">float</span> twist_rad)</span> <span class="hljs-keyword">override</span> </span>{
+        JPH::SwingTwistConstraintSettings s;
+        s.mSpace               = JPH::EConstraintSpace::LocalToBodyCOM;
+        s.mNormalHalfConeAngle = swing_rad;
+        s.mPlaneHalfConeAngle  = swing_rad;
+        s.mTwistMinAngle       = -twist_rad;
+        s.mTwistMaxAngle       =  twist_rad;
+
+        <span class="hljs-function">JPH::BodyLockWrite <span class="hljs-title">lock1</span><span class="hljs-params">(system_.GetBodyLockInterface(), p1)</span></span>;
+        <span class="hljs-function">JPH::BodyLockWrite <span class="hljs-title">lock2</span><span class="hljs-params">(system_.GetBodyLockInterface(), p2)</span></span>;
+        <span class="hljs-keyword">if</span> (lock1.Succeeded() &amp;&amp; lock2.Succeeded()) {
+            <span class="hljs-keyword">auto</span>* c = <span class="hljs-keyword">static_cast</span>&lt;JPH::SwingTwistConstraint*&gt;(
+                s.Create(lock1.GetBody(), lock2.GetBody()));
+            system_.AddConstraint(c);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create_hinge_constraint</span><span class="hljs-params">(JPH::BodyID p1, JPH::BodyID p2,
+                                 <span class="hljs-keyword">const</span> glm::vec3&amp; axis,
+                                 <span class="hljs-keyword">float</span> min_angle_rad, <span class="hljs-keyword">float</span> max_angle_rad)</span> <span class="hljs-keyword">override</span> </span>{
+        JPH::HingeConstraintSettings s;
+        s.mSpace      = JPH::EConstraintSpace::WorldSpace;
+        s.mHingeAxis1 = s.mHingeAxis2 = JPH::Vec3(axis.x, axis.y, axis.z);
+        s.mNormalAxis1 = s.mNormalAxis2 = JPH::Vec3(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>);
+        s.mLimitsMin  = min_angle_rad;
+        s.mLimitsMax  = max_angle_rad;
+
+        <span class="hljs-function">JPH::BodyLockWrite <span class="hljs-title">lock1</span><span class="hljs-params">(system_.GetBodyLockInterface(), p1)</span></span>;
+        <span class="hljs-function">JPH::BodyLockWrite <span class="hljs-title">lock2</span><span class="hljs-params">(system_.GetBodyLockInterface(), p2)</span></span>;
+        <span class="hljs-keyword">if</span> (lock1.Succeeded() &amp;&amp; lock2.Succeeded()) {
+            <span class="hljs-keyword">auto</span>* c = <span class="hljs-keyword">static_cast</span>&lt;JPH::HingeConstraint*&gt;(
+                s.Create(lock1.GetBody(), lock2.GetBody()));
+            system_.AddConstraint(c);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">step</span><span class="hljs-params">(<span class="hljs-keyword">float</span> delta_seconds)</span> <span class="hljs-keyword">override</span> </span>{
+        system_.Update(delta_seconds, <span class="hljs-number">1</span>, temp_allocator_.get(), job_system_.get());
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">raycast</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; origin, <span class="hljs-keyword">const</span> glm::vec3&amp; direction, <span class="hljs-keyword">float</span> max_distance,
+                 <span class="hljs-keyword">float</span>&amp; out_distance, glm::vec3&amp; out_normal, JPH::BodyID&amp; out_body_id)</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-function">JPH::RRayCast <span class="hljs-title">ray</span><span class="hljs-params">(JPH::RVec3(origin.x, origin.y, origin.z),
+                          JPH::Vec3(direction.x, direction.y, direction.z) * max_distance)</span></span>;
+        JPH::RayCastResult result;
+        <span class="hljs-keyword">if</span> (system_.GetNarrowPhaseQuery().CastRay(ray, result)) {
+            out_distance = result.mFraction * max_distance;
+            out_body_id  = result.mBodyID;
+            <span class="hljs-function">JPH::BodyLockRead <span class="hljs-title">lock</span><span class="hljs-params">(system_.GetBodyLockInterface(), out_body_id)</span></span>;
+            out_normal = lock.Succeeded()
+                ? glm::vec3(lock.GetBody().GetWorldSpaceSurfaceNormal(
+                      result.mSubShapeID2, ray.GetPointOnRay(result.mFraction)).GetX(),
+                      lock.GetBody().GetWorldSpaceSurfaceNormal(
+                      result.mSubShapeID2, ray.GetPointOnRay(result.mFraction)).GetY(),
+                      lock.GetBody().GetWorldSpaceSurfaceNormal(
+                      result.mSubShapeID2, ray.GetPointOnRay(result.mFraction)).GetZ())
+                : glm::vec3(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>);
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// (Layer interface objects must outlive system_ — declare first.)</span>
+    BPLayerInterfaceImpl bp_layer_interface_;
+    ObjVsBPFilter        obj_vs_bp_filter_;
+    ObjVsObjFilter       obj_vs_obj_filter_;
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;JPH::TempAllocatorImpl&gt;   temp_allocator_;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;JPH::JobSystemThreadPool&gt; job_system_;
+    JPH::PhysicsSystem  system_;
+    JPH::BodyInterface* body_interface_ = <span class="hljs-literal">nullptr</span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><a href="../Skeletal_Compute_Skinning/06_conclusion.html" class="xref page">Previous: Compute Skinning Conclusion</a> | <a href="02_bone_proxy_colliders.html" class="xref page">Next: Bone Proxy Colliders</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

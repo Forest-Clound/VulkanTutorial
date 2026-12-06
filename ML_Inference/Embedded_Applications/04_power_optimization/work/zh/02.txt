@@ -1,0 +1,88 @@
+# ML_Inference/Embedded_Applications/04_power_optimization 译文 2/2（b054–b083）
+
+@@ b054
+带宽压缩（AFBC）
+
+@@ b055
+很多 ARM 和 Mali GPU 都支持 [**Arm 帧缓冲压缩（Arm Frame Buffer Compression，AFBC）**](https://www.arm.com/technologies/graphics-technologies/arm-frame-buffer-compression)。这是一种由硬件自动处理的无损压缩格式。对典型的相机帧，它最多能把带宽降低 50%。
+
+@@ b056
+要在 Vulkan 里启用它，你必须使用 `VK_EXT_image_compression_control` 扩展，或者确保图像的平铺方式（tiling）设为 `OPTIMAL`，并且驱动对该格式支持 AFBC。
+
+@@ b057
+策略 5：CPU 亲和性与中断
+
+@@ b058
+在“Big.LITTLE”架构的 ARM 处理器上（比如树莓派 5 或骁龙里的那种），并非所有 CPU 核心都生而平等。
+
+@@ b059
+**大核（Big）**：性能高，功耗高。
+
+@@ b060
+**LITTLE 核**：性能低，能效极高。
+
+@@ b061
+对于 Vulkan 机器学习引擎的“管理”线程，你应该把它钉在 **LITTLE 核**上。管理线程大部分时间都在等 GPU；没必要为了处理一次 Vulkan 中断，就让一个费电的大核保持清醒。
+
+@@ b063
+案例研究：1 瓦推理挑战
+
+@@ b064
+想象一下，你在造一台野生动物相机，它必须靠一块小小的太阳能板运行。你留给 AI 的总功耗预算正好是 **1 瓦**。
+
+@@ b065
+| 部件 | 预算（瓦） | 策略 |
+
+@@ b066
+| 空闲系统 | 0.4W | 极简 OS（Alpine/Buildroot） |
+
+@@ b067
+| 相机传感器 | 0.2W | 低帧率（5 FPS） |
+
+@@ b068
+| **机器学习推理** | **0.4W** | **目标** |
+
+@@ b069
+要达到机器学习 0.4W 的目标：1. **极致量化**：如果 GPU 支持，就使用 4 位权重（INT4）。2. **跳帧**：如果相机检测不到移动（用一个廉价的 PIR 传感器），GPU 就继续待在深度睡眠里。3. **降频欠压（undervolting）**：把 GPU 频率压到满足 5 FPS 所需的绝对最低值。
+
+@@ b070
+能耗感知的着色器：测量 `⟦\alpha⟧`
+
+@@ b071
+活动因子（`⟦\alpha⟧`）表示 GPU 中每个周期都在翻转的晶体管所占的百分比。在着色器里，它取决于你执行多少**乘加（Multiply-Accumulate，MAC）**运算、加载多少数据。
+
+@@ b072
+**高 `⟦\alpha⟧`**：高密度的矩阵乘法（FP32）。它们每秒消耗的功率最多，但每次推理的效率非常高。
+
+@@ b073
+**低 `⟦\alpha⟧`**：稀疏的内存受限任务（ReLU、最大池化）。它们消耗的功率更少，但会让内存总线一直处于活动状态。
+
+@@ b074
+要优化功耗，就要把工作负载往更低的位宽上挪。从 **FP32** 换到 **INT8**，每次 ALU 运算中翻转的位数可以减少 **75%**。这就是为什么量化是嵌入式机器学习中最有效的单项省电技术。
+
+@@ b075
+小结：功耗优化清单
+
+@@ b076
+**测量电源轨**：用内部传感器（比如 [`jtop`](https://github.com/rbonghi/jetson_stats) 或 [`vcgencmd`](https://www.raspberrypi.com/documentation/computers/os.html#vcgencmd)）实时计算 `⟦P = V \cdot I⟧`。
+
+@@ b077
+**量化到 INT8**：降低精度就能减少位翻转，为每次运算省下焦耳。
+
+@@ b078
+**使用时间线信号量**：它们让 GPU 自己管理内部依赖，不必吵醒 CPU。
+
+@@ b079
+**让出线程**：绝不要围着 `vkGetFenceStatus` 打转。让操作系统去睡这个线程。
+
+@@ b080
+**软节流**：用 PID 循环把温度控制在硅片热触发点（thermal trip point）以下。
+
+@@ b081
+掌握了硬件的物理极限，你就把代码从“电量杀手”变成了一把精准的手术刀，充一次电能连续运行好几天。
+
+@@ b082
+接下来，我们将把所有内容整合成一个**完整的嵌入式应用**。
+
+@@ b083
+[上一页：相机集成：零拷贝流程](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/03_camera_integration.html) \| [下一页：完整的嵌入式应用：智能野生动物相机](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/05_complete_example.html)

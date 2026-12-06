@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Queue Priority: Managing Latency-Critical Workloads :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Queue Priority: Managing Latency-Critical Workloads</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_how_the_scheduler_uses_priority">How the Scheduler Uses Priority</a></li><li data-level="1"><a href="#_global_queue_priority">Global Queue Priority</a></li><li data-level="1"><a href="#_avoiding_the_single_queue_trap">Avoiding the "Single-Queue Trap"</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you’re dealing with multiple queues, you’re essentially handing the GPU multiple streams of work and letting its hardware scheduler decide how to prioritize them. By default, the scheduler tries to be fair, but in a high-performance engine, "fair" isn’t always what you want. You might have a critical physics update that <strong>must</strong> finish before the next frame, while a background path-trace denoiser can afford to take a few extra milliseconds.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan provides a way to influence this through <strong>Queue Priority</strong>. When you create a logical device (<code>VkDeviceCreateInfo</code>), you specify a <code>priority</code> for each queue within a queue family. This value is a floating-point number between 0.0 and 1.0, where 1.0 represents the highest priority.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Setting up high-priority compute queues</span>
+<span class="hljs-keyword">float</span> priorities[] = { <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.1f</span> }; <span class="hljs-comment">// High priority for physics, low for denoising</span>
+vk::DeviceQueueCreateInfo queueCreateInfo {
+    .queueFamilyIndex = computeQueueFamilyIndex,
+    .queueCount = <span class="hljs-number">2</span>,
+    .pQueuePriorities = priorities
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_the_scheduler_uses_priority"><a class="anchor" href="#_how_the_scheduler_uses_priority"></a>How the Scheduler Uses Priority</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It’s important to understand that queue priority is a <strong>hint</strong>, not a guarantee. The exact behavior depends heavily on the hardware’s internal scheduler. Most modern GPUs use one of two main strategies:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Strict Priority</strong>: The scheduler will always pick a task from a higher-priority queue if one is ready. This is great for responsiveness but can lead to <strong>starvation</strong> of low-priority tasks if the high-priority queue is constantly busy.</p>
+</li>
+<li>
+<p><strong>Weighted Round-Robin</strong>: The scheduler assigns a certain percentage of execution time to each queue based on its priority. For example, a queue with priority 1.0 might get twice as many "scheduling slots" as a queue with priority 0.5.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>High-end desktop GPUs often have sophisticated hardware that can <strong>preempt</strong> a low-priority task (e.g., stop a long-running compute shader) to make room for a high-priority one. However, preemption is not free; it involves saving and restoring the GPU’s state, which can take several microseconds.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_global_queue_priority"><a class="anchor" href="#_global_queue_priority"></a>Global Queue Priority</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you’re building a system where latency is truly the only thing that matters—like a VR (Virtual Reality) compositor or an AR (Augmented Reality) spatial tracker—you might need even more control. This is where <code>VK_EXT_global_priority</code> comes in. This extension allows you to request <strong>Real-Time</strong> priority for a queue.</p>
+</div>
+<div class="paragraph">
+<p>Unlike standard queue priority, which only works relative to other queues on your device, global priority tells the driver (and the OS) that your workload is more important than even other applications running on the same GPU. Use this sparingly, as it can cause stuttering in the rest of the system if used incorrectly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_avoiding_the_single_queue_trap"><a class="anchor" href="#_avoiding_the_single_queue_trap"></a>Avoiding the "Single-Queue Trap"</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A common mistake is to create multiple high-priority queues within the same queue family. If you do this, you’ve essentially returned to a "first-come, first-served" model. The hardware scheduler can only do its job if you provide clear, distinct priorities.</p>
+</div>
+<div class="paragraph">
+<p>Another critical consideration is <strong>Queue Family</strong> (a group of queues with similar capabilities) selection. Some Vulkan implementations offer multiple queue families, each with different capabilities. For example, a "Dedicated Compute" queue family might have specialized hardware for compute dispatches that don’t share any resources with the graphics engine, making them more efficient and less likely to cause <strong>pipeline bubbles</strong> (gaps in the GPU’s execution timeline). Always check the <code>VkQueueFamilyProperties</code> to understand what each queue family offers.</p>
+</div>
+<div class="paragraph">
+<p>In practice, managing queue priorities is a balancing act. Used correctly, it’s a powerful tool for ensuring that your engine remains responsive and that the most critical tasks are always handled with the urgency they require. This orchestration is the hallmark of a truly advanced Vulkan engine—moving beyond just "doing the work" to "doing the work in the right order at the right time."</p>
+</div>
+<div class="paragraph">
+<p><a href="03_timeline_semaphores.html" class="xref page">Previous: Timeline Semaphores</a> | <a href="../09_Specialized_Math/01_introduction.html" class="xref page">Next: Specialized Math</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

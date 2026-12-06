@@ -1,0 +1,56 @@
+@@ b001
+队列族所有权：握手
+
+@@ b002
+为什么要转移所有权
+
+@@ b003
+在许多高性能的 Vulkan 引擎里，我们不会用一个“图形（Graphics）”队列包办所有事情。我们可能会用专门的 **传输队列（Transfer Queue）** 来做后台资产流送，或者用 **计算队列（Compute Queue）** 来做异步的后处理。然而，如果 Vulkan 资源（缓冲区和图像）在创建时用的是 `vk::SharingMode::eExclusive`，那它们通常就由某个特定的队列族“拥有”。
+
+@@ b004
+如果你想把一张图像从传输队列（你刚刚在那里上传了它）挪到图形队列（你想在那里绘制它），就必须执行一次显式的 **队列族所有权转移（queue family ownership transfer）**。这是一个两步的“握手”：在源队列上执行一次释放（release）操作，在目标队列上执行一次获取（acquire）操作。
+
+@@ b005
+释放与获取的握手
+
+@@ b006
+所有权转移的做法是在两个队列上各录制一个管线屏障。关键是，两个屏障都必须指明源和目标的队列族索引。
+
+@@ b007
+1. 释放操作（源队列）
+
+@@ b008
+在当前拥有该资源的队列上，你录制一个把它“释放”出去的屏障。`srcQueueFamilyIndex` 是你当前的队列，`dstQueueFamilyIndex` 是你要把它发送过去的队列。
+
+@@ b010
+2. 获取操作（目标队列）
+
+@@ b011
+在目标队列上，你录制一个把资源“获取”进来的屏障。索引保持不变，但这一次 `srcStageMask` 和 `srcAccessMask` 要设为 `eNone`，因为那些阶段是在另一个队列上发生的。
+
+@@ b013
+用信号量编排
+
+@@ b014
+录制屏障只是成功的一半。你还需要确保图形队列不会在传输队列释放资源之前就试图去获取它。这通常用一个 **信号量（semaphore）** 来处理：传输队列在它的命令缓冲区完成时发出信号（signal）一个信号量，图形队列则在执行自己的获取屏障之前等待同一个信号量。
+
+@@ b015
+这个握手是 Vulkan 同步里比较复杂的部分之一，但要构建多线程、非阻塞的引擎架构，它必不可少。在现代 Vulkan 中，我们更愿意用 **时间线信号量（timeline semaphore）** 来做这种编排，因为它让我们可以用一个简单的单调（monotonic）计数器来跟踪进度——下一章会详细讲。
+
+@@ b016
+简单引擎：资源交接
+
+@@ b017
+在 `Simple Engine` 里，我们在创建主要缓冲区和图像时使用 `vk::SharingMode::eConcurrent`，尽可能地避开所有权转移的复杂度。只要硬件支持，这让多个队列族（比如我们的 `transferQueue` 和 `graphicsQueue`）可以并发访问同一块内存，而无需显式的“释放/获取”屏障。
+
+@@ b018
+虽然 `eConcurrent` 很方便，但在某些硬件实现上，对 **图像** 使用它可能比配合显式所有权转移的 `eExclusive` 性能更低。对缓冲区来说影响通常可以忽略，但对高性能的图像处理而言，人们往往更倾向于用“握手”。
+
+@@ b019
+不过，即便用了 `eConcurrent`，你仍然需要同步这些队列的 **执行**！在 `Simple Engine` 里，我们用一个专门的 **传输信号量（transfer semaphore）** 来确保图形队列在传输队列完成工作之前不会开始采样纹理。这会在调用 `Renderer::ProcessPendingMeshUploads` 时处理，确保所有后台上传的内容在下一帧开始之前对图形硬件正确地“可见”。
+
+@@ b020
+导航
+
+@@ b021
+上一页：[图像屏障](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/02_image_barrier.html) \| 下一页：[全局屏障与局部屏障](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/04_global_vs_local_barriers.html)

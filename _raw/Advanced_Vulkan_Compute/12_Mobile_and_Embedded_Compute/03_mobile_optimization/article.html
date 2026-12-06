@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Optimizing for Mobile GPUs :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Optimizing for Mobile GPUs</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_a_different_objective_function">A Different Objective Function</a></li><li data-level="1"><a href="#_minimize_dram_traffic_above_all">Minimize DRAM Traffic Above All</a><ul><li data-level="2"><a href="#_a_worked_example_fusing_a_blur_and_a_tone_map">A Worked Example: Fusing a Blur and a Tone-Map</a></li></ul></li><li data-level="1"><a href="#_exploit_16_bit_precision">Exploit 16-bit Precision</a></li><li data-level="1"><a href="#_right_size_the_workgroup">Right-Size the Workgroup</a></li><li data-level="1"><a href="#_manage_thermals_and_frequency">Manage Thermals and Frequency</a></li><li data-level="1"><a href="#_profile_on_the_real_device">Profile on the Real Device</a><ul><li data-level="2"><a href="#_reading_what_the_profilers_tell_you">Reading What the Profilers Tell You</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_a_different_objective_function"><a class="anchor" href="#_a_different_objective_function"></a>A Different Objective Function</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On the desktop we optimize almost exclusively for <strong>time</strong>: how many milliseconds does the dispatch take? On mobile and embedded devices the objective function gains two more terms that are often <strong>more</strong> important than raw latency:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Energy</strong> — every joule spent is battery drained and heat generated.</p>
+</li>
+<li>
+<p><strong>Sustained performance</strong> — a kernel that runs fast for one second but triggers <strong>thermal throttling</strong> is slower, on average, than one that runs steadily within the power envelope.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This reframes everything from the previous chapters. The fastest kernel is frequently the one that touches DRAM the least.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_minimize_dram_traffic_above_all"><a class="anchor" href="#_minimize_dram_traffic_above_all"></a>Minimize DRAM Traffic Above All</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because external memory bandwidth dominates the mobile power budget, your primary optimization lever is <strong>data movement</strong>, not arithmetic.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Fuse passes.</strong> Two kernels that each read and write a full-resolution buffer cost two round-trips to DRAM. Fusing them into a single kernel that keeps the intermediate in registers or shared memory can halve your bandwidth.</p>
+</li>
+<li>
+<p><strong>Use shared memory and subgroups aggressively.</strong> The LDS tiling (Chapter 3) and subgroup shuffles (Chapter 4) we used for <strong>speed</strong> on desktop are, on mobile, primarily <strong>power</strong> optimizations — keeping data on-chip avoids the expensive DRAM hop.</p>
+</li>
+<li>
+<p><strong>Compress and pack.</strong> Store intermediates at the smallest precision that is correct (see below), and pack multiple values per word to reduce the number of transactions.</p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="_a_worked_example_fusing_a_blur_and_a_tone_map"><a class="anchor" href="#_a_worked_example_fusing_a_blur_and_a_tone_map"></a>A Worked Example: Fusing a Blur and a Tone-Map</h3>
+<div class="paragraph">
+<p>Suppose a photography pipeline blurs an image and then applies a tone-map curve. The naive approach is two dispatches:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Pass 1: read src (R), write blurred (W) -&gt; one full-image read + one full-image write</span>
+<span class="hljs-comment">// Pass 2: read blurred (R), write final (W) -&gt; another full read + full write</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For a 12-megapixel image at FP16 (2 bytes/channel, 4 channels) that is roughly 96 MB <strong>each</strong> way, four times over: about 384 MB of DRAM traffic. On a phone where every megabyte moved costs measurable battery and heat, that is the dominant cost — the arithmetic is almost free by comparison.</p>
+</div>
+<div class="paragraph">
+<p>Fusing the two stages into a single kernel keeps the blurred pixel in a register and applies the tone-map immediately, eliminating the intermediate buffer’s write <strong>and</strong> read:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-meta">[numthreads(8, 8, 1)]</span>   <span class="hljs-comment">// 64 invocations: safe under a 128-invocation limit</span>
+<span class="hljs-keyword">void</span> fusedBlurToneMap(<span class="hljs-type">uint3</span> id : <span class="hljs-built_in">SV_DispatchThreadID</span>)
+{
+    <span class="hljs-keyword">if</span> (<span class="hljs-built_in">any</span>(id.xy &gt;= imageSize)) <span class="hljs-keyword">return</span>;        <span class="hljs-comment">// bounds check, see Chapter 2</span>
+
+    <span class="hljs-type">half4</span> blurred = boxBlur(srcImage, id.xy);   <span class="hljs-comment">// gather happens via texture cache</span>
+    <span class="hljs-type">half4</span> mapped  = toneMap(blurred);           <span class="hljs-comment">// stays in registers, no DRAM hop</span>
+    dstImage<span class="hljs-meta">[id.xy]</span> = mapped;                    <span class="hljs-comment">// single write to DRAM</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This halves the round-trips (about 192 MB instead of 384 MB) and removes one full-size allocation. On mobile this is frequently the single biggest win available, and it costs nothing in arithmetic.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_exploit_16_bit_precision"><a class="anchor" href="#_exploit_16_bit_precision"></a>Exploit 16-bit Precision</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Most modern mobile GPUs execute <strong>FP16</strong> at twice the rate of FP32 and, critically, move half as many bytes. For workloads tolerant of reduced precision — image processing, many ML inference kernels, audio — switching storage and arithmetic to 16-bit is often a near-free 2x.</p>
+</div>
+<div class="paragraph">
+<p>Because this tutorial is Slang-first, here is the half-precision kernel in Slang, where <code>half</code> maps directly to a 16-bit float and the compiler emits the 16-bit SPIR-V capabilities for you:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-type">RWStructuredBuffer</span>&lt;<span class="hljs-type">half</span>&gt; values;
+
+<span class="hljs-meta">[numthreads(64, 1, 1)]</span>
+<span class="hljs-keyword">void</span> scale(<span class="hljs-type">uint3</span> id : <span class="hljs-built_in">SV_DispatchThreadID</span>)
+{
+    <span class="hljs-comment">// Half-precision math: half the bytes moved, less power, often 2x throughput.</span>
+    values<span class="hljs-meta">[id.x]</span> = values<span class="hljs-meta">[id.x]</span> * <span class="hljs-type">half</span>(<span class="hljs-number">1.5</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The equivalent GLSL makes the required extensions explicit, which is useful to know when reading vendor samples:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-meta">#extension GL_EXT_shader_16bit_storage    : require</span>
+<span class="hljs-meta">#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require</span>
+
+<span class="hljs-keyword">layout</span>(set = <span class="hljs-number">0</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">buffer</span> Data { float16_t values[]; };
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> i = <span class="hljs-built_in">gl_GlobalInvocationID</span>.x;
+    values[i] = values[i] * float16_t(<span class="hljs-number">1.5</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Either way, you must enable <code>VkPhysicalDeviceShaderFloat16Int8Features::shaderFloat16</code> and the matching 16-bit storage feature at device creation (see the defensive feature-enabling code in the previous section), and <strong>always</strong> verify the values remain numerically acceptable for your use case. A useful trick is to keep accumulation in FP32 while storing inputs and outputs in FP16 — the same mixed-precision idea from the Cooperative Matrices chapter, applied for bandwidth rather than for tensor units.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_right_size_the_workgroup"><a class="anchor" href="#_right_size_the_workgroup"></a>Right-Size the Workgroup</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The desktop habit of "just use 256 or 1024 invocations" is actively harmful on mobile:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Respect <code>maxComputeWorkGroupInvocations</code> (can be 128) and <code>maxComputeSharedMemorySize</code> (can be 16 KB), queried in the previous section.</p>
+</li>
+<li>
+<p>Prefer workgroup sizes that are a multiple of the device’s reported <code>subgroupSize</code> so that no lanes are wasted.</p>
+</li>
+<li>
+<p>Smaller workgroups can improve <strong>occupancy</strong> on the narrow mobile cores and reduce shared-memory pressure. Profile, don’t assume.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_manage_thermals_and_frequency"><a class="anchor" href="#_manage_thermals_and_frequency"></a>Manage Thermals and Frequency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A phone cannot sustain its peak GPU clock. After a few seconds of heavy load the governor reduces frequency to stay within the thermal envelope, and your measured throughput drops. Practical strategies:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Measure sustained, not peak.</strong> Benchmark over tens of seconds, not a single dispatch, to see the throttled steady state.</p>
+</li>
+<li>
+<p><strong>Amortize, don’t burst.</strong> For background or periodic work, spreading compute across frames at a lower clock can deliver more total work per joule than a flat-out burst followed by throttling.</p>
+</li>
+<li>
+<p><strong>Use <code>VK_EXT_global_priority</code> carefully.</strong> Elevated queue priority can starve the rest of the system and worsen the thermal/UX trade-off.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_profile_on_the_real_device"><a class="anchor" href="#_profile_on_the_real_device"></a>Profile on the Real Device</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Emulators and desktop GPUs will lie to you about mobile performance. Use vendor tools on the actual hardware:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio"><strong>Arm Performance Studio</strong> (formerly Streamline)</a> (<a href="https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio" class="bare">https://developer.arm.com/Tools%20and%20Software/Arm%20Performance%20Studio</a>) — the primary profiling suite for Mali and Immortalis GPUs. It includes <strong>Arm Streamline</strong> for timeline-level CPU/GPU counters, <strong>Mali Offline Compiler</strong> for per-shader register and throughput estimates, and <strong>Mali Texture Compression Tool</strong>. Free download, Windows/Linux/macOS host.</p>
+</li>
+<li>
+<p><a href="https://developer.qualcomm.com/software/snapdragon-profiler"><strong>Qualcomm Snapdragon Profiler</strong></a> (<a href="https://developer.qualcomm.com/software/snapdragon-profiler" class="bare">https://developer.qualcomm.com/software/snapdragon-profiler</a>) — captures GPU counters, memory bandwidth, and a Vulkan command-buffer trace on Adreno devices. Also bundles the <strong>Adreno GPU Profiler</strong> for lower-level shader analysis. Requires a Qualcomm developer account (free).</p>
+</li>
+<li>
+<p><a href="https://developer.imaginationtech.com/pvrtune/"><strong>Imagination PVRTune</strong></a> (<a href="https://developer.imaginationtech.com/pvrtune/" class="bare">https://developer.imaginationtech.com/pvrtune/</a>) — GPU counter capture and timeline viewer for PowerVR/BXT/IMG parts. Pairs with <strong>PVRShaderEditor</strong> (offline shader analysis) and <strong>PowerVR SDK</strong> tools. Free download.</p>
+</li>
+<li>
+<p><a href="https://gpuinspector.dev/"><strong>Android GPU Inspector (AGI)</strong></a> (<a href="https://gpuinspector.dev/" class="bare">https://gpuinspector.dev/</a>) — Google’s open-source, vendor-neutral profiler. Captures a full <strong>frame trace</strong> including all Vulkan API calls, resource lifetimes, and — on supported devices — hardware performance counters. Best starting point when you are unsure which vendor’s tool to reach for first; it works on Mali, Adreno, and other drivers that expose the <code>VK_LAYER_performance_counters</code> layer.</p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="_reading_what_the_profilers_tell_you"><a class="anchor" href="#_reading_what_the_profilers_tell_you"></a>Reading What the Profilers Tell You</h3>
+<div class="paragraph">
+<p>These expose the metric that matters most here — external memory <strong>read/write bytes</strong> — alongside ALU utilization and occupancy. A good habit is to compute the <strong>theoretical</strong> minimum traffic for your kernel (input bytes + output bytes), then compare it to the measured external read/write bytes the profiler reports. If you are moving 3–4x the theoretical minimum, you have redundant DRAM traffic to fuse or cache away. This is the mobile equivalent of the Roofline analysis from the Performance Auditing chapter, but with <strong>bytes and joules</strong> on the axes instead of FLOPS.</p>
+</div>
+<div class="paragraph">
+<p>For <code>clvk</code>-based workloads the Vulkan-level capture in AGI is especially useful: because <code>clvk</code> translates your OpenCL calls into Vulkan commands, AGI shows you exactly which <code>vkCmdDispatch</code> calls were generated and where the barriers and memory traffic landed.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Optimizing mobile compute is about <strong>bandwidth and watts</strong> first, arithmetic second. Fuse passes, keep data on-chip with shared memory and subgroups, drop to FP16 where correctness allows, right-size workgroups to the device’s real limits, and validate sustained performance on hardware with vendor profilers. With those habits, the same kernels you wrote for the desktop become well-behaved citizens of a battery-powered device.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_android_compute.html" class="xref page">Previous: Compute on Android</a> | <a href="04_embedded_beyond_mobile.html" class="xref page">Next: Beyond Mobile: Embedded and Headless Compute</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

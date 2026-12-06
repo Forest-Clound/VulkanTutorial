@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Environment Setup :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Environment Setup</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_problem_it_solves_the_context_gap">The problem it solves: the context gap</a></li><li data-level="1"><a href="#_how_much_to_delegate">How much to delegate</a></li><li data-level="1"><a href="#_ide_assistant_vs_standalone_agent">IDE assistant vs. standalone agent</a></li><li data-level="1"><a href="#_first_step_building_the_vulkan_mcp_server">First step: building the Vulkan MCP server</a></li><li data-level="1"><a href="#_whats_next">What’s next</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In traditional graphics programming, setting up your environment is a one-time, one-way process: install a compiler (GCC/Clang/MSVC), configure a debugger, and point your IDE at the Vulkan SDK. The tools don’t know anything about your project beyond what you tell them at build time.</p>
+</div>
+<div class="paragraph">
+<p>An AI-assisted setup adds another layer: a <strong>Context Bridge</strong> that gives a model visibility into your codebase, your build configuration, and (via MCP) the Vulkan specification and your GPU’s actual limits. This chapter covers what that setup looks like and why it’s worth the effort.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_problem_it_solves_the_context_gap"><a class="anchor" href="#_the_problem_it_solves_the_context_gap"></a>The problem it solves: the context gap</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most common frustration with AI coding tools is what we’ll call the <strong>context gap</strong>. You ask an assistant to "add a new image barrier," and it hands back a generic snippet using <code>VkImageMemoryBarrier</code> (Vulkan 1.0) instead of the <code>VkDependencyInfo</code> (Vulkan 1.3) pattern your engine actually uses. It may also drop the change in the wrong file relative to your engine’s conventions. Fixing that costs more time than writing it yourself would have, because now you’re explaining your engine’s abstractions after the fact instead of before.</p>
+</div>
+<div class="paragraph">
+<p>A properly configured setup narrows this gap along three axes:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Syntactic context</strong> — the IDE’s own understanding of your codebase (its AST, macro expansions, included headers). If the AI knows your <code>Texture</code> class wraps a <code>vk::raii::Image</code>, it won’t suggest raw pointer operations that don’t compile.</p>
+</li>
+<li>
+<p><strong>Semantic context</strong> — a live connection to the Vulkan specification and <code>vk.xml</code> registry via the Model Context Protocol (MCP), so the model can look up what a bitmask or extension actually means instead of relying on memorized training data.</p>
+</li>
+<li>
+<p><strong>Runtime context</strong> — access to <code>vulkaninfo</code> output or your engine’s own logs, so the model can reason about why a pipeline creation call failed on your specific hardware rather than guessing in the abstract.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_much_to_delegate"><a class="anchor" href="#_how_much_to_delegate"></a>How much to delegate</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It’s worth being explicit about the failure mode here: an agent that’s told to "write the engine" with no oversight will produce code you don’t understand and can’t maintain. The useful middle ground is delegating specific, bounded tasks and reviewing the output, rather than delegating architecture decisions wholesale.</p>
+</div>
+<div class="paragraph">
+<p>Two examples of that middle ground:</p>
+</div>
+<div class="paragraph">
+<p><strong>Boilerplate.</strong> A single <code>VkGraphicsPipelineCreateInfo</code> can run 200 lines. Describing the intent — "a pipeline for a deferred G-buffer pass with 4x MSAA and depth testing enabled" — and having the model fill in the structure, then reviewing the result, is usually faster and no less correct than typing it by hand, provided you actually read what comes back.</p>
+</div>
+<div class="paragraph">
+<p><strong>Spec lookups.</strong> If you’re debugging a synchronization issue, you can ask an assistant with MCP access something like "given our use of <code>VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL</code>, what access masks does a transition to <code>SHADER_READ_ONLY_OPTIMAL</code> need on an Adreno 750?" instead of tabbing over to the spec yourself. The value here is retrieval, not reasoning — it saves you a lookup, not a decision.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ide_assistant_vs_standalone_agent"><a class="anchor" href="#_ide_assistant_vs_standalone_agent"></a>IDE assistant vs. standalone agent</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There are two broad categories of tool, and most Vulkan workflows end up using both. An <strong>in-IDE assistant</strong> (JetBrains AI, GitHub Copilot) sits in your inner loop — autocomplete, quick explanations of the code under your cursor. A <strong>task-oriented agent</strong> (Goose, Aider) sits in your outer loop — you hand it something like "migrate descriptor management to descriptor buffers" and it works across files, runs the compiler, and iterates until the build passes.</p>
+</div>
+<div class="paragraph">
+<p>The line between these two categories is blurring as IDEs add more agentic features natively, but the distinction is still a useful way to think about which tool to reach for on a given task.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_first_step_building_the_vulkan_mcp_server"><a class="anchor" href="#_first_step_building_the_vulkan_mcp_server"></a>First step: building the Vulkan MCP server</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before the platform-specific chapters, there’s one prerequisite: build the <strong>mcp-Vulkan</strong> server. Every chapter that follows assumes it’s already built and points each tool at <code>/path/to/mcp-Vulkan/vulkan/build/index.js</code>.</p>
+</div>
+<div class="paragraph">
+<p>You’ll need <strong>Node.js</strong> (LTS) and <strong>npm</strong>. Get the LTS installer from <a href="https://nodejs.org/">nodejs.org</a> if you don’t have them already.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-comment"># Clone the repository</span>
+git <span class="hljs-built_in">clone</span> https://github.com/gpx1000/mcp-Vulkan.git
+
+<span class="hljs-comment"># The package.json lives in the vulkan/ subdirectory</span>
+<span class="hljs-built_in">cd</span> mcp-Vulkan/vulkan
+
+<span class="hljs-comment"># Install dependencies and build</span>
+npm install
+npm run build</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note the absolute path to the <code>mcp-Vulkan</code> directory (run <code>pwd</code> inside it) — every platform chapter needs it when registering the server.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_whats_next"><a class="anchor" href="#_whats_next"></a>What’s next</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The following chapters cover the major development environments used in graphics programming. You don’t need to read all of them — pick the one that matches your setup.</p>
+</div>
+<div class="paragraph">
+<p>We start with <strong>JetBrains CLion &amp; Android Studio</strong>, covering their code indexing and how it reduces AI hallucinations. For Windows, there’s a <strong>Visual Studio</strong> chapter focused on connecting its debugger state to chat-based assistants. For Apple developers, the <strong>Xcode &amp; Apple Silicon</strong> chapter covers on-device inference and the memory advantages of M-series chips.</p>
+</div>
+<div class="paragraph">
+<p>After picking a primary IDE, every path converges on the <strong>Goose &amp; Agentic Workflows</strong> chapter, which covers setting up an autonomous agent backed by a local model via <strong>Ollama</strong>. The last chapter in this section, <strong>The Context Bridge</strong>, covers using MCP to connect your AI directly to the Vulkan specification.</p>
+</div>
+<div class="paragraph">
+<p><a href="../introduction.html" class="xref page">Previous: Introduction</a> | <a href="02_jetbrains_clion_android_studio.html" class="xref page">Next: JetBrains CLion &amp; Android Studio</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

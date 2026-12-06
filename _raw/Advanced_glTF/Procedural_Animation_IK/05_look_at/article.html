@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Look-At Controllers :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Look-At Controllers</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_a_look_at_controller_does">What a Look-At Controller Does</a></li><li data-level="1"><a href="#_understanding_the_coordinate_space_problem">Understanding the Coordinate Space Problem</a></li><li data-level="1"><a href="#_the_look_at_rotation">The Look-At Rotation</a></li><li data-level="1"><a href="#_distributing_the_rotation_across_multiple_joints">Distributing the Rotation Across Multiple Joints</a></li><li data-level="1"><a href="#_smoothing_the_look_at_target">Smoothing the Look-At Target</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_a_look_at_controller_does"><a class="anchor" href="#_what_a_look_at_controller_does"></a>What a Look-At Controller Does</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A look-at controller is a procedural system that rotates one or more joints—typically the neck and head—so that the character appears to be looking at a specific point in the world. Unlike foot placement IK, which corrects the position of an end effector, a look-at controller is purely rotational: it answers the question "what rotation must these joints have so that the eye direction points at the target?"</p>
+</div>
+<div class="paragraph">
+<p>The application domain is wide. An enemy soldier turning their head to track a player who is moving across their line of sight. A shop NPC whose head follows the player character as they walk through a market. A sniper character whose neck and upper spine slowly rotate toward a distant target. A horse whose head turns toward an interesting sound. In all of these cases, the base body animation continues playing—the character walks, talks, breathes—while the look-at system independently rotates the head joints.</p>
+</div>
+<div class="paragraph">
+<p>Look-at controllers can be implemented as a special case of IK (the "effector" is the eye direction rather than a position), or as a direct rotation computation. We will implement the direct approach because it is simpler, more controllable, and sufficient for the vast majority of practical use cases.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_the_coordinate_space_problem"><a class="anchor" href="#_understanding_the_coordinate_space_problem"></a>Understanding the Coordinate Space Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The tricky part of a look-at controller is not the math—the math is simple—but getting the coordinate spaces right. Every joint has a local coordinate system defined by the glTF hierarchy. The "forward" direction of the head joint is not necessarily the world Y or Z axis; it depends on how the artist set up the rig in Blender. You need to know which local axis of the head joint points "forward" (toward the face) and which points "up," because these are the axes you will be aligning.</p>
+</div>
+<div class="paragraph">
+<p>In a standard Blender humanoid rig following common conventions, the head’s local +Y axis typically points upward (toward the crown of the head) and the +Z axis points forward (toward the nose). But this is a convention, not a law—you should verify it for your specific rig by inspecting the joint orientation in Blender. We will parameterize the forward and up axes in our look-at implementation so that it works regardless of rig convention.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_look_at_rotation"><a class="anchor" href="#_the_look_at_rotation"></a>The Look-At Rotation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Given the head joint’s current world position and orientation, and a target world position, the look-at rotation is computed as follows:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Compute the desired forward direction: <code>desired_forward = normalize(target - head_world_pos)</code>.</p>
+</li>
+<li>
+<p>Extract the current forward direction: <code>current_forward = normalize(head_world_rotation * local_forward_axis)</code>.</p>
+</li>
+<li>
+<p>Compute the rotation from current to desired: this is the same "rotate one vector onto another" quaternion we used in CCD.</p>
+</li>
+<li>
+<p>Optionally apply the angle to the local rotation in the scene graph, converting from world space back to parent space the same way we did in the IK solver.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s implement this as a reusable function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">LookAtController</span> {</span>
+    <span class="hljs-keyword">uint32_t</span>  head_node_idx;           <span class="hljs-comment">// The primary head/neck joint</span>
+    glm::vec3 local_forward_axis;      <span class="hljs-comment">// The "forward" axis in the joint's local space</span>
+    glm::vec3 local_up_axis;           <span class="hljs-comment">// The "up" axis in the joint's local space</span>
+    <span class="hljs-keyword">float</span>     max_angle_degrees;       <span class="hljs-comment">// Maximum deviation from the rest pose</span>
+    <span class="hljs-keyword">float</span>     weight;                  <span class="hljs-comment">// Blend weight: 0 = no look-at, 1 = full</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_look_at</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp;     nodes,
+    <span class="hljs-keyword">const</span> LookAtController&amp; controller,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;        target_world)</span>
+</span>{
+    Node&amp; head = nodes[controller.head_node_idx];
+
+    <span class="hljs-comment">// World position of the head joint</span>
+    glm::vec3 head_world_pos = glm::vec3(head.world_matrix[<span class="hljs-number">3</span>]);
+
+    glm::vec3 to_target = target_world - head_world_pos;
+    <span class="hljs-keyword">float</span> dist = glm::length(to_target);
+    <span class="hljs-keyword">if</span> (dist &lt; <span class="hljs-number">1e-4</span>f) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Target is inside the head; ignore</span>
+    to_target /= dist;
+
+    <span class="hljs-comment">// Current world-space forward direction of the head joint</span>
+    glm::quat head_world_rot = head.get_world_rotation();
+    glm::vec3 current_forward = head_world_rot * controller.local_forward_axis;
+
+    <span class="hljs-keyword">float</span> dot = glm::clamp(glm::dot(current_forward, to_target), <span class="hljs-number">-1.0f</span>, <span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">if</span> (dot &gt; <span class="hljs-number">0.9999f</span>) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Already looking at target</span>
+
+    <span class="hljs-keyword">float</span> angle = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">acos</span>(dot);
+
+    <span class="hljs-comment">// Clamp the rotation to the maximum allowed angle.</span>
+    <span class="hljs-comment">// This prevents the head from twisting 180 degrees around.</span>
+    <span class="hljs-keyword">float</span> clamped_angle = <span class="hljs-built_in">std</span>::min(angle, glm::radians(controller.max_angle_degrees));
+
+    <span class="hljs-comment">// Apply the weight: a weight of 0.5 would only rotate halfway to the target.</span>
+    <span class="hljs-comment">// This is useful for blending the look-at in and out smoothly.</span>
+    clamped_angle *= controller.weight;
+    <span class="hljs-keyword">if</span> (clamped_angle &lt; <span class="hljs-number">1e-5</span>f) <span class="hljs-keyword">return</span>;
+
+    glm::vec3 rotation_axis = glm::cross(current_forward, to_target);
+    <span class="hljs-keyword">if</span> (glm::length(rotation_axis) &lt; <span class="hljs-number">1e-6</span>f) {
+        <span class="hljs-comment">// Vectors are anti-parallel; choose an arbitrary perpendicular axis.</span>
+        <span class="hljs-comment">// Use the joint's up axis as the rotation axis to avoid gimbal issues.</span>
+        rotation_axis = head_world_rot * controller.local_up_axis;
+    } <span class="hljs-keyword">else</span> {
+        rotation_axis = glm::normalize(rotation_axis);
+    }
+
+    glm::quat world_correction  = glm::angleAxis(clamped_angle, rotation_axis);
+    glm::quat new_world_rot     = world_correction * head_world_rot;
+
+    glm::quat parent_world_rot = (head.parent_index != INVALID_NODE_INDEX)
+        ? nodes[head.parent_index].get_world_rotation()
+        : glm::quat(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+
+    head.local_rotation = glm::inverse(parent_world_rot) * new_world_rot;
+    head.mark_dirty();
+    update_world_matrices_subtree(nodes, controller.head_node_idx);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_distributing_the_rotation_across_multiple_joints"><a class="anchor" href="#_distributing_the_rotation_across_multiple_joints"></a>Distributing the Rotation Across Multiple Joints</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A single-joint look-at controller applied only to the head joint works but does not look natural. A real person does not rotate only their head to look at something—they also rotate their neck, and for large angular differences, they rotate their upper spine. The look-at rotation should be <strong>distributed</strong> across the joint chain from spine to head, with each joint taking a share of the total rotation.</p>
+</div>
+<div class="paragraph">
+<p>This distribution serves two purposes. First, it avoids the mechanical look of a head that rotates on a fixed neck—humans have a flexible neck that participates in the rotation. Second, it allows the total look-at angle to exceed the head’s individual maximum range of motion, since multiple joints each contribute a smaller part of the total.</p>
+</div>
+<div class="paragraph">
+<p>Distributing the rotation is straightforward: instead of applying the full angle to the head joint, apply a fraction of it to each joint in the chain, from spine to head. The fractions should sum to one and can be weighted however you like—typically the head gets the largest share and the spine gets the smallest:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">LookAtChain</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; joints;      <span class="hljs-comment">// Ordered from root (spine) to tip (head)</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt;    weights;     <span class="hljs-comment">// Per-joint share of the total rotation (must sum to 1)</span>
+    glm::vec3 local_forward_axis;      <span class="hljs-comment">// Forward axis in the *head joint's* local space</span>
+    glm::vec3 local_up_axis;           <span class="hljs-comment">// Up axis in the *head joint's* local space</span>
+    <span class="hljs-keyword">float</span>     max_total_angle_degrees; <span class="hljs-comment">// Maximum total look-at angle across all joints</span>
+    <span class="hljs-keyword">float</span>     blend_weight;            <span class="hljs-comment">// Global blend weight (0 = none, 1 = full)</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_look_at_chain</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp;    nodes,
+    <span class="hljs-keyword">const</span> LookAtChain&amp;    chain,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;      target_world)</span>
+</span>{
+    <span class="hljs-keyword">if</span> (chain.joints.empty()) <span class="hljs-keyword">return</span>;
+    <span class="hljs-keyword">uint32_t</span> head_idx = chain.joints.back();
+
+    <span class="hljs-comment">// Compute the total desired rotation (same as single-joint look-at)</span>
+    glm::vec3 head_world_pos  = glm::vec3(nodes[head_idx].world_matrix[<span class="hljs-number">3</span>]);
+    glm::vec3 to_target       = target_world - head_world_pos;
+    <span class="hljs-keyword">float</span> dist = glm::length(to_target);
+    <span class="hljs-keyword">if</span> (dist &lt; <span class="hljs-number">1e-4</span>f) <span class="hljs-keyword">return</span>;
+    to_target /= dist;
+
+    glm::quat head_world_rot   = nodes[head_idx].get_world_rotation();
+    glm::vec3 current_forward  = head_world_rot * chain.local_forward_axis;
+
+    <span class="hljs-keyword">float</span> dot   = glm::clamp(glm::dot(current_forward, to_target), <span class="hljs-number">-1.0f</span>, <span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">float</span> angle = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">acos</span>(dot);
+    <span class="hljs-keyword">if</span> (angle &lt; <span class="hljs-number">1e-5</span>f) <span class="hljs-keyword">return</span>;
+
+    <span class="hljs-keyword">float</span> total_angle = <span class="hljs-built_in">std</span>::min(angle, glm::radians(chain.max_total_angle_degrees));
+    total_angle *= chain.blend_weight;
+    <span class="hljs-keyword">if</span> (total_angle &lt; <span class="hljs-number">1e-5</span>f) <span class="hljs-keyword">return</span>;
+
+    glm::vec3 rotation_axis = glm::cross(current_forward, to_target);
+    <span class="hljs-keyword">if</span> (glm::length(rotation_axis) &lt; <span class="hljs-number">1e-6</span>f) {
+        rotation_axis = head_world_rot * chain.local_up_axis;
+    } <span class="hljs-keyword">else</span> {
+        rotation_axis = glm::normalize(rotation_axis);
+    }
+
+    <span class="hljs-comment">// Distribute the rotation across the chain, applying each joint's share</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; chain.joints.size(); ++i) {
+        <span class="hljs-keyword">uint32_t</span> joint_idx    = chain.joints[i];
+        <span class="hljs-keyword">float</span>    joint_angle  = total_angle * chain.weights[i];
+        <span class="hljs-keyword">if</span> (joint_angle &lt; <span class="hljs-number">1e-5</span>f) <span class="hljs-keyword">continue</span>;
+
+        Node&amp; joint = nodes[joint_idx];
+        glm::quat world_correction = glm::angleAxis(joint_angle, rotation_axis);
+        glm::quat new_world_rot    = world_correction * joint.get_world_rotation();
+
+        glm::quat parent_world_rot = (joint.parent_index != INVALID_NODE_INDEX)
+            ? nodes[joint.parent_index].get_world_rotation()
+            : glm::quat(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+
+        joint.local_rotation = glm::inverse(parent_world_rot) * new_world_rot;
+        joint.mark_dirty();
+        update_world_matrices_subtree(nodes, joint_idx);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A typical weight distribution for a three-joint neck-to-head chain might be <code>[0.2, 0.3, 0.5]</code>: the lower neck contributes 20% of the rotation, the upper neck contributes 30%, and the head contributes 50%. These values are aesthetic choices—profile them visually and adjust until the motion looks natural for your character.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_smoothing_the_look_at_target"><a class="anchor" href="#_smoothing_the_look_at_target"></a>Smoothing the Look-At Target</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Just like foot placement, a look-at controller needs temporal smoothing or the character’s head will snap directly to a new target position every frame. The smoothing is the same exponential moving average approach: maintain a smoothed target position that chases the raw target each frame:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">LookAtState</span> {</span>
+    glm::vec3 smoothed_target;  <span class="hljs-comment">// The temporally-smoothed look-at target</span>
+    <span class="hljs-keyword">bool</span> initialized = <span class="hljs-literal">false</span>;
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">update_look_at_target</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> glm::vec3&amp; raw_target,
+    <span class="hljs-keyword">float</span>            speed,      <span class="hljs-comment">// Higher = faster tracking; typical range 3–15</span>
+    <span class="hljs-keyword">float</span>            delta_time,
+    LookAtState&amp;     state)</span>
+</span>{
+    <span class="hljs-keyword">if</span> (!state.initialized) {
+        state.smoothed_target = raw_target;
+        state.initialized     = <span class="hljs-literal">true</span>;
+        <span class="hljs-keyword">return</span>;
+    }
+    <span class="hljs-keyword">float</span> t = glm::clamp(speed * delta_time, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    state.smoothed_target = glm::mix(state.smoothed_target, raw_target, t);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>speed</code> parameter controls the "stiffness" of the head tracking. A speed of 3 produces slow, languid tracking suitable for a character casually watching something in the distance. A speed of 12 produces snappy tracking suitable for an alert soldier scanning for threats. Varying the speed based on the character’s state—calm versus alert—adds a subtle layer of expressiveness that pays dividends in cutscenes.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_foot_placement.html" class="xref page">Previous: Foot Placement on Uneven Terrain</a> | <a href="06_physics_driven_lean.html" class="xref page">Next: Physics-Driven Lean</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

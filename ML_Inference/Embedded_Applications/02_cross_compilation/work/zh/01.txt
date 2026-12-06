@@ -1,0 +1,151 @@
+# ML_Inference/Embedded_Applications/02_cross_compilation 译文 1/2（b001–b057）
+
+@@ b001
+交叉编译：为 ARM 平台构建
+
+@@ b002
+你在一台强劲的 x86_64 工作站上开发，配有 128GB 内存和水冷 GPU。你的目标机是一台 **树莓派 5** 或者一台带 ARM64 处理器的 **NVIDIA Jetson**，资源只有前者的零头。你可以试着直接在设备上编译你的 Vulkan C++ 代码，但你很快就会发现：在一台微型计算机上构建 ONNX Runtime 这样的大型项目或者复杂的 Vulkan 引擎，注定是一场灾难。
+
+@@ b003
+如果你尝试本地构建，就会撞上**内存抖动（Memory Thrashing）**——系统花在把内存页换出到慢速 SD 卡上的时间，比真正编译代码的时间还多。最终，Linux 的**内存不足杀手（Out of Memory Killer，OOM Killer）**会醒来，把你的编译器杀掉，以免系统彻底冻住。就算它成功了，你的工作站 2 分钟就能完成的构建，你也要等上 8 个小时。
+
+@@ b004
+**交叉编译**是专业的解决方案。它让你可以用工作站的“蛮力”，为完全不同的架构生成二进制代码。
+
+@@ b005
+在这一章里，我们将揭开交叉编译过程的神秘面纱。我们将学会如何搭建 **sysroot**、配置 [**CMake 工具链**](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html)，并搭起一条用起来和本地开发一样无缝的远程部署流水线。
+
+@@ b006
+有一点很重要：下面要学的这些东西，大多数 OEM 厂商都会提供。如果可以，你应该用他们预构建好的工具链和 sysroot，免掉自己搭建的复杂度。不过，如果你面对的是定制或非标准的 ARM 设备，就可能需要自己搭一套工具链和 sysroot；弄懂它的原理，也能让你明白一套开发环境应该是什么样的。
+
+@@ b007
+为了不把事情搞得更复杂，我们不会深入讲 IDE 的具体配置——市面上的 IDE 很多，每一个都有自己的怪癖和配置上的坑。下面列出的核心流程，总会以某种形式在所有 IDE 里通用。
+
+@@ b008
+两个世界的问题：主机 vs. 目标机
+
+@@ b009
+在交叉编译里，你同时生活在两个世界中：1. **构建主机（Build Host）**：编译器（`gcc` 或 `clang`）实际运行的那台 x86_64 Linux/Windows 机器。2. **目标主机（Target Host）**：最终生成的二进制代码将要执行的那台 ARM64 设备。
+
+@@ b010
+展示构建主机关系的示意图{{tn|原文疑似在此截断，图中还画有目标机。}}
+
+@@ b011
+图 1. 交叉编译生态
+
+@@ b012
+新手最常犯的错误，就是拿构建主机的库去链接。如果你把 ARM 代码链接到 x86 的 `libvulkan.so` 上，链接器要么会困惑地尖叫（"File format not recognized"），要么产出一个二进制文件，在执行到第一个 Vulkan 调用时立刻因为 "Invalid Instruction" 错误而崩溃。
+
+@@ b013
+你必须在**工具**（运行在 x86 上）和**库**（必须是 ARM 的）之间保持严格的分离。编译器是工具；`.so` 文件是库。
+
+@@ b014
+支柱 1：sysroot（目标机的映像）
+
+@@ b015
+**sysroot** 是构建主机上的一个文件夹，里面放着目标主机文件系统的一份完整拷贝。它包含 ARM 设备用到的每一个头文件（`.h`）和每一个库（`.so`）。
+
+@@ b016
+用 `rsync` 创建 sysroot
+
+@@ b017
+不要从网上随手下载来路不明的库。最好的 sysroot 直接来自你的硬件。我们用 `rsync` 把目标操作系统的“要害器官”克隆下来。
+
+@@ b019
+深入探讨：链接器的搜索路径
+
+@@ b020
+在 Linux 上，很多 `.so` 文件其实是文本脚本（链接器脚本），或者含有绝对路径。例如，`/usr/lib/aarch64-linux-gnu/libpthread.so` 往往是一个文本文件，内容是：`GROUP ( /lib/aarch64-linux-gnu/libpthread.so.0 /usr/lib/aarch64-linux-gnu/libpthread_nonshared.a )`
+
+@@ b021
+交叉编译的时候，这个 `/lib/…​` 路径指向的是**主机**的根目录，而不是 **sysroot** 的根目录。这会导致链接失败，因为你工作站上的 `libpthread.so.0` 是一个 x86 二进制文件。
+
+@@ b022
+**解决办法**：我们在编译器里用 `--sysroot` 标志告诉链接器：“在链接器脚本或库搜索里只要看到绝对路径，就先给它加上 `~/target_sysroot` 前缀。”
+
+@@ b023
+故障排查：符号链接
+
+@@ b024
+基于 `rsync` 的 sysroot 有一个常见的失败点：坏掉的符号链接。在目标设备上，`/usr/lib/libvulkan.so` 可能是一个指向 `../../lib/aarch64-linux-gnu/libvulkan.so.1.2.3` 的符号链接。如果你在 `rsync` 时不加 `-L` 标志，拷过来的就会是一个“悬空”链接，指向你工作站上一个不存在的路径。
+
+@@ b025
+即便加了 `-L`，有些绝对路径的符号链接仍可能混进来。你可以用 `symlinks` 这样的工具来修复它们：
+
+@@ b027
+支柱 2：Docker 的优势（可复现的锻造厂）
+
+@@ b028
+在本机上搭 sysroot 虽然可行，但很脆弱。一旦你更新工作站的操作系统，交叉编译器就可能换了版本，破坏与目标机 GLIBC 的兼容性。
+
+@@ b029
+**Docker** 让你创建一个“冻结的锻造厂”，对你团队里的每个开发者都一模一样。它还提供一致的环境，简化[多架构构建](https://docs.docker.com/build/building/multi-platform/)的管理。
+
+@@ b030
+多架构 Dockerfile
+
+@@ b031
+我们可以创建一个预配置好交叉编译器和 sysroot 的 Docker 镜像。
+
+@@ b033
+在 Docker 里构建
+
+@@ b034
+你可以把源代码挂载进容器里构建，不“污染”你的工作站。
+
+@@ b036
+支柱 3：CMake 工具链文件
+
+@@ b037
+CMake 并不会“知道”你在交叉编译，除非你告诉它。我们用一个**工具链文件**把 CMake 从你工作站的系统文件夹引向你的 sysroot。
+
+@@ b039
+支柱 4：处理 Vulkan SDK
+
+@@ b040
+为 Vulkan 做交叉编译时，你需要两样东西：1. **Vulkan 头文件**：它们与架构无关，可以直接用你主机上的。2. **Vulkan 加载器（`libvulkan.so`）**：这个必须是你 sysroot 里的 ARM 版本。
+
+@@ b041
+正确地找到 Vulkan
+
+@@ b042
+在你的 `CMakeLists.txt` 里，不要用硬编码的路径。用 `find_package(Vulkan REQUIRED)`。因为我们在工具链里设置了 `CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY`，CMake 会自动跳过你主机上的 Vulkan，找到 sysroot 里的那个。
+
+@@ b044
+验证
+
+@@ b045
+构建完成后，用 `readelf` 验证你的二进制文件确实是 ARM64 而不是 x86：
+
+@@ b047
+支柱 5：针对特定 CPU 的优化
+
+@@ b048
+ARM 是一个庞大的处理器家族。为通用“ARM64”编译的二进制文件可以在 树莓派 5 上运行，但会很慢，因为它用不上那些让 树莓派 5 变快的专用硬件指令。
+
+@@ b049
+调整编译标志
+
+@@ b050
+想要生产级的性能，你应该在 CMake 构建里加上特定架构的标志。这些标志能启用芯片的特定特性，比如 NEON SIMD 或点积指令。可用标志的完整列表见 [GCC AArch64 Options](https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html) 文档。
+
+@@ b051
+| 目标 SoC | `-march`（架构） | `-mtune`（调优） |
+
+@@ b052
+| 树莓派 4 | `armv8-a+crc` | `cortex-a72` |
+
+@@ b053
+| 树莓派 5 | `armv8.2-a+fp16+rcpc+dotprod` | `cortex-a76` |
+
+@@ b054
+| NVIDIA Jetson Orin | `armv8.2-a+fp16` | `cortex-a78ae` |
+
+@@ b055
+| Apple Silicon (M1/M2) | `armv8.5-a+fp16+sha3` | `apple-m1` |
+
+@@ b056
+**`+fp16`**：启用对半精度浮点数的硬件支持。这是对 Vulkan 机器学习最重要的一个标志：它让着色器的吞吐量翻倍，还降低了寄存器压力。
+
+@@ b057
+**`+dotprod`**：启用整数点积（UDOT/SDOT）的专用指令，这对 INT8 量化的模型至关重要。

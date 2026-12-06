@@ -1,0 +1,99 @@
+b001 h1       L10    | Compute on Android
+b002 h2       L12    | Setting Up Your Android Development Environment
+b003 p        L14    | Before writing a single line of Vulkan compute code for Android, you need a working native-development environment. This section walks through every component, from IDE installation to shader compilation in the build system.
+b004 h3       L16    | Android Studio
+b005 p        L18    | [Android Studio](https://developer.android.com/studio) ([https://developer.android.com/studio](https://developer.android.com/studio)) is the official IDE for Android development and the only one with first-class support for the NDK native debugger. Download the latest stable release for your host OS and install it. The free Community edition is sufficient.
+b006 p        L20    | After the first launch, open **Settings → Appearance & Behavior → System Settings → Android SDK → SDK Tools** and install:
+b007 li       L22    | **NDK (Side by side)** — the Native Development Kit. Choose the latest stable version. The NDK bundles the `aarch64-linux-android` Clang toolchain you need to compile C++ for ARM64 Android.
+b008 li       L23    | **CMake** — Android Studio ships its own CMake instance that integrates with the Gradle build. Install CMake 3.22 or later.
+b009 p        L25    | The minimum Android API level for a conformant Vulkan 1.0 implementation is **API 24 (Android 7.0)**. For Vulkan 1.1 and most features this tutorial assumes you need **API 28+**. For Vulkan 1.3 features (including the `VK_KHR_synchronization2` barrier APIs used throughout this series) target **API 33+**.
+b010 h3       L27    | Project Structure for a Vulkan Compute Application
+b011 p        L29    | Android Studio’s "Native C++" project template gives you the right skeleton. Your native source and CMake build script live under `app/src/main/cpp/`:
+b012 code none     L32    (10 lines, kept as is)
+b013 p        L44    | Your `CMakeLists.txt` finds the system Vulkan headers through the NDK and links against the system Vulkan loader:
+b014 code cmake    L47    (15 lines, kept as is)
+b015 p        L64    | The matching block in `app/build.gradle` (Kotlin DSL) points Gradle at that CMakeLists:
+b016 code kotlin   L67    (16 lines, kept as is)
+b017 h3       L85    | Compiling Shaders as Part of the Gradle Build
+b018 p        L87    | The `.spv` files that end up in `assets/` should be generated automatically at build time, not checked in as binary blobs. Add a custom Gradle task that invokes your shader compiler before the `preBuild` phase.
+b019 p        L89    | The following example uses **Slang** (`slangc`), which is the primary shading language for this tutorial series. Download a release binary from [github.com/shader-slang/slang/releases](https://github.com/shader-slang/slang/releases) and place it somewhere on your `PATH` (or hardcode the path in the Gradle task).
+b020 code kotlin   L92    (19 lines, kept as is)
+b021 p        L113   | For teams using **GLSL** instead, replace `slangc` with `glslangValidator -V`. The invocation is analogous; the important point is that the compiled `.spv` lands in `src/main/assets/` so that `AAssetManager` can open it at runtime (see the shader-loading code in the next section).
+b022 h3       L115   | Deploying to a Device and Using ADB
+b023 p        L117   | Android Debug Bridge (`adb`) is bundled with the Android SDK (`platform-tools/adb`). Add its directory to your `PATH`. Common commands during Vulkan compute development:
+b024 code bash     L120   (14 lines, kept as is)
+b025 h3       L136   | Debugging Native Code with LLDB in Android Studio
+b026 p        L138   | Android Studio attaches the LLDB debugger to your native code automatically when you run in **Debug** mode. In your `Run/Debug Configuration`, under **Debugger**, choose **Dual** (Java + Native) or **Native** for a pure-NDK app. From that point, setting breakpoints in your C++ files, inspecting `VkResult` variables, and stepping through dispatch code works identically to a desktop LLDB session.
+b027 p        L140   | For GPU-level debugging — inspecting descriptor sets, tracking VRAM usage, and capturing command buffer recordings — use **Android GPU Inspector (AGI)**, which is separate from Android Studio. See the profiling section below for the download link.
+b028 h2       L142   | From Desktop Dispatch to Mobile Dispatch
+b029 p        L144   | The good news is that a Vulkan compute pipeline is **the same object** on Android as it is on the desktop. The `VkPipeline`, `VkDescriptorSet`, `vkCmdDispatch`, and barrier code you wrote in the previous chapters compile and run unchanged. What changes is everything **around** the dispatch: how you create the device, how you obtain SPIR-V, how you query capabilities, and how you read results back on a unified-memory architecture.
+b030 p        L146   | If you have not yet built a Vulkan application for Android, work through the [Android](https://docs.vulkan.org/tutorial/latest/14_Android.html) chapter of the main tutorial first. It covers the `VK_KHR_android_surface` extension, the `ANativeWindow`, and the Gradle/NDK build flow. Here we assume you already have a running Android Vulkan app and want to add compute to it.
+b031 h2       L148   | Loading the Driver: The Vulkan Loader on Android
+b032 p        L150   | On most Android 8.0+ devices the system ships a Vulkan loader, but for maximum compatibility (and to pick up the latest validation layers during development) it is common to bundle the **Vulkan Loader** from the NDK and load `libvulkan.so` dynamically with a function-pointer loader such as `volk`. This is exactly the pattern used elsewhere in this tutorial:
+b033 code cpp      L153   (5 lines, kept as is)
+b034 p        L160   | A real shipping app should always have a graceful fallback for devices without a conformant Vulkan driver.
+b035 h2       L162   | Getting SPIR-V onto the Device
+b036 p        L164   | On the desktop you usually compile your Slang or GLSL shaders to SPIR-V at build time and load the `.spv` file from disk. On Android the same `.spv` works unchanged — the only difference is **where it lives** and **how you read it**. The standard approach is to compile the shader during the Gradle build (with `slangc` or `glslangValidator` invoked from a Gradle task) and package the resulting `.spv` as an APK **asset**. At runtime you read it through the `AAssetManager` rather than `std::ifstream`:
+b037 code cpp      L167   (10 lines, kept as is)
+b038 p        L179   | That `std::vector<uint32_t>` feeds straight into `VkShaderModuleCreateInfo` exactly as on the desktop. Nothing about the SPIR-V itself is mobile-specific; do **not** maintain a separate "mobile" shader unless a queried limit forces a different workgroup size.
+b039 h2       L181   | Querying What the Phone Can Actually Do
+b040 p        L183   | Mobile drivers vary enormously in the limits and features they expose. Before dispatching, query the limits that matter for compute and **clamp your workgroup configuration to them**:
+b041 code cpp      L186   (7 lines, kept as is)
+b042 p        L195   | Two limits bite mobile developers far more often than desktop developers:
+b043 li       L197   | **`maxComputeSharedMemorySize`** is frequently **much** smaller on mobile (16 KB is common, versus 32–64 KB on desktop). A tiling or reduction kernel tuned for a desktop LDS budget may simply fail to create its pipeline on a phone.
+b044 li       L198   | **`maxComputeWorkGroupInvocations`** can be as low as 128 on some parts. A `local_size_x = 256` shader that runs fine on your laptop will be rejected by the driver here.
+b045 p        L200   | For subgroup work, query the subgroup size and supported operations explicitly — many mobile GPUs report a `subgroupSize` of 4, 8, 16, 32, **or** 64 depending on the vendor:
+b046 code cpp      L203   (9 lines, kept as is)
+b047 p        L214   | Never hard-code a subgroup size on mobile. Use `VK_EXT_subgroup_size_control` if you need a guaranteed full subgroup, or query and branch.
+b048 h2       L216   | Enabling the Features You Actually Use
+b049 p        L218   | The biggest single difference between a robust mobile app and one that crashes on a competitor’s phone is **defensive feature enabling**. Where a desktop app can often assume FP16 and Buffer Device Address are present, on mobile you must check each feature and enable only what the device reports. Chain the feature structs, query them, and pass the same chain to `VkDeviceCreateInfo`:
+b050 code cpp      L221   (23 lines, kept as is)
+b051 p        L246   | If `useFp16` comes back false, fall back to your FP32 pipeline rather than failing. This single pattern — query, decide, enable, fall back — is what makes a compute app portable across the fragmented Android device fleet.
+b052 h2       L248   | Tile-Based GPUs Change the Rules
+b053 p        L250   | The single most important architectural fact about mobile GPUs is that almost all of them are **Tile-Based Deferred Rendering (TBDR)** or tile-based immediate-mode designs. The GPU has a small amount of very fast **on-chip tile memory**, and main memory bandwidth to the unified system RAM is comparatively scarce and **power-hungry**.
+b054 p        L252   | For graphics this drives the famous "avoid mid-frame `vkCmdLoadOp`/`storeOp` round-trips" guidance. For **compute**, the consequence is just as important:
+b055 li       L254   | Every byte you read from or write to a `VkBuffer` in device memory costs real **energy**, not just time. On mobile, DRAM traffic is often the dominant term in your power budget.
+b056 li       L255   | This makes the subgroup and shared-memory techniques from Chapters 3 and 4 even **more** valuable than on desktop: keeping data on-chip is not just a speed optimization, it directly extends battery life and avoids thermal throttling.
+b057 p        L257   | A naive kernel that bounces large intermediate buffers through DRAM may "work" on a phone but drain the battery and throttle within seconds. We will return to this in the next section.
+b058 h2       L259   | Reading Results Back on Unified Memory
+b059 p        L261   | Almost all mobile and embedded GPUs share a single physical pool of memory with the CPU (a **Unified Memory Architecture**, or UMA). This is a gift for compute read-back: there is usually a memory type that is both `DEVICE_LOCAL` and `HOST_VISIBLE`, so you can often skip the staging-buffer copy that is mandatory on a discrete desktop GPU.
+b060 code cpp      L264   (5 lines, kept as is)
+b061 p        L271   | You still need correct synchronization. After the dispatch, insert a barrier that makes the shader’s writes **available** to the host, then wait on a fence before mapping and reading the buffer — exactly the discipline established in the Synchronization material. UMA removes the copy, not the need for visibility operations. Here is the complete read-back path:
+b062 code cpp      L274   (29 lines, kept as is)
+b063 p        L305   | The one mobile-specific subtlety is coherency: if the heap you allocated is host-visible but **not** `HOST_COHERENT` (common on some parts), you must call `vkInvalidateMappedMemoryRanges` before the `memcpy`, or you may read stale CPU-cache data.
+b064 h2       L307   | Keeping the Dispatch Off the Main Thread
+b065 p        L309   | Android delivers UI and input on the main (UI) thread, and blocking it for more than a few milliseconds causes an "Application Not Responding" (ANR) dialog. Long-running compute must be submitted from a worker thread and synchronized back with a `VkFence` or timeline semaphore, never by stalling the render thread with `vkQueueWaitIdle` on the UI thread.
+b066 p        L311   | A practical pattern is to own a dedicated compute thread that pulls jobs from a queue, submits them, waits on the fence, and posts the result back to the UI/render thread:
+b067 code cpp      L314   (10 lines, kept as is)
+b068 p        L326   | Note also that Android may call your `onPause`/`onDestroy` and tear down the `ANativeWindow` while a dispatch is in flight. Guard your compute submissions so they either complete or are cancelled cleanly on lifecycle transitions, and never touch the swapchain from the compute thread.
+b069 h2       L328   | Using clvk on Android
+b070 p        L330   | Chapter 5 introduced `clvk` as a conformant OpenCL 3.0 runtime layered on Vulkan. On Android, the same library lets you run existing OpenCL C kernels — and any host code that calls `clCreateContext`, `clEnqueueNDRangeKernel`, and friends — on the device’s Vulkan driver without touching a single line of either the kernel or the host application code.
+b071 h3       L332   | Building clvk for Android
+b072 p        L334   | Cross-compiling `clvk` for Android requires the NDK. Clone `clvk` and its dependencies, then pass a CMake Android toolchain file:
+b073 code bash     L337   (13 lines, kept as is)
+b074 p        L352   | The `CLVK_COMPILER_AVAILABLE=OFF` flag tells `clvk` not to bundle `clspv` for runtime kernel compilation (which is large). Instead, compile your OpenCL C kernels to SPIR-V on the **host** at build time with `clspv`, package the resulting `.spv` as an APK asset, and load it at runtime. This is the same pattern you use for native Vulkan shaders, and it eliminates JIT compilation overhead on the device.
+b075 p        L354   | The build produces `libOpenCL.so`. Copy it into your Android project’s `jniLibs/arm64-v8a/` directory so the Gradle packager includes it in the APK.
+b076 h3       L356   | Loading the clvk OpenCL Library from NDK Code
+b077 p        L358   | Android does not have a system OpenCL loader on most devices. Load ``clvk’s `libOpenCL.so`` explicitly at startup before calling any OpenCL function:
+b078 code cpp      L361   (11 lines, kept as is)
+b079 p        L374   | For real projects it is cleaner to use the **OpenCL-ICD-Loader** ([github.com/KhronosGroup/OpenCL-ICD-Loader](https://github.com/KhronosGroup/OpenCL-ICD-Loader)) compiled for Android with `OPENCL_ICD_LOADER_DISABLE_LAYER_SETTINGS=ON`. Point it at `libOpenCL.so` from `clvk` by setting the environment variable `OPENCL_ICD_FILENAMES` in JNI before any OpenCL call:
+b080 code cpp      L377   (4 lines, kept as is)
+b081 h3       L383   | A Complete clvk Workflow on Android
+b082 p        L385   | Here is the full pipeline: kernel compiled on the host with `clspv`, packaged as an APK asset, and dispatched at runtime through the OpenCL API backed by `clvk`:
+b083 p        L387   | **Host build step (run from your desktop during the Gradle `compileShaders` task):**
+b084 code bash     L390   (3 lines, kept as is)
+b085 p        L395   | **Device runtime (NDK C++):**
+b086 code cpp      L398   (30 lines, kept as is)
+b087 p        L430   | Under the hood, every one of those calls is translated by `clvk` into Vulkan commands dispatched on the same driver — and `vkCmdDispatch` — that your native Vulkan code would use. The functional result is identical.
+b088 h3       L432   | When to Use clvk vs. Native Vulkan on Android
+b089 p        L434   | Both approaches are legitimate. The right choice depends on your existing codebase and constraints:
+b090 row      L436   | Criterion | clvk / OpenCL | Native Vulkan
+b091 row      L438   | Existing OpenCL codebase | **Perfect fit** — zero rewrite | Requires kernel + host port
+b092 row      L439   | Subgroup and push-constant control | Limited | Full
+b093 row      L440   | Binary size | \+1–2 MB (`libOpenCL.so`) | No overhead
+b094 row      L441   | Feature coverage | OpenCL 3.0 subset | Full Vulkan feature set
+b095 row      L442   | Profiler support | Limited (no GPU frame capture) | Full AGI / vendor tool support
+b096 p        L444   | If you are starting a new Android compute project with no prior OpenCL investment, native Vulkan compute gives you more control and better tooling. If you are porting an existing OpenCL library — a vision algorithm, an ML runtime, or a physics solver — `clvk` is often the fastest path to a working device deployment.
+b097 h2       L446   | Summary
+b098 p        L448   | Compute on Android is the Vulkan you already know, with three caveats: query and respect the **much tighter** device limits, treat DRAM traffic as a power cost rather than just a latency cost, and exploit unified memory to simplify read-back while still honoring the memory model. For new projects, build directly against the NDK Vulkan headers and use Android Studio’s native debugger; for porting an existing OpenCL codebase, integrate `clvk` as a shared library and compile kernels ahead-of-time with `clspv`. In the next section we turn these observations into a concrete optimization strategy.
+b099 p        L450   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/01_introduction.html) \| [Next: Optimizing for Mobile GPUs](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization.html)

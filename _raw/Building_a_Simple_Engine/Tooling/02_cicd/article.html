@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tooling: CI/CD for Vulkan Projects :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Tooling: CI/CD for Vulkan Projects</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_continuous_integration_and_deployment_for_vulkan">Continuous Integration and Deployment for Vulkan</a><ul><li data-level="2"><a href="#_setting_up_a_cicd_pipeline">Setting Up a CI/CD Pipeline</a></li><li data-level="2"><a href="#_automating_testing_for_vulkan_applications">Automating Testing for Vulkan Applications</a></li><li data-level="2"><a href="#_distribution_considerations">Distribution Considerations</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_continuous_integration_and_deployment_for_vulkan"><a class="anchor" href="#_continuous_integration_and_deployment_for_vulkan"></a>Continuous Integration and Deployment for Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Continuous Integration (CI) and Continuous Deployment (CD) are essential practices in modern software development. They help ensure code quality, catch issues early, and streamline the release process. For Vulkan applications, which often need to run on multiple platforms with different GPU architectures, a robust CI/CD pipeline is particularly valuable.</p>
+</div>
+<div class="sect2">
+<h3 id="_setting_up_a_cicd_pipeline"><a class="anchor" href="#_setting_up_a_cicd_pipeline"></a>Setting Up a CI/CD Pipeline</h3>
+<div class="paragraph">
+<p>Let’s explore how to set up a CI/CD pipeline specifically tailored for Vulkan projects. We’ll use GitHub Actions as our example platform, but the concepts apply to other CI/CD systems like GitLab CI, Jenkins, or Azure DevOps.</p>
+</div>
+<div class="sect3">
+<h4 id="_basic_pipeline_structure"><a class="anchor" href="#_basic_pipeline_structure"></a>Basic Pipeline Structure</h4>
+<div class="paragraph">
+<p>A typical CI/CD pipeline for a Vulkan project might include these stages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Build</strong>: Compile the application on multiple platforms (Windows, Linux, macOS)</p>
+</li>
+<li>
+<p><strong>Test</strong>: Run unit tests and integration tests</p>
+</li>
+<li>
+<p><strong>Package</strong>: Create distributable packages for each platform</p>
+</li>
+<li>
+<p><strong>Deploy</strong>: Deploy to a staging environment or release to users</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Here’s a basic GitHub Actions workflow file for a Vulkan project:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-yaml hljs" data-lang="yaml" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-attr">name:</span> <span class="hljs-string">Vulkan</span> <span class="hljs-string">CI/CD</span>
+
+<span class="hljs-attr">on:</span>
+  <span class="hljs-attr">push:</span>
+    <span class="hljs-attr">branches:</span> <span class="hljs-string">[</span> <span class="hljs-string">main</span> <span class="hljs-string">]</span>
+  <span class="hljs-attr">pull_request:</span>
+    <span class="hljs-attr">branches:</span> <span class="hljs-string">[</span> <span class="hljs-string">main</span> <span class="hljs-string">]</span>
+
+<span class="hljs-attr">jobs:</span>
+  <span class="hljs-attr">build:</span>
+    <span class="hljs-attr">runs-on:</span> <span class="hljs-string">${{</span> <span class="hljs-string">matrix.os</span> <span class="hljs-string">}}</span>
+    <span class="hljs-attr">strategy:</span>
+      <span class="hljs-attr">matrix:</span>
+        <span class="hljs-attr">os:</span> <span class="hljs-string">[ubuntu-latest,</span> <span class="hljs-string">windows-latest,</span> <span class="hljs-string">macos-latest]</span>
+        <span class="hljs-attr">build_type:</span> <span class="hljs-string">[Debug,</span> <span class="hljs-string">Release]</span>
+
+    <span class="hljs-attr">steps:</span>
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">uses:</span> <span class="hljs-string">actions/checkout@v3</span>
+      <span class="hljs-attr">with:</span>
+        <span class="hljs-attr">submodules:</span> <span class="hljs-string">recursive</span>
+
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">Install</span> <span class="hljs-string">Vulkan</span> <span class="hljs-string">SDK</span>
+      <span class="hljs-attr">uses:</span> <span class="hljs-string">humbletim/install-vulkan-sdk@v1.1.1</span>
+      <span class="hljs-attr">with:</span>
+        <span class="hljs-attr">version:</span> <span class="hljs-string">latest</span>
+        <span class="hljs-attr">cache:</span> <span class="hljs-literal">true</span>
+
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">Configure</span> <span class="hljs-string">CMake</span>
+      <span class="hljs-attr">run:</span> <span class="hljs-string">cmake</span> <span class="hljs-string">-B</span> <span class="hljs-string">${{github.workspace}}/build</span> <span class="hljs-string">-DCMAKE_BUILD_TYPE=${{matrix.build_type}}</span>
+
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">Build</span>
+      <span class="hljs-attr">run:</span> <span class="hljs-string">cmake</span> <span class="hljs-string">--build</span> <span class="hljs-string">${{github.workspace}}/build</span> <span class="hljs-string">--config</span> <span class="hljs-string">${{matrix.build_type}}</span>
+
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">Test</span>
+      <span class="hljs-attr">working-directory:</span> <span class="hljs-string">${{github.workspace}}/build</span>
+      <span class="hljs-attr">run:</span> <span class="hljs-string">ctest</span> <span class="hljs-string">-C</span> <span class="hljs-string">${{matrix.build_type}}</span>
+
+    <span class="hljs-bullet">-</span> <span class="hljs-attr">name:</span> <span class="hljs-string">Package</span>
+      <span class="hljs-attr">if:</span> <span class="hljs-string">matrix.build_type</span> <span class="hljs-string">==</span> <span class="hljs-string">'Release'</span>
+      <span class="hljs-attr">run:</span> <span class="hljs-string">|
+        # Platform-specific packaging commands
+        if [ "${{ matrix.os }}" == "ubuntu-latest" ]; then
+          # Linux packaging (e.g., .deb or .AppImage)
+          echo "Packaging for Linux"
+        elif [ "${{ matrix.os }}" == "windows-latest" ]; then
+          # Windows packaging (e.g., .exe installer)
+          echo "Packaging for Windows"
+        elif [ "${{ matrix.os }}" == "macos-latest" ]; then
+          # macOS packaging (e.g., .app bundle or .dmg)
+          echo "Packaging for macOS"
+        fi</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">yaml</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy YAML code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_vulkan_specific_considerations"><a class="anchor" href="#_vulkan_specific_considerations"></a>Vulkan-Specific Considerations</h4>
+<div class="paragraph">
+<p>When setting up CI/CD for Vulkan projects, consider these specific challenges:</p>
+</div>
+<div class="sect4">
+<h5 id="_vulkan_sdk_installation"><a class="anchor" href="#_vulkan_sdk_installation"></a>Vulkan SDK Installation</h5>
+<div class="paragraph">
+<p>Ensure your CI environment has the Vulkan SDK installed. Many CI platforms don’t include it by default. In the example above, we used a GitHub Action to install the SDK.</p>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_gpu_availability_in_ci_environments"><a class="anchor" href="#_gpu_availability_in_ci_environments"></a>GPU Availability in CI Environments</h5>
+<div class="paragraph">
+<p>Most CI environments don’t have GPUs available, which can make testing Vulkan applications challenging. Consider these approaches:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use software rendering (e.g., SwiftShader) for basic tests</p>
+</li>
+<li>
+<p>Implement a headless testing mode that doesn’t require a display</p>
+</li>
+<li>
+<p>Use cloud-based GPU instances for more comprehensive testing</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_platform_specific_vulkan_loaders"><a class="anchor" href="#_platform_specific_vulkan_loaders"></a>Platform-Specific Vulkan Loaders</h5>
+<div class="paragraph">
+<p>Different platforms handle Vulkan loading differently. Ensure your build system correctly handles these differences:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Windows: Vulkan-1.dll is typically loaded at runtime</p>
+</li>
+<li>
+<p>Linux: libvulkan.so.1 is loaded at runtime</p>
+</li>
+<li>
+<p>macOS: MoltenVK provides Vulkan support via Metal</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_shader_compilation"><a class="anchor" href="#_shader_compilation"></a>Shader Compilation</h5>
+<div class="paragraph">
+<p>Shader compilation can be a complex part of the build process. Consider these approaches:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Pre-compile shaders during the build phase</p>
+</li>
+<li>
+<p>Include shader compilation in your CI pipeline to catch GLSL/SPIR-V errors early</p>
+</li>
+<li>
+<p>Use a shader management system that handles cross-platform differences</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_automating_testing_for_vulkan_applications"><a class="anchor" href="#_automating_testing_for_vulkan_applications"></a>Automating Testing for Vulkan Applications</h3>
+<div class="paragraph">
+<p>Testing Vulkan applications presents unique challenges. Here are some approaches to consider:</p>
+</div>
+<div class="sect3">
+<h4 id="_unit_testing_vulkan_code"><a class="anchor" href="#_unit_testing_vulkan_code"></a>Unit Testing Vulkan Code</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-comment">// A testable function using vk::raii</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">create_pipeline</span><span class="hljs-params">(vk::raii::Device&amp; device,
+                     vk::raii::PipelineLayout&amp; layout,
+                     vk::raii::Pipeline&amp; out_pipeline)</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-comment">// Pipeline creation code using RAII</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    } <span class="hljs-keyword">catch</span> (vk::SystemError&amp; err) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to create pipeline: "</span> &lt;&lt; err.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+}
+
+<span class="hljs-comment">// In a test file</span>
+TEST_CASE(<span class="hljs-string">"Pipeline creation"</span>) {
+    <span class="hljs-comment">// Setup test environment with mock or real Vulkan objects</span>
+    vk::raii::Context context;
+    <span class="hljs-keyword">auto</span> instance = create_test_instance(context);
+    <span class="hljs-keyword">auto</span> device = create_test_device(instance);
+    <span class="hljs-keyword">auto</span> layout = create_test_pipeline_layout(device);
+
+    vk::raii::Pipeline pipeline{<span class="hljs-literal">nullptr</span>};
+    REQUIRE(create_pipeline(device, layout, pipeline));
+    REQUIRE(pipeline);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_integration_testing"><a class="anchor" href="#_integration_testing"></a>Integration Testing</h4>
+<div class="paragraph">
+<p>For integration testing, consider creating a headless rendering mode that can run in CI environments:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">HeadlessRenderer</span> {</span>
+<span class="hljs-keyword">public</span>:
+    HeadlessRenderer() {
+        <span class="hljs-comment">// Initialize Vulkan without surface</span>
+        init_vulkan();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">render_frame</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Render to an image without presenting</span>
+        <span class="hljs-keyword">try</span> {
+            <span class="hljs-comment">// Rendering code</span>
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        } <span class="hljs-keyword">catch</span> (vk::SystemError&amp; err) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Render failed: "</span> &lt;&lt; err.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+    }
+
+    <span class="hljs-comment">// Compare rendered image with reference</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">verify_output</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; reference_image)</span> </span>{
+        <span class="hljs-comment">// Image comparison code</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">init_vulkan</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Vulkan initialization code</span>
+    }
+
+    vk::raii::Context context;
+    vk::raii::Instance instance{<span class="hljs-literal">nullptr</span>};
+    vk::raii::PhysicalDevice physical_device{<span class="hljs-literal">nullptr</span>};
+    vk::raii::Device device{<span class="hljs-literal">nullptr</span>};
+    <span class="hljs-comment">// Other Vulkan objects</span>
+};
+
+<span class="hljs-comment">// In a test file</span>
+TEST_CASE(<span class="hljs-string">"Render output matches reference"</span>) {
+    HeadlessRenderer renderer;
+    REQUIRE(renderer.render_frame());
+    REQUIRE(renderer.verify_output(<span class="hljs-string">"reference_image.png"</span>));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_distribution_considerations"><a class="anchor" href="#_distribution_considerations"></a>Distribution Considerations</h3>
+<div class="paragraph">
+<p>Once your application passes all tests, the final stage is packaging and distribution. Here are some considerations:</p>
+</div>
+<div class="sect3">
+<h4 id="_packaging_vulkan_applications"><a class="anchor" href="#_packaging_vulkan_applications"></a>Packaging Vulkan Applications</h4>
+<div class="ulist">
+<ul>
+<li>
+<p>Include the appropriate Vulkan loader for each platform</p>
+</li>
+<li>
+<p>Package shader files or pre-compiled SPIR-V</p>
+</li>
+<li>
+<p>Consider using platform-specific packaging tools:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Windows: NSIS, WiX, or MSIX</p>
+</li>
+<li>
+<p>Linux: AppImage, Flatpak, or .deb/.rpm packages</p>
+</li>
+<li>
+<p>macOS: DMG or App Store packages</p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_handling_vulkan_dependencies"><a class="anchor" href="#_handling_vulkan_dependencies"></a>Handling Vulkan Dependencies</h4>
+<div class="paragraph">
+<p>Ensure your package includes or correctly handles all dependencies:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Vulkan loader (or instructions to install it)</p>
+</li>
+<li>
+<p>Any required Vulkan extensions</p>
+</li>
+<li>
+<p>GPU driver requirements</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_versioning_and_updates"><a class="anchor" href="#_versioning_and_updates"></a>Versioning and Updates</h4>
+<div class="paragraph">
+<p>Implement a versioning system that includes:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Application version</p>
+</li>
+<li>
+<p>Minimum required Vulkan version</p>
+</li>
+<li>
+<p>Required extensions and their versions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>A well-designed CI/CD pipeline is essential for maintaining quality and productivity when developing Vulkan applications. By automating building, testing, and packaging, you can focus more on developing features and less on manual processes.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore debugging tools for Vulkan applications, including the powerful VK_KHR_debug_utils extension and external tools like RenderDoc.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_debugging_and_renderdoc.html" class="xref page">Next: Debugging with VK_KHR_debug_utils and RenderDoc</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Physics-Driven Procedural Lean :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Physics-Driven Procedural Lean</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_characters_need_to_lean">Why Characters Need to Lean</a></li><li data-level="1"><a href="#_the_physics_of_leaning">The Physics of Leaning</a></li><li data-level="1"><a href="#_computing_the_lean_vector">Computing the Lean Vector</a></li><li data-level="1"><a href="#_applying_the_lean_to_the_spine">Applying the Lean to the Spine</a></li><li data-level="1"><a href="#_combining_lean_with_look_at_and_ik">Combining Lean with Look-At and IK</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_characters_need_to_lean"><a class="anchor" href="#_why_characters_need_to_lean"></a>Why Characters Need to Lean</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The single most common visual artifact in third-person action games—visible to any player who knows what to look for—is characters that run around corners in a perfectly vertical stance. In reality, when a person (or any object with mass) turns, inertia pushes them outward and they lean inward to compensate. A bicycle rider leaning hard into a turn. A sprinter’s whole body angled forward. A soldier pivoting sharply to respond to a sound. All of these involve a characteristic tilt of the torso that we read as "momentum" and "weight."</p>
+</div>
+<div class="paragraph">
+<p>When this lean is missing, characters feel weightless. They look like they are gliding on rails rather than moving through a world that resists them. Adding even a small amount of physically-derived tilt to a character—particularly during acceleration, deceleration, and turning—dramatically improves the sense of mass and presence.</p>
+</div>
+<div class="paragraph">
+<p>The good news is that this does not require a full physics simulation. The lean angle is a function of the character’s current velocity vector and its rate of change, both of which we can compute from the physics simulation’s output (or from the character controller, if you have one). We can then apply that lean as a procedural rotation to the spine joints, layered on top of the base animation.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_physics_of_leaning"><a class="anchor" href="#_the_physics_of_leaning"></a>The Physics of Leaning</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s understand what lean actually is before we compute it. When a character accelerates forward, inertia resists the change in velocity. From the character’s reference frame, this feels like a backward force—which is why you lean forward when running and slightly backward when braking hard. The lean angle is determined by the ratio of the horizontal acceleration to the vertical gravitational acceleration:</p>
+</div>
+<div class="paragraph">
+<p><code>lean_angle = atan2(horizontal_acceleration, gravity)</code></p>
+</div>
+<div class="paragraph">
+<p>For a character accelerating at 5 m/s² on a planet with standard gravity (9.8 m/s²), the lean angle is approximately <code>atan2(5, 9.8) ≈ 27 degrees</code>. That is a substantial lean—the kind you see in sprinters—and reflects the fact that aggressive acceleration requires a significant forward tilt to keep the body’s center of mass over the feet.</p>
+</div>
+<div class="paragraph">
+<p>For turning, the physics are slightly different. When a character moves in a circle, centripetal acceleration pulls them toward the center of the turn. The lean required to counteract this is:</p>
+</div>
+<div class="paragraph">
+<p><code>lean_angle = atan2(v² / r, gravity)</code></p>
+</div>
+<div class="paragraph">
+<p>where <code>v</code> is the speed and <code>r</code> is the turn radius. This is why a tighter turn at the same speed requires more lean, and why faster turns require more lean than slower ones.</p>
+</div>
+<div class="paragraph">
+<p>In practice, we compute the acceleration vector and centripetal acceleration from the character’s velocity history, combine them into a single "effective gravity" vector, and tilt the spine to align with that vector.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_computing_the_lean_vector"><a class="anchor" href="#_computing_the_lean_vector"></a>Computing the Lean Vector</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We need the character’s velocity and the change in velocity (acceleration) over the last frame. If you are using a physics engine, both of these are available from the character controller’s rigid body. If you are using a kinematic character controller (one that you move directly), you will need to track the previous velocity and compute the delta yourself:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">CharacterMotionState</span> {</span>
+    glm::vec3 velocity;           <span class="hljs-comment">// Current world-space velocity</span>
+    glm::vec3 previous_velocity;  <span class="hljs-comment">// Velocity from last frame</span>
+    glm::vec3 smoothed_lean_vec;  <span class="hljs-comment">// Low-pass filtered lean direction</span>
+};
+
+<span class="hljs-comment">// Compute the "effective downward" direction that the character perceives</span>
+<span class="hljs-comment">// due to their motion. The spine should align perpendicular to this direction.</span>
+<span class="hljs-function">glm::vec3 <span class="hljs-title">compute_lean_vector</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> CharacterMotionState&amp; motion,
+    <span class="hljs-keyword">float</span>                       gravity,     <span class="hljs-comment">// Positive value (e.g. 9.8)</span>
+    <span class="hljs-keyword">float</span>                       delta_time,
+    <span class="hljs-keyword">float</span>                       lean_strength)</span> <span class="hljs-comment">// Scale factor; 1.0 = physically accurate</span>
+</span>{
+    <span class="hljs-comment">// Linear acceleration from velocity change</span>
+    glm::vec3 accel = (motion.velocity - motion.previous_velocity) / delta_time;
+
+    <span class="hljs-comment">// For lean, we care about the horizontal component of acceleration.</span>
+    <span class="hljs-comment">// Vertical acceleration (e.g., falling) should not tilt the spine.</span>
+    <span class="hljs-function">glm::vec3 <span class="hljs-title">horizontal_accel</span><span class="hljs-params">(accel.x, <span class="hljs-number">0</span>, accel.z)</span></span>;
+
+    <span class="hljs-comment">// The effective gravity that the character "feels" in their reference frame</span>
+    <span class="hljs-comment">// is the sum of real gravity (downward) and the reaction to their acceleration</span>
+    <span class="hljs-comment">// (opposite to their acceleration direction).</span>
+    <span class="hljs-comment">// We negate horizontal_accel because lean opposes the acceleration direction.</span>
+    <span class="hljs-function">glm::vec3 <span class="hljs-title">effective_gravity</span><span class="hljs-params">(
+        -horizontal_accel.x * lean_strength,
+        -gravity,
+        -horizontal_accel.z * lean_strength
+    )</span></span>;
+
+    <span class="hljs-keyword">return</span> glm::normalize(effective_gravity);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>lean_strength</code> parameter is a tuning knob. A value of 1.0 gives you physically accurate lean angles, which may be too extreme for a game character (27 degrees of lean looks natural on a sprinting athlete but might look exaggerated on a game character who is also waving a sword). Values between 0.3 and 0.7 typically look best for game characters—enough to convey weight and momentum without looking like the character is about to fall over.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_applying_the_lean_to_the_spine"><a class="anchor" href="#_applying_the_lean_to_the_spine"></a>Applying the Lean to the Spine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With the lean vector computed, we apply it as a spine rotation. The spine’s "up" axis (the direction the torso points) should align with the negative of the effective gravity vector—in other words, the spine should tilt opposite to the perceived gravitational pull.</p>
+</div>
+<div class="paragraph">
+<p>We distribute the lean across the spine joints using the same approach as the look-at chain: each joint takes a fraction of the total tilt angle, with the lower spine joints contributing more than the upper ones (the lean originates from the hips and is transmitted upward through the spine):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">LeanController</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; spine_joints;   <span class="hljs-comment">// Ordered from pelvis to upper spine</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt;    joint_weights;  <span class="hljs-comment">// Per-joint share (should sum to 1)</span>
+    glm::vec3 local_up_axis;             <span class="hljs-comment">// The joint's "up" in local space</span>
+    <span class="hljs-keyword">float</span>     max_lean_degrees;          <span class="hljs-comment">// Safety cap on total lean</span>
+    <span class="hljs-keyword">float</span>     smoothing_speed;           <span class="hljs-comment">// How quickly lean responds to velocity changes</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_physics_lean</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp;          nodes,
+    <span class="hljs-keyword">const</span> LeanController&amp;       controller,
+    <span class="hljs-keyword">const</span> CharacterMotionState&amp; motion,
+    <span class="hljs-keyword">float</span>                       gravity,
+    <span class="hljs-keyword">float</span>                       delta_time,
+    <span class="hljs-keyword">float</span>                       lean_strength,
+    glm::vec3&amp;                  smoothed_lean_vec)</span> <span class="hljs-comment">// persistent state</span>
+</span>{
+    <span class="hljs-comment">// Compute the raw lean vector from this frame's physics data</span>
+    glm::vec3 raw_lean_vec = compute_lean_vector(motion, gravity, delta_time, lean_strength);
+
+    <span class="hljs-comment">// Smooth it over time to prevent jittery lean from noisy acceleration data</span>
+    <span class="hljs-keyword">float</span> t = glm::clamp(controller.smoothing_speed * delta_time, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    smoothed_lean_vec = glm::normalize(glm::mix(smoothed_lean_vec, raw_lean_vec, t));
+
+    <span class="hljs-comment">// The world "up" direction</span>
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3 <span class="hljs-title">world_up</span><span class="hljs-params">(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>)</span></span>;
+
+    <span class="hljs-comment">// The lean angle is the angle between world_up and the smoothed lean vector</span>
+    <span class="hljs-keyword">float</span> lean_angle = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">acos</span>(glm::clamp(glm::dot(smoothed_lean_vec, -world_up), <span class="hljs-number">-1.0f</span>, <span class="hljs-number">1.0f</span>));
+    <span class="hljs-keyword">if</span> (lean_angle &lt; glm::radians(<span class="hljs-number">0.5f</span>)) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// Less than half a degree; skip</span>
+
+    <span class="hljs-comment">// Clamp to the maximum allowed lean</span>
+    lean_angle = <span class="hljs-built_in">std</span>::min(lean_angle, glm::radians(controller.max_lean_degrees));
+
+    <span class="hljs-comment">// The axis around which we lean is perpendicular to both world_up and the lean vector</span>
+    glm::vec3 lean_axis = glm::cross(-world_up, smoothed_lean_vec);
+    <span class="hljs-keyword">if</span> (glm::length(lean_axis) &lt; <span class="hljs-number">1e-6</span>f) <span class="hljs-keyword">return</span>; <span class="hljs-comment">// No lean direction; moving straight up/down</span>
+    lean_axis = glm::normalize(lean_axis);
+
+    <span class="hljs-comment">// Distribute the lean across the spine joints</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; controller.spine_joints.size(); ++i) {
+        <span class="hljs-keyword">uint32_t</span> joint_idx   = controller.spine_joints[i];
+        <span class="hljs-keyword">float</span>    joint_angle = lean_angle * controller.joint_weights[i];
+        <span class="hljs-keyword">if</span> (joint_angle &lt; <span class="hljs-number">1e-5</span>f) <span class="hljs-keyword">continue</span>;
+
+        Node&amp; joint = nodes[joint_idx];
+        glm::quat world_correction = glm::angleAxis(joint_angle, lean_axis);
+        glm::quat new_world_rot    = world_correction * joint.get_world_rotation();
+
+        glm::quat parent_world_rot = (joint.parent_index != INVALID_NODE_INDEX)
+            ? nodes[joint.parent_index].get_world_rotation()
+            : glm::quat(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+
+        joint.local_rotation = glm::inverse(parent_world_rot) * new_world_rot;
+        joint.mark_dirty();
+        update_world_matrices_subtree(nodes, joint_idx);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_combining_lean_with_look_at_and_ik"><a class="anchor" href="#_combining_lean_with_look_at_and_ik"></a>Combining Lean with Look-At and IK</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>At this point, we have three procedural layers that all modify spine and head joints: foot placement IK (which adjusts the pelvis height and leg chains), look-at (which rotates the neck and head joints), and physics-driven lean (which tilts the spine joints). All three need to play together without interference.</p>
+</div>
+<div class="paragraph">
+<p>The key is the <strong>order of application</strong>. Procedural corrections to the scene graph are applied sequentially, and each layer builds on the result of the previous one. The correct order for a typical humanoid character is:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Play the base animation.</strong> This sets all joint local rotations from keyframe data. The scene graph now reflects the animation pose.</p>
+</li>
+<li>
+<p><strong>Propagate world matrices.</strong> Run the dirty-flag update to compute world matrices for all nodes.</p>
+</li>
+<li>
+<p><strong>Apply foot placement IK.</strong> This adjusts the pelvis translation and leg chain rotations. The foot positions are now correct relative to the terrain.</p>
+</li>
+<li>
+<p><strong>Propagate world matrices again.</strong> The leg corrections changed world matrices for all leg descendants; we need fresh world matrices before proceeding.</p>
+</li>
+<li>
+<p><strong>Apply physics-driven lean.</strong> This tilts the spine joints. The lean is applied on top of the animation and foot corrections.</p>
+</li>
+<li>
+<p><strong>Propagate world matrices again.</strong></p>
+</li>
+<li>
+<p><strong>Apply look-at.</strong> This rotates the neck and head. By applying look-at last, it can respond to the spine’s lean-adjusted orientation—which is what a real neck does when the body is tilted.</p>
+</li>
+<li>
+<p><strong>Final world matrix propagation.</strong> The scene graph is now ready for the skinning compute shader.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Performing multiple world matrix propagation passes each frame may seem expensive. In practice, for a humanoid character with a skeleton of ~60 joints, each propagation pass is a handful of matrix multiplications per joint—easily done in microseconds. The total cost is negligible compared to the draw calls and compute dispatches that follow.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_look_at.html" class="xref page">Previous: Look-At Controllers</a> | <a href="07_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

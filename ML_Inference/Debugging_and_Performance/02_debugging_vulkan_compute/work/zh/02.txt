@@ -1,0 +1,106 @@
+# ML_Inference/Debugging_and_Performance/02_debugging_vulkan_compute 译文 2/2（b056–b093）
+
+@@ b056
+**使用推送描述符（push descriptor）**：（如果受支持）直接在命令流里更新描述符。这样可以完全不用描述符集，但在较老的硬件上支持有限。
+
+@@ b057
+侦探的工具箱：面向机器学习的 RenderDoc
+
+@@ b058
+RenderDoc 是你武器库里最重要的工具。它能让你“冻结时间”，看清 GPU 在出问题的那一刻究竟看到了什么。
+
+@@ b059
+怎样调试一个出错的层
+
+@@ b060
+**抓取帧**：在 RenderDoc 里运行你的应用，在推理过程中按下 `F12`。
+
+@@ b061
+**找到分发**：寻找 `vkCmdDispatch` 调用。用 `VK_EXT_debug_utils` 给每一层起名字，这样你就不会迷路（例如 "Conv_Layer_5"）。
+
+@@ b062
+**检查输入**：点击 "Pipeline State" 标签页，查看 "Read" 缓冲区。权重真的在里面吗？还是缓冲区里全是零？
+
+@@ b063
+**检查输出**：点击 "Mesh View" 或 "Raw Data" 来查看输出缓冲区。
+
+@@ b064
+**进阶提示**：在 Mesh View 里，你可以把格式配置成 "3D"，把张量当作一个立体来看。如果你看到一片棋盘状的零，那就是你的索引数学出了错。
+
+@@ b065
+**进阶提示**：使用 "Byte Comparison" 工具，把 GPU 缓冲区和你 CPU 参考实现的二进制转储做对比。
+
+@@ b066
+**着色器调试**：如果数据是对的而数学错了，你可以右键点击一个线程，选择 "Debug Shader"。你可以逐行单步执行 GLSL 代码，看着寄存器的值变化。
+
+@@ b067
+共享内存的同步
+
+@@ b068
+如果你为了优化而使用**共享内存（shared memory）**（分块），你还会遇到一类新 bug：**工作组内部的竞争（intra-workgroup race）**。
+
+@@ b069
+GLSL 里的 `barrier()` 只同步**执行**：它保证每个线程都到达了这一行，但**并不**保证内存写入是可见的。
+
+@@ b071
+**修复办法**：先调用 `memoryBarrierShared()`，紧接着调用 `groupMemoryBarrier()`。
+
+@@ b073
+处理 NaN 和 Inf
+
+@@ b074
+在机器学习里，只要出现一个 `NaN`（Not a Number，非数值），它就像病毒一样。它会不断繁殖，摧毁之后的所有计算。
+
+@@ b075
+NaN 是怎么产生的？
+
+@@ b076
+**除以零**：批归一化（Batch Norm）里方差为零时很常见。
+
+@@ b077
+**溢出**：Softmax 里的 `⟦e^x⟧`，当 `⟦x⟧` 太大时。
+
+@@ b078
+**未初始化的内存**：从你忘了清空的缓冲区里读取。
+
+@@ b079
+调试 NaN
+
+@@ b080
+Vulkan 有一个专门的扩展：`VK_EXT_device_fault`。如果你的驱动支持它，它可以精确定位产生无效浮点结果的那条指令。
+
+@@ b081
+另一种办法是写一个“体检着色器”（Sanity Shader），让它跑在每一层之后：
+
+@@ b083
+故障排查清单
+
+@@ b084
+当你的输出是 `NaN` 或垃圾数据时：
+
+@@ b085
+**验证层**：有没有 "Sync" 警告？（启用 `VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`）。
+
+@@ b086
+**描述符检查**：RenderDoc 显示的 Weight 缓冲区对当前这一层来说是正确的吗？
+
+@@ b087
+**工作组检查**：你做向上取整了吗？做边界检查了吗？
+
+@@ b088
+**屏障检查**：每一次层分发之间都有屏障吗？
+
+@@ b089
+**布局检查**：着色器期望 NCHW 时，你的数据是 NCHW 吗？
+
+@@ b090
+**回读检查**：在 CPU 上尝试读取结果之前，你用 `VkFence` 等 GPU 干完活了吗？
+
+@@ b091
+调试 Vulkan 机器学习，关键在于**显式**。你不能指望驱动程序自己会“把事情做对”。你必须明确告诉它什么时候等待、去哪里找数据、要计算多少。
+
+@@ b092
+接下来，我们来看看如何通过与黄金参考做数学验证来量化“正确性”。
+
+@@ b093
+[上一页：调试与性能：验证与提速的艺术](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/01_introduction.html) \| [下一页：验证机器学习的正确性：追求数值真相](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/03_verifying_correctness.html)

@@ -1,0 +1,39 @@
+b001 h1       L10    | Apache TVM: End‑to‑End Compiler Stack
+b002 h2       L12    | Overview
+b003 p        L14    | Apache TVM is an end‑to‑end ML compiler stack that turns high‑level models into optimized executables for many targets: Vulkan/OpenCL GPUs, CPUs (LLVM), and various accelerators. TVM centers on Relay (a graph IR) and a scheduling system that can auto‑tune kernels for your specific device. If you want a compiler you can steer and measure, TVM gives you knobs for both graph‑level and kernel‑level optimization.
+b004 h2       L16    | Tools you’ll need
+b005 p        L18    | You’ll work in Python for the first mile. Bring NumPy, an ONNX reader, and TVM. Installation differs by platform; follow TVM’s docs for a prebuilt package or a from‑source build. It’s perfectly fine to validate everything in Python first and add a C/C++ integration once you’re happy with the results.
+b006 h2       L20    | When TVM Makes Sense
+b007 p        L22    | If your primary goal is a small runtime with a Vulkan‑first AOT flow, [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html) is often simpler. Choose TVM when you need device‑specific auto‑tuning to squeeze extra performance on a particular GPU/SoC, broad import support (ONNX, TensorFlow, PyTorch via TorchScript), multiple GPU options (Vulkan and OpenCL), or flexibility to customize schedules and introduce new kernels.
+b008 h2       L24    | The idea before the commands
+b009 p        L26    | Relay represents your model. You import into Relay, pick a target (here, `"vulkan"`), and ask TVM to build. TVM generates kernels and a small runtime wrapper that knows how to execute on your device. If you need more speed on a specific phone or iGPU, TVM’s auto‑scheduler can search for better schedules using real measurements, then you rebuild with those results. Start with a correct baseline; only tune what actually matters.
+b010 h2       L28    | End‑to‑End Vulkan Workflow (Practical)
+b011 p        L30    | The TVM “hello world” for Vulkan is: import an ONNX model into Relay, build for `target="vulkan"`, save the artifact, and run it with the TVM runtime. Here’s the shape of that flow in Python.
+b012 code python   L33    (29 lines, kept as is)
+b013 h2       L64    | Verify correctness before you optimize
+b014 p        L66    | Before tuning, compare against a golden reference so you know you’re matching the trained model numerically. A quick ONNX Runtime check does the job.
+b015 code python   L69    (8 lines, kept as is)
+b016 p        L79    | The exported `.so` is a self‑contained artifact you can load from Python or C/C++. TVM’s runtime owns the Vulkan work; you won’t write SPIR‑V yourself—TVM emits and dispatches it.
+b017 h2       L81    | Minimal C++ runtime (sketch)
+b018 p        L83    | Here’s what loading the module from C++ looks like at a high level. Exact helpers change over time; consult TVM’s runtime docs for the headers that match your version.
+b019 code cpp      L86    (23 lines, kept as is)
+b020 p        L111   | If you prefer a minimal footprint, TVM also supports an AOT executor with the C runtime (CRT). That flow generates C functions you can call directly, at the cost of a more involved build step. It’s useful for embedded targets where you control the platform.
+b021 h2       L113   | Tuning when you need the last 20%
+b022 p        L115   | After your baseline is correct and measured, you can ask TVM’s auto‑scheduler (MetaSchedule/Ansor) to search for faster schedules on your actual device. This uses real measurements and produces records you can reuse in CI.
+b023 code python   L118   (12 lines, kept as is)
+b024 p        L132   | Expect the biggest wins on mobile and integrated GPUs. Desktop dGPUs often perform well without tuning.
+b025 h2       L134   | Integration With Vulkan Apps
+b026 p        L136   | The easiest path is to let TVM own its Vulkan context for the compiled module and communicate via host buffers at the API boundary: do your preprocessing in Vulkan (resize/normalize into a staging or device buffer), copy to the TVM input tensor, run inference, and copy results back for post‑processing.
+b027 p        L138   | If you need tighter interop (e.g., wrap an existing `VkDevice` or share memory), be aware that the Vulkan runtime integration lives inside TVM. Direct handle‑level interop is limited to what TVM exposes; most apps start with simple copies and then optimize data movement once the pipeline is correct.
+b028 h3       L140   | About the runtime (and avoiding it)
+b029 p        L142   | TVM produces a compiled artifact (e.g., a shared library or AOT module) that is executed via TVM’s runtime (graph executor or AOT/CRT). In a Vulkan application, this is analogous to using ONNX Runtime or TFLite: you link TVM’s runtime, load the artifact, set inputs, run, and fetch outputs.
+b030 p        L144   | While TVM’s Vulkan backend ultimately generates SPIR‑V, it does not currently export a clean, stable “standalone SPIR‑V + ready‑to‑drop host scheduling code” interface. Attempting to peel out kernels and re‑implement the host side within your own engine means re‑creating ABI details the runtime manages (descriptor set layouts, buffer binding order, pipeline lifetimes, synchronization, etc.). Practically, plan to embed the TVM runtime just like any other model runtime.
+b031 h2       L146   | Android and Embedded Notes
+b032 p        L148   | Vulkan makes TVM portable across vendors on Android. Cross‑compile the runtime for your ABI, deploy the compiled module, and use the auto‑scheduler with an on‑device runner (or RPC) to get tuned schedules. For very small devices, investigate the AOT + CRT path to minimize footprint.
+b033 h2       L150   | Numerics and Layouts
+b034 p        L152   | As with any compiler‑driven path, layouts matter. Channels‑last vs channels‑first can change performance characteristics significantly. Try to keep preprocessing layouts consistent with what the compiler chooses after Relay transforms. If your model supports fp16 safely, enable it and re‑measure; memory traffic dominates many kernels.
+b035 h2       L154   | Troubleshooting
+b036 p        L156   | If `from_onnx` fails, simplify the model (run an ONNX simplifier), freeze parameters, and make sure all input shapes are specified. If runtime results look off, compare tensors layer‑by‑layer against a golden reference and fix the first divergence before continuing.
+b037 h2       L158   | NNEF Interop
+b038 p        L160   | TVM’s stable path is via ONNX. If your source is NNEF, convert NNEF→ONNX, then follow the ONNX→Relay→Vulkan flow shown above. This mirrors the guidance in the NNEF deep dive and keeps your build robust.
+b039 p        L162   | [Previous: IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html) \| [Next: Mojo / MAX](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/14_mojo_max.html)

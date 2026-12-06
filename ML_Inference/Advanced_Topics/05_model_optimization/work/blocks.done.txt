@@ -1,0 +1,80 @@
+b001 h1       L10    | Model Optimization Techniques: Beyond the Code
+b002 p        L12    | You’ve optimized your kernels, quantized to INT8, and managed your memory heaps. But your inference is still too slow. The problem isn’t your implementation—it’s the **Model itself**.
+b003 p        L14    | The models you download from the "Model Zoo" are trained for one thing: **Accuracy**. They are often full of redundant operations and architectural "dead weight" that doesn’t contribute to the final prediction. In this chapter, we are going to learn how to "rewrite" the neural network using techniques like **Operator Fusion**, **Knowledge Distillation**, and the **Winograd Transform**.
+b004 h2       L16    | The Pragmatic Path: Library-Level Graph Optimization
+b005 p        L18    | If you are using ONNX Runtime, much of this "rewriting" happens automatically. However, as a professional, you must know how to control and verify these transformations.
+b006 h3       L20    | 1. Graph Optimization Levels
+b007 p        L22    | ONNX Runtime has three levels of optimization:
+b008 li       L24    | **Basic**: Constant folding, redundant node removal.
+b009 li       L25    | **Extended**: Fusing simple sequences (e.g., `Conv + ReLU` → `FusedConv`).
+b010 li       L26    | **All**: Complex vendor-specific fusions (e.g., fusing an entire Attention block for Transformers).
+b011 code cpp      L29    (6 lines, kept as is)
+b012 h3       L37    | 2. The ONNX Simplifier
+b013 p        L39    | Sometimes the graph from PyTorch is so messy that ONNX Runtime’s internal optimizer gets confused.
+b014 li       L41    | **The Tool**: `onnx-simplifier` (Python).
+b015 li       L42    | **The Command**: `python -m onnxsim model.onnx model_sim.onnx`
+b016 li       L43    | **Why?**: It pre-calculates every constant sub-expression in your model, often reducing the node count by 30-50%.
+b017 h2       L45    | Strategy 1: Operator Fusion (The Bandwidth Saver)
+b018 p        L47    | In high-performance ML, we treat the neural network as a **Computation Graph**. Every node is an operation (like Convolution) and every edge is a tensor. Optimization is the process of **Graph Rewriting**—mathematically proving that a sequence of five operations can be replaced by one single operation that produces the exact same result.
+b019 p        L49    | In a naive network, every layer is a separate Vulkan kernel. **Convolution `⟦\to⟧` BatchNorm `⟦\to⟧` ReLU**. This forces the GPU to write the convolution output to VRAM, then read it back for BatchNorm, then write it again, then read it back for ReLU. Since we are usually memory-bandwidth bound, this is a disaster.
+b020 p        L51    | **The Solution**: Fuse them. We "fold" the parameters of BatchNorm and Bias into the weights of the convolution.
+b021 h3       L53    | The Mathematics of Folding
+b022 p        L55    | Given a convolution result `⟦z = W \ast x + b⟧` , BatchNorm performs:
+b023 p        L57    | `⟦y = \gamma \left( \frac{z - \mu}{\sqrt{\sigma^2 + \epsilon}} \right) + \beta⟧`
+b024 p        L59    | By substituting `⟦z⟧` , we can derive new "Fused" weights `⟦W_{fused}⟧` and a fused bias `⟦b_{fused}⟧` :
+b025 p        L61    | `⟦W_{fused} = W \cdot \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}}⟧`
+b026 p        L63    | `⟦b_{fused} = (b - \mu) \cdot \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}} + \beta⟧`
+b027 p        L65    | **The Result**: You move from three kernel launches and six VRAM accesses to **one kernel launch and two VRAM accesses**. This provides a `⟦3\times⟧` speedup for "free" with zero loss in accuracy. This folding should be done once at "Export Time" so the shader only sees a standard convolution.
+b028 h2       L67    | Strategy 2: Structured Pruning (Trimming the Fat)
+b029 p        L69    | Pruning is the process of removing "unimportant" weights from the network to reduce its size and complexity. While **Unstructured Pruning** (random zeros) is popular in research, **Structured Pruning** is the only one that provides a speedup on general hardware.
+b030 p        L71    | Instead of individual weights, we remove **entire filters** (rows in a matrix) or **entire channels**.
+b031 h3       L73    | Sensitivity Analysis: The "Hunt for Dead Weight"
+b032 p        L75    | How do you know which filters are "important"?
+b033 li       L77    | **Calibration**: Run your model on a validation dataset.
+b034 li       L78    | **Calculate Energy**: For every filter in a layer, calculate the sum of its absolute activations ( `⟦L1⟧` norm).
+b035 li       L79    | **The "Tail" of the Distribution**: Plot the energy of all filters. Typically, you’ll see a few "Superstars" that fire on every image, and a long "Tail" of filters that barely ever fire.
+b036 li       L80    | **Prune**: Physically remove the bottom 20% of filters and their corresponding inputs in the next layer.
+b037 p        L82    | **The Payoff**: If you prune 50% of the filters in a layer, the matrix becomes half as wide and half as tall. It is genuinely smaller and runs `⟦2\times⟧` faster on **any** hardware because you are doing half the math.
+b038 h2       L84    | Strategy 3: Knowledge Distillation (Teacher and Student)
+b039 p        L86    | Sometimes a model (like ResNet-152) is just too large to run in real-time, no matter how much you optimize. In this case, we use **Knowledge Distillation**.
+b040 li       L88    | **The Teacher**: A massive, slow, highly accurate model (the "Gold Standard").
+b041 li       L89    | **The Student**: A tiny, fast model (e.g., MobileNetV2).
+b042 p        L91    | During training, we don’t just teach the student to predict the right label (Dog/Cat). We teach it to mimic the **Soft Probabilities** of the teacher. We use a **Temperature** parameter `⟦\tau⟧` to "smooth" the probabilities so the student can see the "nuances" (e.g., why the teacher thought this dog looked 10% like a cat).
+b043 p        L93    | `⟦\mathcal{L}_{distill} = \tau^2 \cdot KL\left( \text{Softmax}\left(\frac{Z_{teacher}}{\tau}\right), \text{Softmax}\left(\frac{Z_{student}}{\tau}\right) \right)⟧`
+b044 p        L95    | **The Result**: The student model achieves higher accuracy than if it were trained alone, because it is "inheriting" the deep feature representation of the teacher. It learns to find the same patterns but with 100x fewer parameters.
+b045 h2       L97    | Strategy 4: The Winograd Transform (The Algebra Trick)
+b046 p        L99    | For the most common convolution—the **3x3 kernel**—we can use the **Winograd `⟦F(2,3)⟧` transform**. This is how high-end engines like NVIDIA cuDNN and ARM Compute Library achieve their record-breaking speeds.
+b047 figure   L101   | Diagram showing the flow of data through Winograd transformation and element-wise multiplication
+b048 p        L103   | Figure 1. Winograd Transform Pipeline
+b049 li       L105   | **Traditional Conv**: Requires 9 multiplications per output pixel.
+b050 li       L106   | **Winograd Conv**: Transforms the input and weights into a "Winograd Space," performs an element-wise multiplication, and transforms back.
+b051 p        L108   | `⟦Y = A^T [ (GgG^T) \odot (B^T x B) ] A⟧`
+b052 p        L110   | Where `⟦G⟧` , `⟦B⟧` , and `⟦A⟧` are fixed transformation matrices. For `⟦F(2,3)⟧` , which produces a 2x2 output tile from a 4x4 input tile using a 3x3 filter, the transformation matrices are:
+b053 p        L112   | `⟦B^T = \begin{bmatrix} 1 & 0 & -1 & 0 \\ 0 & 1 & 1 & 0 \\ 0 & -1 & 1 & 0 \\ 0 & 1 & 0 & -1 \end{bmatrix} , \quad G = \begin{bmatrix} 1 & 0 & 0 \\ 1/2 & 1/2 & 1/2 \\ 1/2 & -1/2 & 1/2 \\ 0 & 0 & 1 \end{bmatrix} , \quad A^T = \begin{bmatrix} 1 & 1 & 1 & 0 \\ 0 & 1 & -1 & -1 \end{bmatrix}⟧`
+b054 h3       L114   | Why Winograd?
+b055 p        L116   | Winograd works by shifting the computational cost from **multiplications** (which are expensive and power-hungry) to **additions** (which are cheap). It reduces the number of multiplications from 9 to 4. This is a `⟦2.25\times⟧` theoretical speedup.
+b056 h3       L118   | Hands-on: The Winograd Transformation (C++)
+b057 p        L120   | To use Winograd in a shader, you must first transform your **Weights** offline. Unlike BatchNorm folding, which changes the values, Winograd weight transformation changes the **Dimensions**.
+b058 code cpp      L123   (12 lines, kept as is)
+b059 h2       L137   | Strategy 5: Dynamic Shape Optimization
+b060 p        L139   | In many real-world apps, you don’t know the input size. A user might upload a portrait or landscape photo. Standard engines often "Pad" every image to a large square (e.g. 1024x1024), which is incredibly wasteful.
+b061 li       L141   | **The Problem**: If you render a 224x224 image inside a 1024x1024 padded buffer, you are wasting `⟦20\times⟧` the compute power on "Zero" pixels.
+b062 li       L142   | **The Solution**: **Bucketing**.
+b063 li       L143   | Define 3-4 standard aspect ratios (e.g. 1:1, 16:9, 9:16).
+b064 li       L144   | Pre-compile 3-4 separate Vulkan compute pipelines, each tuned for one of these buckets.
+b065 li       L145   | At runtime, pick the bucket that is the "Tightest Fit" for the user’s image.
+b066 h2       L147   | Strategy 6: GAP + FC Fusion (Classifier Head)
+b067 p        L149   | In the final layers of a classifier, you have a **Global Average Pool (GAP)** followed by a **Fully Connected (FC)** layer.
+b068 li       L151   | **GAP**: Averages a `⟦7 \times 7 \times 1024⟧` tensor into a `⟦1 \times 1 \times 1024⟧` vector.
+b069 li       L152   | **FC**: Multiplies that vector by a `⟦1024 \times 1000⟧` weight matrix.
+b070 p        L154   | Instead of two kernels, we can **Fuse** them. As the FC kernel threads load the weights, they also perform the averaging of the `⟦7 \times 7⟧` spatial tile in **Shared Memory**. This eliminates the need to store the intermediate 1024-element vector in VRAM entirely.
+b071 h2       L156   | Summary: The Optimization Roadmap
+b072 p        L158   | Model optimization is about **rewriting the graph** to suit the silicon.
+b073 li       L160   | **Pragmatic Path**: Use `onnx-simplifier` and set `ORT_ENABLE_ALL`.
+b074 li       L161   | **Fuse**: Fold BatchNorm and Bias into your Convolutions at export time.
+b075 li       L162   | **Prune**: Perform sensitivity analysis to remove filters that never fire.
+b076 li       L163   | **Distill**: Use Distillation if your "Small" model isn’t accurate enough.
+b077 li       L164   | **Transform**: Implement Winograd for 3x3 kernels if you are compute-bound.
+b078 p        L166   | You have now mastered the Advanced Topics of ML Inference. You can quantize, tune for specific vendors, manage complex memory pools, and rewrite network architectures.
+b079 p        L168   | In our final section, we will take all these skills and apply them to the most challenging environment of all: **Embedded Applications**.
+b080 p        L170   | [Previous: Advanced Memory Management](https://docs.vulkan.org/tutorial/latest/ML_Inference/Advanced_Topics/04_memory_management.html) \| [Next: Embedded Applications](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/01_introduction.html)

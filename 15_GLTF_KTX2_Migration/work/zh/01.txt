@@ -1,0 +1,151 @@
+# 15_GLTF_KTX2_Migration 译文 1/4（b001–b050）
+
+@@ b001
+迁移到现代资产格式：glTF 与 KTX2
+
+@@ b002
+简介
+
+@@ b003
+在前面的章节中，我们一直用 tinyobjloader 来加载 Wavefront OBJ 格式的 3D 模型，用 stb_image 来加载 PNG、JPEG 等常见图像格式的纹理。这些库和格式虽然简单、支持广泛，但现代图形应用程序往往能从更先进的资产格式中获益。
+
+@@ b004
+在本章中，我们将探讨如何从以下格式迁移：
+
+@@ b005
+Wavefront OBJ（用 tinyobjloader 加载）迁移到 glTF（用 tinygltf 加载）
+
+@@ b006
+PNG 等常见图像格式（用 stb_image 加载）迁移到 KTX2（用 KTX 库加载）
+
+@@ b007
+这次迁移有以下几个好处：
+
+@@ b008
+**更全面的模型数据**：glTF 支持动画、骨骼绑定（skeletal rig）、基于物理的渲染（Physically-Based Rendering，PBR）材质，等等
+
+@@ b009
+**为 GPU 优化的纹理**：KTX2 支持压缩纹理格式、mipmap，以及其他对 GPU 友好的特性
+
+@@ b010
+**行业标准**：glTF 和 KTX2 都是 Khronos 标准，专为现代图形 API 而设计
+
+@@ b011
+让我们深入迁移过程，看看如何改造我们的 Vulkan 应用程序来使用这些现代格式。
+
+@@ b012
+了解 glTF
+
+@@ b013
+glTF 是什么？
+
+@@ b014
+[glTF](https://www.khronos.org/gltf/)（GL Transmission Format）是一份免版税的规范，用于高效地传输和加载 3D 场景与模型。glTF 由 Khronos Group 开发，其设计目标是成为“3D 界的 JPEG”——一种 3D 内容的通用发布格式。
+
+@@ b015
+glTF 的主要特性包括：
+
+@@ b016
+**文件体积紧凑**：二进制数据以高效的方式存储
+
+@@ b017
+**加载速度快**：把加载时所需的处理降到最低
+
+@@ b018
+**完整的 3D 场景表示**：包含网格、材质、纹理、动画等
+
+@@ b019
+**运行时就绪**：数据以 GPU 可以直接使用的格式存储
+
+@@ b020
+**可扩展**：该格式可以扩展出新的能力
+
+@@ b021
+OBJ 与 glTF 的对比
+
+@@ b022
+我们来比较一下 OBJ 格式和 glTF：
+
+@@ b023
+| 特性 | OBJ | glTF |
+
+@@ b024
+| 文件格式 | 文本 | JSON + 二进制数据（可用 GLB 选项打包成单个文件） |
+
+@@ b025
+| 支持的数据 | 几何体、基础材质、纹理坐标 | 几何体、PBR 材质、动画、骨架、场景、相机等 |
+
+@@ b026
+| 材质系统 | 基础（MTL 文件） | PBR |
+
+@@ b027
+| 动画支持 | 无 | 关键帧动画和骨骼动画 |
+
+@@ b028
+| 坐标系 | 右手系 | 右手系，Y 轴朝上 |
+
+@@ b029
+| 行业采用情况 | 过时的标准 | 实时 3D 领域的现代标准 |
+
+@@ b030
+了解 KTX2
+
+@@ b031
+KTX2 是什么？
+
+@@ b032
+[KTX2](https://www.khronos.org/ktx/)（Khronos Texture 2.0）是一种容器文件格式（container file format），用于存储为 GPU 使用而优化的纹理数据。它的设计目标是与 Vulkan、OpenGL、DirectX 这类现代图形 API 高效协作。
+
+@@ b033
+KTX2 的主要特性包括：
+
+@@ b034
+**面向 GPU 的格式**：支持所有 GPU 纹理格式，包括压缩格式
+
+@@ b035
+**Mipmap 存储**：高效存储完整的 mipmap 链
+
+@@ b036
+**元数据**：包含纹理属性的相关信息
+
+@@ b037
+**超级压缩（supercompression）**：支持 Basis Universal 这类额外的压缩
+
+@@ b038
+**可直接上传**：数据通常无需处理即可直接上传到 GPU
+
+@@ b039
+PNG/JPEG 与 KTX2 的对比
+
+@@ b040
+我们来比较一下传统图像格式和 KTX2：
+
+@@ b041
+| 特性 | PNG/JPEG | KTX2 |
+
+@@ b042
+| 文件格式 | 通用图像格式 | 为 GPU 优化的纹理容器 |
+
+@@ b043
+| 压缩 | 通用压缩（PNG）或有损压缩（JPEG） | GPU 纹理压缩（BC、ETC、ASTC）+ 超级压缩 |
+
+@@ b044
+| Mipmap | 不支持 | 内置 mipmap 链支持 |
+
+@@ b045
+| GPU 上传 | 需要转换 | 可以直接上传到 GPU |
+
+@@ b046
+| 元数据 | 有限 | 完善的纹理元数据 |
+
+@@ b047
+| 支持的特性 | 基本的 2D 图像 | 所有 GPU 纹理类型（2D、3D、立方体贴图、数组） |
+
+@@ b048
+从 tinyobjloader 迁移到 tinygltf
+
+@@ b049
+为了加载 glTF 模型（而不是 obj），我们将使用开源的[仅头文件的 C++ tiny glTF 库](https://github.com/syoyo/tinygltf)。
+
+@@ b050
+设置 tinygltf

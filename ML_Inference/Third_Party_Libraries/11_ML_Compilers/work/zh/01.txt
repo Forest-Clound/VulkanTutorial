@@ -1,0 +1,133 @@
+# ML_Inference/Third_Party_Libraries/11_ML_Compilers 译文 1/1（b001–b044）
+
+@@ b001
+机器学习编译器：概览与使用时机
+
+@@ b002
+简介
+
+@@ b003
+机器学习编译器（ML compiler）把训练好的模型变成针对特定设备的程序。它不在运行时逐算子地解释计算图，而是把模型经由多级中间表示（intermediate representation，IR）逐步 lowering（把高层运算逐步改写成更接近硬件的代码），施加计算图级和内核级的优化（融合、分块、布局特化、精度调整），最后生成针对你的硬件调优过的代码（GPU、CPU、DSP/NPU；对我们来说，就是经由 SPIR-V 的 Vulkan）。
+
+@@ b004
+本节在我们的三条推理路线中介绍“机器学习编译器”这一条，并教你如何思考它，让你能真正把东西做出来交付：
+
+@@ b005
+**路线 1：第三方运行时**（ONNX Runtime、TensorFlow Lite 等）——集成快，支持广。
+
+@@ b006
+**路线 2：自定义 Vulkan**——有教学价值，而且在需要与图形紧密集成时有时是必需的。
+
+@@ b007
+**路线 3：机器学习编译器**——一条中间路线：既保留高层工作流，又能生成高效、可移植的二进制文件或命令流，通常带有 Vulkan/WebGPU/Metal 后端。你的应用仍然归你所有；编译器给你的是一个紧凑的产物和一个小型运行时，由这个运行时来执行产物。
+
+@@ b008
+心智模型：编译还是解释，以及边界契约
+
+@@ b009
+最有用的思维转变是：把编译出来的模型当作一个 API 表面很窄的程序。
+
+@@ b010
+你的应用继续拥有相机、UI、文件 I/O、日志、功耗/温控策略，以及任何 Vulkan 预处理/后处理着色器。
+
+@@ b011
+编译器的运行时负责模型执行：SPIR-V 模块、描述符布局、模型内部的分发调度和同步。
+
+@@ b012
+让边界上的数据交换保持无聊：“张量进，张量出。”一开始在边界处用简单的主机可见（host-visible）拷贝就行。等到正确性已经无聊得不再值得一提，再只在真正要紧的地方优化数据搬运（零拷贝、外部内存，或运行时的互操作钩子）。
+
+@@ b013
+60 秒速览：MLIR、StableHLO、XLA 和 IREE
+
+@@ b014
+MLIR 是一个用来构建 IR 和变换（transformation）的编译器基础设施。它把运算和类型组织成一个个“dialect”。IREE 这类项目用 MLIR 把机器学习计算图逐步 lowering 到 Vulkan（经由 SPIR-V）这样的目标平台。参见[术语表](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html)。
+
+@@ b015
+StableHLO 是一种标准化的机器学习 IR（也是一个 MLIR dialect）。可以把它当作从框架导出之后的、可移植的神经网络“汇编”。
+
+@@ b016
+XLA 是 OpenXLA 生态中的一个编译器，TensorFlow/JAX 用它把 StableHLO/HLO lowering 到 CPU/GPU。
+
+@@ b017
+IREE 是 OpenXLA 的另一个项目，它把 StableHLO/MLIR 编译成可部署的产物，面向 Vulkan（经由 SPIR-V）、Metal、CUDA 和 CPU 这类目标平台，并带一个小型运行时。
+
+@@ b018
+你可能会见到这些常被提到的 MLIR dialect：StableHLO、TOSA、Linalg 和 MHLO。不用担心细节——后面各章会给出具体的命令和代码；术语表里有简明的定义。
+
+@@ b019
+对 Vulkan 来说，本节里你会用到的路线通常是：StableHLO → IREE → SPIR-V（Vulkan），或者 ONNX → TVM → SPIR-V（Vulkan）。如果 MLIR/StableHLO 对你来说还很陌生，可以粗读一下 [OpenXLA](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html) 一章，并在[术语表](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html)里看看简短的定义。
+
+@@ b020
+机器学习编译器做什么
+
+@@ b021
+导入模型（ONNX、TFLite、StableHLO/XLA、TorchScript 等）。
+
+@@ b022
+把它 lowering 成一级或多级中间表示（IR）。
+
+@@ b023
+施加计算图级和内核级的优化（融合、分块、量化、布局变换）。
+
+@@ b024
+为所选的后端生成代码（SPIR-V、LLVM、CUDA、Metal 等）。
+
+@@ b025
+把产物和最小的运行时配套打包，供部署使用。
+
+@@ b026
+与模型格式的关系（包括 NNEF）
+
+@@ b027
+编译器通常接受 ONNX 和/或 StableHLO/XLA。有些还支持 NNEF（Neural Network Exchange Format，神经网络交换格式），或提供转换工具。实际中，如今最常见的是 ONNX 和 StableHLO；不过，如果你的工具链或厂商用的是 NNEF，机器学习编译器可以是一条实用的路：经由 SPIR-V 或走 WebGPU 路径，把 NNEF 模型带上 Vulkan。关于如何分析计算图、张量和布局，参见[NNEF 简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html)——同样的思路也能帮你验证编译器的输出。
+
+@@ b028
+什么时候选择机器学习编译器
+
+@@ b029
+你想要针对你那台确切设备的提前编译（AOT）或即时编译（JIT）特化。
+
+@@ b030
+你需要超越通用运行时的性能，但又不想手写着色器。
+
+@@ b031
+你需要从同一个源模型得到多个后端（Vulkan、Metal、CUDA）。
+
+@@ b032
+你打算使用量化或混合精度，并希望由编译器驱动验证。
+
+@@ b033
+在接下来的几章里，我们会介绍几个选项：IREE（OpenXLA 项目）、Apache TVM、Modular 的 MAX/Mojo 工具链，以及 OpenXLA 的 XLA/StableHLO 生态——最后以一篇简短的“选择编译器”指南收尾。
+
+@@ b034
+你的第一个能跑起来的构建（讲的是概念，不是面面俱到的清单）
+
+@@ b035
+追求无聊但可复现，而不是穷尽各种选项。实践中行得通的流程是：
+
+@@ b036
+从训练产出中挑一个单一的、形状固定的模型变体。如果你的源格式是 NNEF，先转换成 ONNX 或 StableHLO，让自己走在编译器的顺畅路径上。
+
+@@ b037
+用你选定的工具为 Vulkan 编译：
+
+@@ b038
+IREE：对 StableHLO/MLIR 输入使用 `--iree-hal-target-backends=vulkan` → 得到 `.vmfb` 产物。
+
+@@ b039
+TVM：把 ONNX 导入 Relay 并设置 `target="vulkan"` → 得到可部署的模块（共享库或 AOT）。
+
+@@ b040
+先在你的开发机上运行（必要时使用无头 Vulkan），把输出和 CPU 上的黄金参考（golden reference，ONNX Runtime）作比较，然后再部署到你的设备上。
+
+@@ b041
+把你的 Vulkan 预处理/后处理放在编译器运行时之外，这样应用的其他部分在不同路线之间（运行时 vs 编译器 vs 自写）保持完全一致。这让 A/B 验证和将来的更换风险都很低。
+
+@@ b042
+关于“直接把 SPIR-V 给我”的一点说明
+
+@@ b043
+IREE 和 TVM 最终都会生成 SPIR-V，但它们是通过各自的运行时、按一套共享 ABI 来执行这些 SPIR-V 的。把内核抽出来、在你自己的 Vulkan 引擎里重新实现主机端调度，如今并不是一条稳定或受支持的路线。对待编译器要像对待 ONNX Runtime/TFLite 一样：链接运行时、加载产物、设置输入、运行、取回输出。如果你需要更紧密的互操作，去找特定运行时里受支持的钩子。
+
+@@ b044
+[上一页：选择合适的库](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/10_choosing_library.html) \| [下一页：IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html)

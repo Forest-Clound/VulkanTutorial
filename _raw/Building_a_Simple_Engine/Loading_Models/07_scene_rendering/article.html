@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loading Models: Rendering the Scene :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Loading Models: Rendering the Scene</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_rendering_the_scene">Rendering the Scene</a><ul><li data-level="2"><a href="#_introduction_to_scene_rendering">Introduction to Scene Rendering</a></li><li data-level="2"><a href="#_scene_graph_traversal">Scene Graph Traversal</a></li><li data-level="2"><a href="#_node_traversal_and_transform_calculation">Node traversal and transform calculation</a></li><li data-level="2"><a href="#_mesh_validation_and_rendering_preparation">Mesh validation and rendering preparation</a></li><li data-level="2"><a href="#_material_property_configuration">Material property configuration</a></li><li data-level="2"><a href="#_gpu_resource_binding_and_draw_command_execution">GPU resource binding and draw command execution</a></li><li data-level="2"><a href="#_hierarchical_recursion">Hierarchical recursion</a></li><li data-level="2"><a href="#_understanding_the_rendering_process">Understanding the Rendering Process</a></li><li data-level="2"><a href="#_integrating_scene_rendering_in_the_main_loop">Integrating Scene Rendering in the Main Loop</a></li><li data-level="2"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="2"><a href="#_advanced_scene_rendering_techniques">Advanced Scene Rendering Techniques</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_rendering_the_scene"><a class="anchor" href="#_rendering_the_scene"></a>Rendering the Scene</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_introduction_to_scene_rendering"><a class="anchor" href="#_introduction_to_scene_rendering"></a>Introduction to Scene Rendering</h3>
+<div class="paragraph">
+<p>Scene rendering is the process of transforming a 3D scene description into a 2D image that can be displayed on screen. In our engine, this involves traversing the scene graph, applying transformations, setting material properties, and issuing draw commands to the GPU.</p>
+</div>
+<div class="paragraph">
+<p>The scene rendering process is a critical part of the rendering pipeline, as it’s where all the components we’ve built so far come together:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The model system provides the scene graph structure and mesh data</p>
+</li>
+<li>
+<p>The material system defines the appearance of objects</p>
+</li>
+<li>
+<p>The camera system determines the viewpoint</p>
+</li>
+<li>
+<p>The lighting system illuminates the scene</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In this chapter, we’ll explore how these components work together to render a complete scene.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_scene_graph_traversal"><a class="anchor" href="#_scene_graph_traversal"></a>Scene Graph Traversal</h3>
+<div class="paragraph">
+<p>A scene graph is a hierarchical tree structure that organizes objects in a scene. Each node in the tree can have a transformation (position, rotation, scale) and may contain a mesh to render. Nodes can also have child nodes, which inherit their parent’s transformation.</p>
+</div>
+<div class="paragraph">
+<p>To render a scene graph, we need to traverse it in a depth-first manner, calculating the global transformation matrix for each node and rendering any meshes we encounter:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderScene</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, Model&amp; model, <span class="hljs-keyword">const</span> glm::mat4&amp; viewMatrix, <span class="hljs-keyword">const</span> glm::mat4&amp; projectionMatrix)</span> </span>{
+    <span class="hljs-comment">// Start traversal from the root nodes with an identity matrix</span>
+    glm::mat4 rootMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+    renderNode(commandBuffer, model.nodes, rootMatrix);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>renderNode</code> function is the heart of our scene rendering system. It recursively traverses the scene graph, calculating the global transformation matrix for each node and rendering any meshes it contains:</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_node_traversal_and_transform_calculation"><a class="anchor" href="#_node_traversal_and_transform_calculation"></a>Node traversal and transform calculation</h3>
+<div class="paragraph">
+<p>The rendering process begins with systematic traversal of the scene graph, where each node’s transformation is calculated by combining its local transformation with its parent’s accumulated transformation matrix.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNode</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// Calculate the cumulative transformation from root to current node</span>
+        <span class="hljs-comment">// This combines the parent's world transformation with this node's local transformation</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The transformation calculation represents the core of hierarchical scene graph rendering. Each node’s <code>getLocalMatrix()</code> returns its transformation relative to its parent, which we then combine with the accumulated parent transformation using matrix multiplication. This mathematical operation effectively "chains" transformations down the hierarchy, ensuring that moving a parent node automatically moves all its children in world space.</p>
+</div>
+<div class="paragraph">
+<p>The order of multiplication is critical here: <code>parentMatrix * nodeLocalMatrix</code> ensures that the node’s local transformation occurs first (in the node’s local coordinate space), followed by the parent’s transformation that places it in world space. This ordering preserves the hierarchical relationship where children are positioned relative to their parents.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_validation_and_rendering_preparation"><a class="anchor" href="#_mesh_validation_and_rendering_preparation"></a>Mesh validation and rendering preparation</h3>
+<div class="paragraph">
+<p>Before rendering, we must validate that the node contains valid mesh data and has been properly uploaded to GPU buffers, ensuring robust rendering that handles incomplete or invalid scene graph nodes.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">        <span class="hljs-comment">// Validate that this node has complete, renderable mesh data</span>
+        <span class="hljs-comment">// All conditions must be met for safe GPU rendering</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty() &amp;&amp;
+            node-&gt;vertexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;indexBufferIndex &gt;= <span class="hljs-number">0</span>) {</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This validation step prevents rendering errors that could occur from incomplete scene graph nodes. Not every node in a scene graph necessarily contains renderable geometry - some nodes exist purely for organization or as transformation anchors for child objects. By checking for non-empty vertex and index arrays plus valid buffer indices, we ensure that we only attempt to render nodes that have been properly prepared with GPU resources.</p>
+</div>
+<div class="paragraph">
+<p>The buffer index checks (&gt;= 0) confirm that the mesh data has been successfully uploaded to GPU buffers and assigned valid indices (0 or greater) in our buffer management system. Note that 0 is a valid buffer index - negative values (typically -1) indicate uninitialized or failed buffer allocations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_material_property_configuration"><a class="anchor" href="#_material_property_configuration"></a>Material property configuration</h3>
+<div class="paragraph">
+<p>This material setup step translates high-level material descriptions into GPU-ready push constants that control the appearance and lighting properties of the rendered geometry.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">            <span class="hljs-comment">// Initialize push constants structure for material data transfer</span>
+            PushConstantBlock pushConstants{};
+
+            <span class="hljs-comment">// Configure material properties if a valid material is assigned</span>
+            <span class="hljs-keyword">if</span> (node-&gt;mesh.materialIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;mesh.materialIndex &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(model.materials.size())) {
+                <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; material = model.materials[node-&gt;mesh.materialIndex];
+
+                <span class="hljs-comment">// Set PBR material factors that control surface appearance</span>
+                pushConstants.baseColorFactor = material.baseColorFactor;      <span class="hljs-comment">// Surface color tint</span>
+                pushConstants.metallicFactor = material.metallicFactor;        <span class="hljs-comment">// Metallic vs. dielectric</span>
+                pushConstants.roughnessFactor = material.roughnessFactor;      <span class="hljs-comment">// Surface roughness</span>
+
+                <span class="hljs-comment">// Configure texture binding indices (-1 indicates no texture)</span>
+                pushConstants.baseColorTextureSet = material.baseColorTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">1</span> : <span class="hljs-number">-1</span>;
+                pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">2</span> : <span class="hljs-number">-1</span>;
+                pushConstants.normalTextureSet = material.normalTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">3</span> : <span class="hljs-number">-1</span>;
+                pushConstants.occlusionTextureSet = material.occlusionTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">4</span> : <span class="hljs-number">-1</span>;
+                pushConstants.emissiveTextureSet = material.emissiveTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">5</span> : <span class="hljs-number">-1</span>;
+            } <span class="hljs-keyword">else</span> {
+                <span class="hljs-comment">// Apply sensible default material properties for unassigned materials</span>
+                pushConstants.baseColorFactor = glm::vec4(<span class="hljs-number">1.0f</span>);               <span class="hljs-comment">// White base color</span>
+                pushConstants.metallicFactor = <span class="hljs-number">1.0f</span>;                           <span class="hljs-comment">// Fully metallic (safe default)</span>
+                pushConstants.roughnessFactor = <span class="hljs-number">1.0f</span>;                          <span class="hljs-comment">// Fully rough (safe default)</span>
+                pushConstants.baseColorTextureSet = <span class="hljs-number">-1</span>;                        <span class="hljs-comment">// No texture for default material</span>
+                pushConstants.physicalDescriptorTextureSet = <span class="hljs-number">-1</span>;               <span class="hljs-comment">// No metallic/roughness texture</span>
+                pushConstants.normalTextureSet = <span class="hljs-number">-1</span>;                           <span class="hljs-comment">// No normal map</span>
+                pushConstants.occlusionTextureSet = <span class="hljs-number">-1</span>;                        <span class="hljs-comment">// No ambient occlusion</span>
+                pushConstants.emissiveTextureSet = <span class="hljs-number">-1</span>;                         <span class="hljs-comment">// No emissive texture</span>
+            }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The material configuration system bridges the gap between artist-authored materials and GPU shader parameters. Push constants provide the fastest path for updating per-object material data, as they bypass the GPU’s memory hierarchy and are directly accessible to shader cores. This makes them ideal for material properties that change frequently between draw calls.</p>
+</div>
+<div class="paragraph">
+<p>The texture index mapping system (-1 for unused, positive integers for active bindings) allows shaders to conditionally sample textures based on availability. This approach provides flexibility where some materials might have normal maps while others don’t, without requiring different shader variants or complex branching logic.</p>
+</div>
+<div class="paragraph">
+<p>The default material properties are chosen conservatively to prevent rendering artifacts when materials are missing or improperly configured. Metallic and roughness values of 1.0 tend to produce visually acceptable results across different lighting conditions, though they may not represent the intended material appearance.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_gpu_resource_binding_and_draw_command_execution"><a class="anchor" href="#_gpu_resource_binding_and_draw_command_execution"></a>GPU resource binding and draw command execution</h3>
+<div class="paragraph">
+<p>The final rendering phase binds GPU resources and issues the actual draw command that transforms the scene graph node into rendered pixels on the screen.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">            <span class="hljs-comment">// Upload material properties to GPU via push constants</span>
+            <span class="hljs-comment">// This provides fast, per-draw-call material parameter updates</span>
+            commandBuffer.pushConstants(*pipelineLayout, vk::ShaderStageFlagBits::eFragment,
+                                      <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(PushConstantBlock), &amp;pushConstants);
+
+            <span class="hljs-comment">// Bind geometry data buffers for GPU access</span>
+            <span class="hljs-comment">// Vertex buffer contains position, normal, texture coordinate data</span>
+            commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, *vertexBuffers[node-&gt;vertexBufferIndex], {<span class="hljs-number">0</span>});
+            <span class="hljs-comment">// Index buffer defines triangle connectivity and enables vertex reuse</span>
+            commandBuffer.bindIndexBuffer(*indexBuffers[node-&gt;indexBufferIndex], <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+            <span class="hljs-comment">// Execute the draw command to render this mesh</span>
+            <span class="hljs-comment">// GPU processes indices to generate triangles and runs vertex/fragment shaders</span>
+            commandBuffer.drawIndexed(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(node-&gt;mesh.indices.size()), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+        }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The resource binding sequence follows Vulkan’s explicit binding model where each resource type must be bound before use. Vertex buffers provide the per-vertex attribute data (positions, normals, texture coordinates), while index buffers define how vertices connect to form triangles. This indexed rendering approach reduces memory usage by allowing vertex reuse across multiple triangles.</p>
+</div>
+<div class="paragraph">
+<p>The <code>drawIndexed</code> command triggers GPU execution of the entire graphics pipeline for this mesh. The GPU processes each index to fetch vertex data, runs the vertex shader to transform geometry, rasterizes triangles to generate fragments, and executes the fragment shader to determine final pixel colors. All the material properties we configured via push constants become available to the fragment shader during this process.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_hierarchical_recursion"><a class="anchor" href="#_hierarchical_recursion"></a>Hierarchical recursion</h3>
+<div class="paragraph">
+<p>Finally, ensure complete scene graph traversal by recursively processing child nodes with the accumulated transformation matrix, maintaining the hierarchical structure throughout the rendering process.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">        <span class="hljs-comment">// Recursively process child nodes with accumulated transformation</span>
+        <span class="hljs-comment">// This maintains the hierarchical transformation chain down the scene graph</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+            renderNode(commandBuffer, node-&gt;children, nodeMatrix);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This traversal approach ensures that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Each node’s transformation is correctly combined with its parent’s transformation</p>
+</li>
+<li>
+<p>Child nodes are rendered with the correct global transformation</p>
+</li>
+<li>
+<p>The scene graph hierarchy is preserved during rendering</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_understanding_the_rendering_process"><a class="anchor" href="#_understanding_the_rendering_process"></a>Understanding the Rendering Process</h3>
+<div class="paragraph">
+<p>Let’s break down the rendering process in more detail:</p>
+</div>
+<div class="sect3">
+<h4 id="_transformation_calculation"><a class="anchor" href="#_transformation_calculation"></a>Transformation Calculation</h4>
+<div class="paragraph">
+<p>The first step in rendering a node is calculating its global transformation matrix:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Calculate global matrix for this node</span>
+glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This combines the node’s local transformation (position, rotation, scale) with its parent’s global transformation. The result is a matrix that transforms from the node’s local space to world space.</p>
+</div>
+<div class="paragraph">
+<p>The <code>getLocalMatrix</code> method (defined in the <code>Node</code> class) combines the node’s translation, rotation, and scale properties:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-function">glm::mat4 <span class="hljs-title">getLocalMatrix</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">return</span> glm::translate(glm::mat4(<span class="hljs-number">1.0f</span>), translation) *
+           glm::toMat4(rotation) *
+           glm::scale(glm::mat4(<span class="hljs-number">1.0f</span>), scale) *
+           matrix;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_material_setup"><a class="anchor" href="#_material_setup"></a>Material Setup</h4>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>We covered PBR material theory and shader details earlier in <a href="05_pbr_rendering.html" class="xref page">PBR Rendering</a>, so we won’t restate that here. This section focuses on the wiring: how material properties are packed into push constants and consumed by the draw call in this chapter’s context.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>If the node has a mesh, we need to set up its material properties before rendering:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-comment">// Set up push constants for material properties</span>
+PushConstantBlock pushConstants{};
+
+<span class="hljs-keyword">if</span> (node-&gt;mesh.materialIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;mesh.materialIndex &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(model.materials.size())) {
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; material = model.materials[node-&gt;mesh.materialIndex];
+    pushConstants.baseColorFactor = material.baseColorFactor;
+    pushConstants.metallicFactor = material.metallicFactor;
+    pushConstants.roughnessFactor = material.roughnessFactor;
+    pushConstants.baseColorTextureSet = material.baseColorTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">1</span> : <span class="hljs-number">-1</span>;
+    pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">2</span> : <span class="hljs-number">-1</span>;
+    pushConstants.normalTextureSet = material.normalTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">3</span> : <span class="hljs-number">-1</span>;
+    pushConstants.occlusionTextureSet = material.occlusionTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">4</span> : <span class="hljs-number">-1</span>;
+    pushConstants.emissiveTextureSet = material.emissiveTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">5</span> : <span class="hljs-number">-1</span>;
+} <span class="hljs-keyword">else</span> {
+    <span class="hljs-comment">// Default material properties</span>
+    pushConstants.baseColorFactor = glm::vec4(<span class="hljs-number">1.0f</span>);
+    pushConstants.metallicFactor = <span class="hljs-number">1.0f</span>;
+    pushConstants.roughnessFactor = <span class="hljs-number">1.0f</span>;
+    pushConstants.baseColorTextureSet = <span class="hljs-number">-1</span>;
+    pushConstants.physicalDescriptorTextureSet = <span class="hljs-number">-1</span>;
+    pushConstants.normalTextureSet = <span class="hljs-number">-1</span>;
+    pushConstants.occlusionTextureSet = <span class="hljs-number">-1</span>;
+    pushConstants.emissiveTextureSet = <span class="hljs-number">-1</span>;
+}
+
+<span class="hljs-comment">// Update push constants</span>
+commandBuffer.pushConstants(*pipelineLayout, vk::ShaderStageFlagBits::eFragment, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(PushConstantBlock), &amp;pushConstants);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This code:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Retrieves the material associated with the mesh</p>
+</li>
+<li>
+<p>Sets up push constants with the material properties</p>
+</li>
+<li>
+<p>Passes these properties to the fragment shader using push constants</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The material properties include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Base color factor (albedo)</p>
+</li>
+<li>
+<p>Metallic factor</p>
+</li>
+<li>
+<p>Roughness factor</p>
+</li>
+<li>
+<p>Texture set indices for various material maps (base color, metallic-roughness, normal, occlusion, emissive)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_mesh_rendering"><a class="anchor" href="#_mesh_rendering"></a>Mesh Rendering</h4>
+<div class="paragraph">
+<p>Once the transformation and material are set up, we can render the mesh:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-comment">// Bind vertex and index buffers</span>
+commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, *vertexBuffers[node-&gt;vertexBufferIndex], {<span class="hljs-number">0</span>});
+commandBuffer.bindIndexBuffer(*indexBuffers[node-&gt;indexBufferIndex], <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+<span class="hljs-comment">// Draw the mesh</span>
+commandBuffer.drawIndexed(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(node-&gt;mesh.indices.size()), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This code:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Binds the vertex buffer containing the mesh’s vertices</p>
+</li>
+<li>
+<p>Binds the index buffer containing the mesh’s indices</p>
+</li>
+<li>
+<p>Issues a draw command to render the mesh</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_recursive_traversal"><a class="anchor" href="#_recursive_traversal"></a>Recursive Traversal</h4>
+<div class="paragraph">
+<p>After rendering the current node, we recursively traverse its children:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Recursively render children</span>
+<span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+    renderNode(commandBuffer, node-&gt;children, nodeMatrix);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This ensures that all nodes in the scene graph are visited and rendered with the correct transformations.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integrating_scene_rendering_in_the_main_loop"><a class="anchor" href="#_integrating_scene_rendering_in_the_main_loop"></a>Integrating Scene Rendering in the Main Loop</h3>
+<div class="paragraph">
+<p>To use our scene rendering system in the main rendering loop, we need to set up the necessary Vulkan state and call the <code>renderScene</code> function. To keep this digestible, think of the frame as five steps:</p>
+</div>
+<div class="paragraph">
+<p>1) Begin and describe attachments (dynamic rendering inputs)
+2) Begin rendering, bind pipeline, set viewport/scissor
+3) Update camera UBO (view/projection)
+4) Traverse scene graph and issue per-mesh draws
+5) End rendering and present</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... (standard Vulkan frame setup)</span>
+
+    <span class="hljs-comment">// Begin command buffer recording</span>
+    commandBuffer.begin({});
+
+    <span class="hljs-comment">// Transition image layout for rendering</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        {},
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput
+    );
+
+    <span class="hljs-comment">// Set up rendering attachments</span>
+    vk::ClearValue clearColor = vk::ClearColorValue(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    vk::ClearValue clearDepth = vk::ClearDepthStencilValue(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>);
+
+    vk::RenderingAttachmentInfo colorAttachmentInfo = {
+        .imageView = swapChainImageViews[imageIndex],
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearColor
+    };
+
+    vk::RenderingAttachmentInfo depthAttachmentInfo = {
+        .imageView = depthImageView,
+        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearDepth
+    };
+
+    vk::RenderingInfo renderingInfo = {
+        .renderArea = { .offset = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }, .extent = swapChainExtent },
+        .layerCount = <span class="hljs-number">1</span>,
+        .colorAttachmentCount = <span class="hljs-number">1</span>,
+        .pColorAttachments = &amp;colorAttachmentInfo,
+        .pDepthAttachment = &amp;depthAttachmentInfo
+    };
+
+    <span class="hljs-comment">// Begin dynamic rendering</span>
+    commandBuffer.beginRendering(renderingInfo);
+
+    <span class="hljs-comment">// Bind pipeline</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, graphicsPipeline);
+
+    <span class="hljs-comment">// Set viewport and scissor</span>
+    commandBuffer.setViewport(<span class="hljs-number">0</span>, vk::Viewport(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+    commandBuffer.setScissor(<span class="hljs-number">0</span>, vk::Rect2D(vk::Offset2D(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>), swapChainExtent));
+
+    <span class="hljs-comment">// Bind descriptor set with uniform buffer and textures</span>
+    commandBuffer.bindDescriptorSets(
+        vk::PipelineBindPoint::eGraphics,
+        pipelineLayout,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-number">1</span>,
+        &amp;descriptorSets[currentFrame],
+        <span class="hljs-number">0</span>,
+        <span class="hljs-literal">nullptr</span>
+    );
+
+    <span class="hljs-comment">// Update view and projection in uniform buffer</span>
+    UniformBufferObject ubo{};
+    ubo.view = camera.getViewMatrix();
+    ubo.proj = camera.getProjectionMatrix(swapChainExtent.width / (<span class="hljs-keyword">float</span>)swapChainExtent.height);
+    ubo.proj[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] *= <span class="hljs-number">-1</span>;  <span class="hljs-comment">// Vulkan's Y coordinate is inverted</span>
+
+    <span class="hljs-comment">// Copy to uniform buffer (per frame-in-flight)</span>
+    <span class="hljs-built_in">memcpy</span>(uniformBuffers[currentFrame].mapped, &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+
+    <span class="hljs-comment">// Render the scene</span>
+    renderScene(commandBuffer, model, ubo.view, ubo.proj);
+
+    <span class="hljs-comment">// End dynamic rendering</span>
+    commandBuffer.endRendering();
+
+    <span class="hljs-comment">// Transition image layout for presentation</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        vk::ImageLayout::ePresentSrcKHR,
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        {},
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits2::eBottomOfPipe
+    );
+
+    <span class="hljs-comment">// End command buffer recording</span>
+    commandBuffer.end();
+
+    <span class="hljs-comment">// ... (submit command buffer and present)</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This code:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Sets up the Vulkan rendering state (command buffer, image transitions, rendering attachments)</p>
+</li>
+<li>
+<p>Binds the graphics pipeline and descriptor sets</p>
+</li>
+<li>
+<p>Updates the view and projection matrices in the uniform buffer</p>
+</li>
+<li>
+<p>Calls <code>renderScene</code> to render the entire scene</p>
+</li>
+<li>
+<p>Finalizes the rendering and presents the result</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h3>
+<div class="paragraph">
+<p>Rendering a complex scene can be performance-intensive. Here are some techniques to optimize scene rendering:</p>
+</div>
+<div class="sect3">
+<h4 id="_frustum_culling"><a class="anchor" href="#_frustum_culling"></a>Frustum Culling</h4>
+<div class="paragraph">
+<p>Frustum culling is the process of skipping the rendering of objects that are outside the camera’s view frustum. This can significantly improve performance by reducing the number of draw calls:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">isNodeVisible</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Node* node, <span class="hljs-keyword">const</span> glm::mat4&amp; viewProjection)</span> </span>{
+    <span class="hljs-comment">// Calculate the node's bounding sphere in world space</span>
+    glm::vec3 center = glm::vec3(node-&gt;getGlobalMatrix() * glm::vec4(node-&gt;boundingSphere.center, <span class="hljs-number">1.0f</span>));
+    <span class="hljs-keyword">float</span> radius = node-&gt;boundingSphere.radius * glm::length(glm::vec3(node-&gt;getGlobalMatrix()[<span class="hljs-number">0</span>])); <span class="hljs-comment">// Scale radius by the largest scale factor</span>
+
+    <span class="hljs-comment">// Check if the bounding sphere is visible in the view frustum</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">6</span>; i++) {
+        <span class="hljs-comment">// Extract frustum planes from the view-projection matrix</span>
+        glm::vec4 plane = getFrustumPlane(viewProjection, i);
+
+        <span class="hljs-comment">// Calculate the signed distance from the sphere center to the plane</span>
+        <span class="hljs-keyword">float</span> distance = glm::dot(glm::vec4(center, <span class="hljs-number">1.0f</span>), plane);
+
+        <span class="hljs-comment">// If the sphere is completely behind the plane, it's not visible</span>
+        <span class="hljs-keyword">if</span> (distance &lt; -radius) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNodeWithCulling</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix, <span class="hljs-keyword">const</span> glm::mat4&amp; viewProjection)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// Calculate global matrix for this node</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+        <span class="hljs-comment">// Check if the node is visible</span>
+        <span class="hljs-keyword">if</span> (isNodeVisible(node, viewProjection)) {
+            <span class="hljs-comment">// Render the node (same as before)</span>
+            <span class="hljs-comment">// ...</span>
+
+            <span class="hljs-comment">// Recursively render children</span>
+            <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+                renderNodeWithCulling(commandBuffer, node-&gt;children, nodeMatrix, viewProjection);
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_level_of_detail_lod"><a class="anchor" href="#_level_of_detail_lod"></a>Level of Detail (LOD)</h4>
+<div class="paragraph">
+<p>Level of Detail (LOD) involves using simpler versions of models for objects that are far from the camera:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNodeWithLOD</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix, <span class="hljs-keyword">const</span> glm::vec3&amp; cameraPosition)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// Calculate global matrix for this node</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+        <span class="hljs-comment">// Calculate distance to camera</span>
+        glm::vec3 nodePosition = glm::vec3(nodeMatrix[<span class="hljs-number">3</span>]);
+        <span class="hljs-keyword">float</span> distanceToCamera = glm::distance(nodePosition, cameraPosition);
+
+        <span class="hljs-comment">// Select LOD level based on distance</span>
+        <span class="hljs-keyword">int</span> lodLevel = <span class="hljs-number">0</span>;
+        <span class="hljs-keyword">if</span> (distanceToCamera &gt; <span class="hljs-number">50.0f</span>) {
+            lodLevel = <span class="hljs-number">2</span>; <span class="hljs-comment">// Low detail</span>
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (distanceToCamera &gt; <span class="hljs-number">20.0f</span>) {
+            lodLevel = <span class="hljs-number">1</span>; <span class="hljs-comment">// Medium detail</span>
+        }
+
+        <span class="hljs-comment">// Render the node with the selected LOD level</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-comment">// Recursively render children</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+            renderNodeWithLOD(commandBuffer, node-&gt;children, nodeMatrix, cameraPosition);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_occlusion_culling"><a class="anchor" href="#_occlusion_culling"></a>Occlusion Culling</h4>
+<div class="paragraph">
+<p>Occlusion culling involves skipping the rendering of objects that are hidden behind other objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNodeWithOcclusion</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix)</span> </span>{
+    <span class="hljs-comment">// Sort nodes by distance to camera (front to back)</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::pair&lt;Node*, <span class="hljs-keyword">float</span>&gt;&gt; sortedNodes;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+        glm::vec3 nodePosition = glm::vec3(nodeMatrix[<span class="hljs-number">3</span>]);
+        <span class="hljs-keyword">float</span> distanceToCamera = glm::length(nodePosition - cameraPosition);
+        sortedNodes.push_back({node, distanceToCamera});
+    }
+    <span class="hljs-built_in">std</span>::sort(sortedNodes.begin(), sortedNodes.end(), [](<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; a, <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; b) {
+        <span class="hljs-keyword">return</span> a.second &lt; b.second;
+    });
+
+    <span class="hljs-comment">// Render nodes from front to back</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; [node, distance] : sortedNodes) {
+        <span class="hljs-comment">// Calculate global matrix for this node</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+        <span class="hljs-comment">// Begin occlusion query</span>
+        vk::QueryPool occlusionQueryPool = createOcclusionQueryPool();
+        commandBuffer.beginQuery(occlusionQueryPool, <span class="hljs-number">0</span>, {});
+
+        <span class="hljs-comment">// Render the node's bounding box with depth write but no color write</span>
+        renderBoundingBox(commandBuffer, node, nodeMatrix);
+
+        <span class="hljs-comment">// End occlusion query</span>
+        commandBuffer.endQuery(occlusionQueryPool, <span class="hljs-number">0</span>);
+
+        <span class="hljs-comment">// Check if the node is visible</span>
+        <span class="hljs-keyword">uint64_t</span> occlusionResult = getOcclusionQueryResult(occlusionQueryPool);
+        <span class="hljs-keyword">if</span> (occlusionResult &gt; <span class="hljs-number">0</span>) {
+            <span class="hljs-comment">// Node is visible, render it</span>
+            <span class="hljs-comment">// ...</span>
+
+            <span class="hljs-comment">// Recursively render children</span>
+            <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+                renderNodeWithOcclusion(commandBuffer, node-&gt;children, nodeMatrix);
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_instanced_rendering"><a class="anchor" href="#_instanced_rendering"></a>Instanced Rendering</h4>
+<div class="paragraph">
+<p>For scenes with many identical objects, instanced rendering can significantly improve performance:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderInstanced</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::mat4&gt;&amp; instanceMatrices)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// If this node has a mesh, render it with instancing</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty() &amp;&amp;
+            node-&gt;vertexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;indexBufferIndex &gt;= <span class="hljs-number">0</span>) {
+
+            <span class="hljs-comment">// Set up material properties (same as before)</span>
+            <span class="hljs-comment">// ...</span>
+
+            <span class="hljs-comment">// Bind vertex and index buffers</span>
+            commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, *vertexBuffers[node-&gt;vertexBufferIndex], {<span class="hljs-number">0</span>});
+            commandBuffer.bindIndexBuffer(*indexBuffers[node-&gt;indexBufferIndex], <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+            <span class="hljs-comment">// Create and bind instance buffer</span>
+            vk::raii::Buffer instanceBuffer = createInstanceBuffer(instanceMatrices);
+            commandBuffer.bindVertexBuffers(<span class="hljs-number">1</span>, *instanceBuffer, {<span class="hljs-number">0</span>});
+
+            <span class="hljs-comment">// Draw the mesh with instancing</span>
+            commandBuffer.drawIndexedInstanced(
+                <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(node-&gt;mesh.indices.size()),
+                <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(instanceMatrices.size()),
+                <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>
+            );
+        }
+
+        <span class="hljs-comment">// Recursively render children</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+            renderInstanced(commandBuffer, node-&gt;children, instanceMatrices);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_scene_rendering_techniques"><a class="anchor" href="#_advanced_scene_rendering_techniques"></a>Advanced Scene Rendering Techniques</h3>
+<div class="paragraph">
+<p>Beyond basic scene rendering, there are several advanced techniques that can enhance the visual quality and performance of your renderer:</p>
+</div>
+<div class="sect3">
+<h4 id="_hierarchical_culling"><a class="anchor" href="#_hierarchical_culling"></a>Hierarchical Culling</h4>
+<div class="paragraph">
+<p>Hierarchical culling involves using the scene graph structure to accelerate culling operations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">isNodeAndChildrenVisible</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Node* node, <span class="hljs-keyword">const</span> glm::mat4&amp; viewProjection, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix)</span> </span>{
+    <span class="hljs-comment">// Calculate global matrix for this node</span>
+    glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+    <span class="hljs-comment">// Check if the node's bounding volume is visible</span>
+    <span class="hljs-keyword">if</span> (!isNodeVisible(node, viewProjection, nodeMatrix)) {
+        <span class="hljs-comment">// If the node is not visible, none of its children are visible either</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-comment">// Node is visible, check if it has a mesh to render</span>
+    <span class="hljs-keyword">bool</span> hasVisibleContent = !node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty();
+
+    <span class="hljs-comment">// Recursively check children</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> child : node-&gt;children) {
+        hasVisibleContent |= isNodeAndChildrenVisible(child, viewProjection, nodeMatrix);
+    }
+
+    <span class="hljs-keyword">return</span> hasVisibleContent;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNodeHierarchical</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix, <span class="hljs-keyword">const</span> glm::mat4&amp; viewProjection)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// Calculate global matrix for this node</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+        <span class="hljs-comment">// Check if the node and its children are visible</span>
+        <span class="hljs-keyword">if</span> (isNodeAndChildrenVisible(node, viewProjection, glm::mat4(<span class="hljs-number">1.0f</span>))) {
+            <span class="hljs-comment">// Render the node if it has a mesh</span>
+            <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty() &amp;&amp;
+                node-&gt;vertexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;indexBufferIndex &gt;= <span class="hljs-number">0</span>) {
+                <span class="hljs-comment">// Render the node (same as before)</span>
+                <span class="hljs-comment">// ...</span>
+            }
+
+            <span class="hljs-comment">// Recursively render children</span>
+            <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+                renderNodeHierarchical(commandBuffer, node-&gt;children, nodeMatrix, viewProjection);
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>The hierarchical culling algorithm presented here works correctly but is relatively naïve. In its current form, it’s unlikely to provide significant performance improvements over simpler culling approaches. For real performance gains in production environments, more efficient and complex handling would be needed, such as:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Using bounding volume hierarchies (BVH) with efficient spatial data structures</p>
+</li>
+<li>
+<p>Implementing GPU-based culling with compute shaders</p>
+</li>
+<li>
+<p>Employing temporal coherence to cache visibility results across frames</p>
+</li>
+<li>
+<p>Using occlusion queries to skip entire subtrees hidden behind other geometry</p>
+</li>
+</ul>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_deferred_rendering"><a class="anchor" href="#_deferred_rendering"></a>Deferred Rendering</h4>
+<div class="paragraph">
+<p>Deferred rendering separates the geometry and lighting passes, which can improve performance for scenes with many lights:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderSceneDeferred</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, Model&amp; model)</span> </span>{
+    <span class="hljs-comment">// Geometry pass: render scene to G-buffer</span>
+    beginGeometryPass(commandBuffer);
+    renderNode(commandBuffer, model.nodes, glm::mat4(<span class="hljs-number">1.0f</span>));
+    endGeometryPass(commandBuffer);
+
+    <span class="hljs-comment">// Lighting pass: apply lighting to G-buffer</span>
+    beginLightingPass(commandBuffer);
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; light : lights) {
+        renderLight(commandBuffer, light);
+    }
+    endLightingPass(commandBuffer);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_clustered_rendering"><a class="anchor" href="#_clustered_rendering"></a>Clustered Rendering</h4>
+<div class="paragraph">
+<p>Clustered rendering divides the view frustum into 3D cells to efficiently handle many lights:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupLightClusters</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Divide the view frustum into a 3D grid of clusters</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> clusterCountX = <span class="hljs-number">16</span>;
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> clusterCountY = <span class="hljs-number">9</span>;
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> clusterCountZ = <span class="hljs-number">24</span>;
+
+    <span class="hljs-comment">// Assign lights to clusters based on their position and radius</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; light : lights) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> x = <span class="hljs-number">0</span>; x &lt; clusterCountX; x++) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> y = <span class="hljs-number">0</span>; y &lt; clusterCountY; y++) {
+                <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> z = <span class="hljs-number">0</span>; z &lt; clusterCountZ; z++) {
+                    <span class="hljs-keyword">if</span> (lightAffectsCluster(light, x, y, z)) {
+                        lightClusters[x][y][z].push_back(light.index);
+                    }
+                }
+            }
+        }
+    }
+
+    <span class="hljs-comment">// Upload light cluster data to GPU</span>
+    updateLightClusterBuffer();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderSceneClustered</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, Model&amp; model)</span> </span>{
+    <span class="hljs-comment">// Bind light cluster buffer</span>
+    commandBuffer.bindDescriptorSets(
+        vk::PipelineBindPoint::eGraphics,
+        pipelineLayout,
+        <span class="hljs-number">1</span>,
+        <span class="hljs-number">1</span>,
+        &amp;lightClusterDescriptorSet,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-literal">nullptr</span>
+    );
+
+    <span class="hljs-comment">// Render scene normally</span>
+    renderNode(commandBuffer, model.nodes, glm::mat4(<span class="hljs-number">1.0f</span>));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>In this chapter, we’ve explored the process of rendering a scene using a scene graph. We’ve seen how to traverse the scene graph, calculate transformations, apply materials, and render meshes. We’ve also discussed various optimization techniques to improve performance.</p>
+</div>
+<div class="paragraph">
+<p>The scene rendering system we’ve built is flexible and extensible, allowing for the rendering of complex scenes with multiple objects, materials, and lighting conditions. In the next chapter, we’ll build on this foundation to implement animations, bringing our scenes to life.</p>
+</div>
+<div class="paragraph">
+<p><a href="06_multiple_objects.html" class="xref page">Previous: Rendering Multiple Objects</a> | <a href="08_animations.html" class="xref page">Next: Updating Animations</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

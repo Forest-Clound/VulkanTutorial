@@ -1,0 +1,164 @@
+b001 h1       L10    | PyTorch Mobile
+b002 h2       L12    | Introduction
+b003 p        L14    | PyTorch has become the framework of choice for many researchers and practitioners. Its dynamic computation graph, intuitive Python API, and strong ecosystem make it ideal for experimentation and development. But PyTorch was designed for research and training, not for deployment on resource-constrained devices.
+b004 p        L16    | PyTorch Mobile bridges this gap. It’s Facebook’s (now Meta’s) solution for deploying PyTorch models on mobile and embedded devices. Unlike TensorFlow Lite, which requires converting models to a different framework’s format, PyTorch Mobile lets you deploy PyTorch models directly, maintaining the same model representation from training to deployment.
+b005 p        L18    | This chapter explores PyTorch Mobile: what makes it different from desktop PyTorch, how it compares to TensorFlow Lite and ONNX Runtime, how to integrate it with Vulkan applications, and when it’s the right choice for your project.
+b006 h2       L20    | The PyTorch Advantage: One Framework, Everywhere
+b007 p        L22    | The core value proposition of PyTorch Mobile is continuity. You train in PyTorch, you deploy in PyTorch. No conversion to a different format, no worrying about whether operations will translate correctly, no debugging subtle differences between training and inference behavior.
+b008 h3       L24    | The Conversion Problem
+b009 p        L26    | If you’ve worked with TensorFlow Lite or ONNX, you’ve experienced the conversion problem. You train a model in one framework, then convert it to a deployment format. This conversion is a source of bugs and frustration.
+b010 p        L28    | Operations might not convert correctly. Dynamic shapes might become fixed. Custom operations might not be supported. Numerical differences might appear between the training framework and the deployment runtime. You spend hours debugging why your model works perfectly in PyTorch but produces wrong results in TensorFlow Lite.
+b011 p        L30    | PyTorch Mobile eliminates this problem. The model you train is the model you deploy. The same PyTorch runtime that executes your model during training executes it during inference. There’s no conversion step, no format translation, no opportunity for subtle bugs to creep in.
+b012 h3       L32    | The Developer Experience
+b013 p        L34    | This continuity extends to the developer experience. If you know PyTorch, you know PyTorch Mobile. The APIs are similar, the concepts are the same, the debugging tools work the same way.
+b014 p        L36    | You can prototype on your desktop, test on your phone, and be confident that behavior will be identical. You can use the same model file for desktop inference, server deployment, and mobile deployment. This flexibility is powerful—it means you can iterate quickly without worrying about platform-specific issues.
+b015 h3       L38    | The Tradeoff: Size and Optimization
+b016 p        L40    | This continuity comes with a tradeoff. PyTorch Mobile is larger than TensorFlow Lite. The runtime is several megabytes instead of hundreds of kilobytes. Models are stored in PyTorch’s format, which is less aggressively optimized than TensorFlow Lite’s FlatBuffers.
+b017 p        L42    | For many applications, this tradeoff is worth it. The development velocity and reduced debugging time outweigh the size cost. But for size-critical applications (apps with tight download size budgets, embedded systems with limited storage), TensorFlow Lite’s aggressive optimization might be necessary.
+b018 h2       L44    | Architecture: Desktop PyTorch, Optimized for Mobile
+b019 p        L46    | PyTorch Mobile isn’t a complete rewrite—it’s desktop PyTorch, carefully pruned and optimized for mobile constraints.
+b020 h3       L48    | Selective Build: Only What You Need
+b021 p        L50    | The key to PyTorch Mobile’s size management is selective builds. Desktop PyTorch includes hundreds of operations, support for training, automatic differentiation, and extensive debugging tools. PyTorch Mobile lets you build a custom runtime that includes only the operations your model actually uses.
+b022 p        L52    | When you prepare a model for mobile deployment, you analyze which operations it uses. Then you build a PyTorch Mobile runtime that includes only those operations. A model that uses 50 operations gets a runtime with 50 operations, not 500.
+b023 p        L54    | This selective build process can reduce the runtime from 50MB+ to 2-5MB, depending on your model’s complexity. It’s not as small as TensorFlow Lite, but it’s small enough for most mobile applications.
+b024 h3       L56    | TorchScript: The Deployment Format
+b025 p        L58    | PyTorch models are typically defined as Python classes with a `forward` method. This works great for training but doesn’t work for mobile deployment—you can’t run Python on iOS, and running Python on Android is problematic.
+b026 p        L60    | TorchScript solves this problem. It’s a subset of Python that can be compiled to a portable intermediate representation. You convert your PyTorch model to TorchScript, which produces a `.pt` or `.ptl` file that can be loaded and executed by the PyTorch Mobile runtime without Python.
+b027 p        L62    | There are two ways to create TorchScript:
+b028 p        L64    | **Tracing**: You run your model with example inputs, and PyTorch records the operations that execute. This produces a TorchScript model that replicates the traced execution path.
+b029 code python   L67    (6 lines, kept as is)
+b030 p        L75    | Tracing is simple and works for most models, but it has limitations. If your model has control flow (if statements, loops) that depends on input data, tracing only captures one execution path. The traced model might not handle different inputs correctly.
+b031 p        L77    | **Scripting**: You annotate your model with type hints, and PyTorch compiles it to TorchScript directly from the Python source code. This preserves control flow and handles dynamic behavior correctly.
+b032 code python   L80    (12 lines, kept as is)
+b033 p        L94    | Scripting is more powerful but requires type annotations and has some limitations on which Python features you can use.
+b034 p        L96    | For most models, tracing is sufficient. For models with complex control flow, scripting is necessary.
+b035 h3       L98    | Quantization: Catching Up to TensorFlow Lite
+b036 p        L100   | Historically, PyTorch’s quantization support lagged behind TensorFlow Lite. This has changed dramatically in recent years. PyTorch now has comprehensive quantization support that rivals TensorFlow Lite.
+b037 p        L102   | PyTorch supports:
+b038 p        L104   | **Dynamic Quantization**: Weights are quantized to int8, activations remain float32. Simple to apply, provides model size reduction and some speedup.
+b039 p        L106   | **Static Quantization**: Both weights and activations are int8. Requires calibration with representative data, provides maximum performance.
+b040 p        L108   | **Quantization-Aware Training (QAT)**: Simulates quantization during training, allowing the model to learn to be robust to quantization. Provides the best accuracy for quantized models.
+b041 p        L110   | The workflow is similar to TensorFlow Lite:
+b042 code python   L113   (15 lines, kept as is)
+b043 p        L130   | PyTorch’s quantization is powerful, but the tooling and documentation are less mature than TensorFlow Lite’s. You might need to experiment more to get good results.
+b044 h3       L132   | Mobile Optimization: Operator Fusion and Graph Optimization
+b045 p        L134   | Beyond quantization, PyTorch Mobile applies various optimizations to improve inference performance:
+b046 p        L136   | **Operator Fusion**: Combines multiple operations into single, optimized kernels. For example, convolution followed by batch normalization and ReLU can be fused into a single operation, reducing memory traffic and overhead.
+b047 p        L138   | **Constant Folding**: Evaluates operations with constant inputs at compile time, eliminating runtime computation.
+b048 p        L140   | **Dead Code Elimination**: Removes operations that don’t contribute to the final output.
+b049 p        L142   | **Memory Planning**: Analyzes the model graph to reuse memory for intermediate tensors, reducing peak memory usage.
+b050 p        L144   | These optimizations happen automatically when you prepare a model for mobile deployment. You don’t need to do anything special—just use the mobile optimization APIs.
+b051 h2       L146   | Integration with Vulkan Applications
+b052 p        L148   | Integrating PyTorch Mobile with Vulkan applications follows similar patterns to TensorFlow Lite, but with some PyTorch-specific considerations.
+b053 h3       L150   | The Basic Approach: Separate Contexts
+b054 p        L152   | Like TensorFlow Lite, the simplest integration treats PyTorch Mobile and Vulkan as separate systems:
+b055 li       L154   | Your Vulkan application renders frames and manages GPU resources
+b056 li       L155   | When inference is needed, copy data from GPU to CPU memory
+b057 li       L156   | Run PyTorch Mobile inference (which might use GPU internally)
+b058 li       L157   | Process results on CPU
+b059 li       L158   | Copy results back to GPU if needed
+b060 p        L160   | This approach is straightforward and works well for most applications. The overhead is acceptable if inference doesn’t happen every frame.
+b061 h3       L162   | GPU Acceleration: The Vulkan Backend
+b062 p        L164   | PyTorch Mobile supports GPU acceleration through multiple backends:
+b063 p        L166   | **Metal** (iOS): Uses Apple’s Metal API for GPU acceleration. This is the recommended approach on iOS, providing excellent performance on Apple GPUs.
+b064 p        L168   | **Vulkan** (Android): PyTorch Mobile has experimental Vulkan backend support for Android. This is particularly interesting for Vulkan-based applications because both your rendering and ML inference can use Vulkan.
+b065 p        L170   | **OpenGL ES** (Android): Fallback option for devices without Vulkan support.
+b066 p        L172   | The Vulkan backend is still experimental and has limitations. Not all operations are supported, and performance might not match the Metal backend on iOS or TensorFlow Lite’s GPU delegate on Android. But it’s improving rapidly, and for Vulkan-based applications, it offers the potential for tighter integration.
+b067 p        L174   | To use the Vulkan backend:
+b068 code cpp      L177   (12 lines, kept as is)
+b069 p        L191   | The key is the `.to(torch::kVulkan)` call, which moves the model and tensors to Vulkan-backed memory.
+b070 h3       L193   | Memory Sharing: Possible but Complex
+b071 p        L195   | Unlike TensorFlow Lite, PyTorch Mobile’s Vulkan backend is designed with the possibility of memory sharing in mind. In theory, you could share Vulkan memory between your rendering context and PyTorch Mobile’s inference context.
+b072 p        L197   | In practice, this is complex and not well-documented. The Vulkan backend is experimental, and the APIs for memory sharing aren’t stable. For production applications, the separate-contexts approach is more reliable.
+b073 p        L199   | If you need tight integration, consider:
+b074 p        L201   | **Custom Operators**: Implement critical operations as custom PyTorch operators that directly use your Vulkan context. This gives you full control but requires significant implementation effort.
+b075 p        L203   | **Hybrid Approach**: Use PyTorch Mobile for most operations, but implement performance-critical or tightly-integrated operations as custom Vulkan compute shaders. This balances convenience and performance.
+b076 h3       L205   | Cross-Platform Considerations
+b077 p        L207   | PyTorch Mobile’s cross-platform story is strong:
+b078 p        L209   | **iOS**: Excellent support. Use the Metal backend for GPU acceleration. The runtime integrates well with iOS apps, and the tooling is mature.
+b079 p        L211   | **Android**: Good support. Use the Vulkan or OpenGL ES backend for GPU acceleration. The runtime works well, though the Vulkan backend is still experimental.
+b080 p        L213   | **Desktop**: Full PyTorch works on desktop, so you can use the same model for desktop and mobile deployment. This is useful for testing and development.
+b081 p        L215   | The ability to use the same model across all platforms is a major advantage. You can develop on desktop, test on mobile, and deploy everywhere with confidence that behavior will be consistent.
+b082 h2       L217   | Practical Example: Real-Time Style Transfer
+b083 p        L219   | Let’s walk through a complete example: integrating PyTorch Mobile style transfer into a Vulkan-based mobile app.
+b084 h3       L221   | The Scenario
+b085 p        L223   | You’re building a mobile app that applies artistic style transfer to camera frames in real-time. Users see their camera feed transformed into the style of famous paintings. You need to process frames at 15+ FPS on mid-range devices.
+b086 h3       L225   | Model Selection and Training
+b087 p        L227   | You start with a fast style transfer model based on the Johnson et al. architecture. You train it in PyTorch on a desktop GPU:
+b088 code python   L230   (36 lines, kept as is)
+b089 p        L268   | After training, you convert to TorchScript for mobile deployment:
+b090 code python   L271   (9 lines, kept as is)
+b091 p        L282   | The `.ptl` format is optimized for mobile, with reduced file size and faster loading.
+b092 h3       L284   | Android Integration
+b093 p        L286   | In your Android app, you integrate PyTorch Mobile:
+b094 code java     L289   (17 lines, kept as is)
+b095 h3       L308   | Vulkan Integration
+b096 p        L310   | Your Vulkan rendering pipeline captures camera frames. To integrate style transfer:
+b097 li       L312   | **Capture Frame**: Vulkan renders the camera feed to a texture
+b098 li       L313   | **Read Back**: Copy the texture to a staging buffer using `vkCmdCopyImageToBuffer`
+b099 li       L314   | **Map Memory**: Map the staging buffer to CPU memory
+b100 li       L315   | **Preprocess**: Resize to 360×640, normalize to \[-1, 1\]
+b101 li       L316   | **Inference**: Run PyTorch Mobile inference on a background thread
+b102 li       L317   | **Display**: When inference completes, upload the styled image to a Vulkan texture and render it
+b103 p        L319   | The key is asynchronous execution. While the GPU renders the current frame, the CPU processes the previous frame’s style transfer. This maintains smooth frame rates.
+b104 h3       L321   | Performance Optimization
+b105 p        L323   | Initial testing shows 80ms inference time—12.5 FPS, not quite meeting the 15 FPS target. You optimize:
+b106 p        L325   | **Reduce Resolution**: Using 270×480 instead of 360×640 reduces inference to 45ms (22 FPS) with acceptable quality loss.
+b107 p        L327   | **Quantization**: Applying dynamic quantization reduces inference to 35ms (28 FPS) and model size from 6.5MB to 1.7MB.
+b108 p        L329   | **Operator Fusion**: The mobile optimizer already fuses operations, but you manually fuse batch normalization into convolutions during training, providing another 10% speedup (32ms, 31 FPS).
+b109 p        L331   | **GPU Acceleration**: Enabling the Vulkan backend (experimental) reduces inference to 25ms (40 FPS) on devices with good Vulkan support.
+b110 p        L333   | The final implementation runs smoothly at 30+ FPS on mid-range devices, providing real-time style transfer with minimal latency.
+b111 h2       L335   | Comparing PyTorch Mobile to Alternatives
+b112 p        L337   | How does PyTorch Mobile stack up against TensorFlow Lite and ONNX Runtime?
+b113 h3       L339   | PyTorch Mobile vs TensorFlow Lite
+b114 p        L341   | **Advantages of PyTorch Mobile**:
+b115 li       L343   | No conversion step—train and deploy in the same framework
+b116 li       L344   | Better support for dynamic models and control flow
+b117 li       L345   | Easier debugging—same tools work for training and inference
+b118 li       L346   | Strong iOS support with Metal backend
+b119 p        L348   | **Advantages of TensorFlow Lite**:
+b120 li       L350   | Smaller runtime size (300KB vs 2-5MB)
+b121 li       L351   | More mature quantization tooling
+b122 li       L352   | Better Android GPU support (GPU delegate is more stable than PyTorch’s Vulkan backend)
+b123 li       L353   | Larger ecosystem of pre-trained models
+b124 p        L355   | **When to choose PyTorch Mobile**: You’re already using PyTorch for training, you value development velocity over size optimization, or you need dynamic model behavior.
+b125 p        L357   | **When to choose TensorFlow Lite**: Size is critical, you need the most mature mobile ML solution, or you’re already in the TensorFlow ecosystem.
+b126 h3       L359   | PyTorch Mobile vs ONNX Runtime
+b127 p        L361   | **Advantages of PyTorch Mobile**:
+b128 li       L363   | Direct PyTorch deployment—no conversion
+b129 li       L364   | Better support for PyTorch-specific features
+b130 li       L365   | Simpler workflow for PyTorch users
+b131 p        L367   | **Advantages of ONNX Runtime**:
+b132 li       L369   | Framework-agnostic—works with models from any framework
+b133 li       L370   | Better desktop/server performance
+b134 li       L371   | More execution providers (WebGPU, DirectML, CUDA, etc.)
+b135 li       L372   | Smaller size for mobile deployment
+b136 p        L374   | **When to choose PyTorch Mobile**: You’re committed to PyTorch and want the simplest deployment path.
+b137 p        L376   | **When to choose ONNX Runtime**: You need cross-framework compatibility, you’re deploying on desktop/server, or you want maximum flexibility.
+b138 h3       L378   | The Hybrid Approach
+b139 p        L380   | Many applications use multiple runtimes:
+b140 li       L382   | PyTorch Mobile for models trained in PyTorch that need dynamic behavior
+b141 li       L383   | TensorFlow Lite for models where size is critical
+b142 li       L384   | ONNX Runtime for desktop deployment
+b143 li       L385   | Custom Vulkan shaders for performance-critical operations
+b144 p        L387   | This hybrid approach gives you the best of all worlds, at the cost of additional complexity.
+b145 h2       L389   | When PyTorch Mobile Makes Sense
+b146 p        L391   | PyTorch Mobile isn’t always the right choice. Here’s when it shines and when to consider alternatives.
+b147 h3       L393   | Ideal Use Cases
+b148 p        L395   | **PyTorch-First Development**: If your team uses PyTorch for training and you want to minimize friction in deployment, PyTorch Mobile is the natural choice.
+b149 p        L397   | **Dynamic Models**: Models with control flow, dynamic shapes, or complex logic that’s hard to convert to other formats benefit from PyTorch Mobile’s direct deployment.
+b150 p        L399   | **Rapid Iteration**: When you’re iterating quickly on model architecture and don’t want conversion issues to slow you down, PyTorch Mobile’s seamless workflow is valuable.
+b151 p        L401   | **Cross-Platform Deployment**: The same model works on iOS, Android, and desktop, simplifying multi-platform development.
+b152 p        L403   | **Research to Production**: When you want to quickly move from research prototypes to production deployment without reimplementing in a different framework.
+b153 h3       L405   | When to Consider Alternatives
+b154 p        L407   | **Size-Critical Applications**: If every megabyte of app size matters, TensorFlow Lite’s smaller runtime is a better choice.
+b155 p        L409   | **Maximum Performance on Android**: TensorFlow Lite’s GPU delegate is more mature and often faster than PyTorch Mobile’s Vulkan backend on Android.
+b156 p        L411   | **TensorFlow Ecosystem**: If you’re already using TensorFlow, TensorFlow Lite is the natural choice.
+b157 p        L413   | **Framework-Agnostic Deployment**: If you need to deploy models from multiple frameworks, ONNX Runtime provides better cross-framework support.
+b158 p        L415   | **Embedded Systems**: For very resource-constrained embedded systems, TensorFlow Lite’s aggressive optimization might be necessary.
+b159 h2       L417   | Summary
+b160 p        L419   | PyTorch Mobile brings PyTorch to mobile and embedded devices, maintaining the same framework from training to deployment. This continuity eliminates conversion issues and provides a seamless developer experience, at the cost of larger runtime size compared to TensorFlow Lite.
+b161 p        L421   | The architecture is desktop PyTorch, optimized for mobile through selective builds, TorchScript compilation, quantization, and operator fusion. The result is a runtime that’s 2-5MB (larger than TensorFlow Lite but acceptable for most apps) with performance that’s competitive for many use cases.
+b162 p        L423   | Integration with Vulkan applications follows similar patterns to TensorFlow Lite, with the added benefit of experimental Vulkan backend support that could enable tighter integration in the future. The cross-platform story is strong, with excellent iOS support via Metal and good Android support via Vulkan or OpenGL ES.
+b163 p        L425   | PyTorch Mobile excels when you’re already using PyTorch, need dynamic model behavior, or value development velocity over size optimization. For size-critical applications or maximum Android performance, TensorFlow Lite might be a better choice.
+b164 p        L427   | [Previous: TensorFlow Lite](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/03_tensorflow_lite.html) \| [Next: DirectML](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/05_directml.html)

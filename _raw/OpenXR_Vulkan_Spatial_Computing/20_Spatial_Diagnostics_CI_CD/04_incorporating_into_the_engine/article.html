@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating Spatial Diagnostics into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating Spatial Diagnostics into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_adding_diagnostic_labels">Adding Diagnostic Labels</a></li><li data-level="1"><a href="#_enabling_automated_cicd_headless_mode">Enabling Automated CI/CD Headless Mode</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Integrating <strong>Spatial Diagnostics &amp; CI/CD</strong> allows our <code>simple_game_engine</code> to maintain absolute stability through automated testing and deep-dive resource inspection. We achieve this by adding telemetry hooks to our <code>Renderer</code> and configuring a "Headless" mode in <code>engine.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_adding_diagnostic_labels"><a class="anchor" href="#_adding_diagnostic_labels"></a>Adding Diagnostic Labels</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_core.cpp</code>, we extend our resource creation logic to include OpenXR and Vulkan debug labels. This ensures that when we capture a frame in RenderDoc, we can see exactly what each resource represents.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::setupSpatialResourceLabels</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrInstance&amp; xrInstance)</span> </span>{
+    <span class="hljs-keyword">if</span> (!xrMode || !hasDebugUtilsSupport) <span class="hljs-keyword">return</span>;
+
+    <span class="hljs-comment">// 1. Tag the spatial swapchain for RenderDoc identification</span>
+    XrDebugUtilsObjectNameInfoEXT nameInfo{
+        .type = XR_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+        .objectType = XR_OBJECT_TYPE_SWAPCHAIN,
+        .objectHandle = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">uint64_t</span>&gt;(spatialSwapchain),
+        .objectName = <span class="hljs-string">"Spatial Swapchain"</span>
+    };
+
+    xrSetDebugUtilsObjectNameEXT(xrInstance, &amp;nameInfo);
+
+    <span class="hljs-comment">// 2. Add a diagnostic hook to our main command buffer</span>
+    <span class="hljs-comment">// This allows us to track the frame's progress in a GPU capture</span>
+    vk::DebugUtilsLabelEXT frameLabel{ .pLabelName = <span class="hljs-string">"Spatial Frame Rendering"</span> };
+    commandBuffer.beginDebugUtilsLabelEXT(frameLabel);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enabling_automated_cicd_headless_mode"><a class="anchor" href="#_enabling_automated_cicd_headless_mode"></a>Enabling Automated CI/CD Headless Mode</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For automated testing, we configure our engine to run in a "Headless" mode within <code>engine.cpp</code>. In this state, we swap the real OpenXR runtime for a simulator and save screenshots for AI vision analysis.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::runSpatialCITest</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> totalFrames)</span> </span>{
+    <span class="hljs-comment">// 1. Configure the XR Context for the Headless Simulator</span>
+    xrContext.enableSimulatorMode(<span class="hljs-string">"Baseline_Tests.json"</span>);
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; totalFrames; ++i) {
+        <span class="hljs-comment">// 2. Perform the standard update and render</span>
+        update(fixedTimeStep);
+        render();
+
+        <span class="hljs-comment">// 3. Capture every 100th frame for AI-driven visual validation</span>
+        <span class="hljs-keyword">if</span> (i % <span class="hljs-number">100</span> == <span class="hljs-number">0</span>) {
+            renderer-&gt;captureFrameToDisk(<span class="hljs-string">"CI_Spatial_Capture_"</span> + <span class="hljs-built_in">std</span>::to_string(i) + <span class="hljs-string">".png"</span>);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By building diagnostic hooks and automated testing directly into the engine, we ensure that new spatial features (like <strong>LightField</strong> synthesis or <strong>Late Latching</strong>) don’t introduce visual regressions or performance regressions. The <code>simple_game_engine</code> utilizes these telemetry points in its internal <strong>Watchdog</strong> system, alerting developers if the <strong>Motion-to-Photon</strong> gap exceeds the target threshold.</p>
+</div>
+<div class="paragraph">
+<p>This "Spatial-First" CI/CD approach is what allows professional teams to maintain high-fidelity experiences across varied hardware targets while keeping the codebase stable and reliable.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_automated_qa.html" class="xref page">Previous</a> | <a href="../conclusion.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

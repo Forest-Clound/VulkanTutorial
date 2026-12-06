@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A Practical Sample: Vulkan Rendering Powered by OpenCL :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">A Practical Sample: Vulkan Rendering Powered by OpenCL</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_two_backends">The Two Backends</a></li><li data-level="1"><a href="#_the_kernel_as_a_vulkan_shader_zero_copy">The Kernel as a Vulkan Shader (zero-copy)</a></li><li data-level="1"><a href="#_the_clvk_runtime_path">The clvk Runtime Path</a></li><li data-level="1"><a href="#_the_portable_kernel">The Portable Kernel</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The previous sections introduced the two tools in the OpenCL-on-Vulkan toolchain:
+<code>clspv</code> (Ahead-of-Time compilation) and <code>clvk</code> (runtime layering). This section
+ties them together with a real-time, interactive sample.</p>
+</div>
+<div class="paragraph">
+<p>It is important to get the framing right. This is <strong>not</strong> "an OpenCL program that
+happens to run on Vulkan". It is the opposite: a normal <strong>Vulkan application</strong> —
+window, swapchain, present loop, free-fly camera — that <strong>draws its scene with an
+OpenCL kernel</strong>. In the default mode the kernel is compiled by <code>clspv</code> and runs as
+the Vulkan engine’s own compute shader, writing the presented buffer directly with
+no copy. That is the real value of the layered ecosystem: a Vulkan engine can tap
+into the huge body of existing OpenCL kernels and run them as first-class shaders.</p>
+</div>
+<div class="paragraph">
+<p>The complete sources live in <code>attachments/compute</code>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>05_opencl_on_vulkan.cl</code> — the OpenCL C kernel (a raymarched <strong>instanced forest</strong>)</p>
+</li>
+<li>
+<p><code>05_opencl_on_vulkan.cpp</code> — the windowed Vulkan host application</p>
+</li>
+<li>
+<p><code>CMakeLists.txt</code> — wires up the optional <code>clspv</code> and OpenCL detection</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The scene is a small lesson in instancing: a <strong>single</strong> tree distance field is
+repeated across an infinite grid (<code>round(p.xz / cell)</code>), and a per-cell hash gives
+every instance its own height, canopy size, colour, and the occasional clearing.
+You fly through it in real time with <code>WASD</code>/<code>EQ</code> and mouse-drag to look around.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_two_backends"><a class="anchor" href="#_the_two_backends"></a>The Two Backends</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The application can drive the kernel through either backend, chosen at startup
+(override with <code>--backend=aot</code> or <code>--backend=clvk</code>):</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Backend</th>
+<th class="tableblock halign-left valign-top">How the OpenCL kernel reaches the screen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>clspv AOT</strong> (default, zero-copy)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The OpenCL C kernel is compiled by <code>clspv</code> to <code>forest.spv</code> at build time and run
+as the Vulkan engine’s <strong>own</strong> compute shader. It writes straight into the Vulkan
+storage buffer that is presented — the OpenCL kernel is literally "just another
+shader" in the Vulkan pipeline, with no copies and no second API at run time.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>clvk runtime</strong> (<code>--backend=clvk</code>)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The same <code>.cl</code> is compiled and executed at run time by <code>clvk</code> (OpenCL 3.0 layered
+on Vulkan). <code>clvk</code> does not implement <code>cl_khr_external_memory</code>, so its result is
+bridged into the Vulkan buffer with a per-frame <code>clEnqueueReadBuffer</code>. It showcases
+the runtime layering tool at the cost of one copy per frame.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_kernel_as_a_vulkan_shader_zero_copy"><a class="anchor" href="#_the_kernel_as_a_vulkan_shader_zero_copy"></a>The Kernel as a Vulkan Shader (zero-copy)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The default path is the cleanest demonstration of "Vulkan using OpenCL". Because
+<code>clspv</code> turns the OpenCL C kernel into ordinary Vulkan SPIR-V, the Vulkan app
+loads it like any compute shader and points it at the buffer it is about to
+present — the kernel writes the final pixels directly into Vulkan-owned memory:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// forest.spv was produced from 05_opencl_on_vulkan.cl by clspv at build time.</span>
+vk::PipelineShaderStageCreateInfo stage{
+    .stage  = vk::ShaderStageFlagBits::eCompute,
+    .<span class="hljs-keyword">module</span> = *shaderModule,
+    .pName  = <span class="hljs-string">"render"</span>};               <span class="hljs-comment">// clspv names the entry point after the kernel</span>
+<span class="hljs-comment">// binding 0 = Params, binding 1 = the storage buffer that present() copies to screen</span>
+cb.dispatch((W + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>, (H + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>, <span class="hljs-number">1</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There is no interop layer, no FD export, no second device: the OpenCL kernel runs
+inside the same Vulkan command buffer flow as the rest of the engine.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_clvk_runtime_path"><a class="anchor" href="#_the_clvk_runtime_path"></a>The clvk Runtime Path</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Why not share the buffer zero-copy with <code>clvk</code> too? Because mainline <code>clvk</code> does
+not expose <code>cl_khr_external_memory</code>, so there is no way to import a <code>VkBuffer</code> into
+its OpenCL context. The runtime path therefore computes into an ordinary OpenCL
+buffer and reads it back into the Vulkan-visible memory each frame:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">clEnqueueNDRangeKernel(<span class="hljs-built_in">queue</span>, kernel, <span class="hljs-number">2</span>, <span class="hljs-literal">nullptr</span>, global, local, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+clEnqueueReadBuffer(<span class="hljs-built_in">queue</span>, outMem, CL_TRUE, <span class="hljs-number">0</span>, bytes, hostMappedVkBuffer, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+<span class="hljs-comment">// ... vkCmdCopyBufferToImage(vkBuffer -&gt; intermediate) ; blit -&gt; swapchain ; present</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is the state of the tooling today: <code>clspv</code> gives you true zero-copy
+integration, while <code>clvk</code> gives you runtime compilation of unmodified OpenCL host
+code at the cost of a bridge copy.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_portable_kernel"><a class="anchor" href="#_the_portable_kernel"></a>The Portable Kernel</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The kernel still follows the portability rules from the previous sections so its
+descriptor mapping is deterministic and it runs unchanged on both backends:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c hljs cpp" data-lang="c" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">typedef</span> <span class="hljs-class"><span class="hljs-keyword">struct</span> {</span>
+    <span class="hljs-keyword">int</span>   width, height;
+    <span class="hljs-keyword">float</span> camX, camY, camZ;     <span class="hljs-comment">// free-fly camera position</span>
+    <span class="hljs-keyword">float</span> camYaw, camPitch, fog;
+} Params;
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> MAX_STEPS 128           <span class="hljs-comment">// compile-time constant — see the note below</span></span>
+
+__attribute__((reqd_work_group_size(<span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">1</span>)))
+<span class="hljs-function">__kernel <span class="hljs-keyword">void</span> <span class="hljs-title">render</span><span class="hljs-params">(__global <span class="hljs-keyword">const</span> Params* P, __global uint* outRGBA)</span> </span>{
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> x = get_global_id(<span class="hljs-number">0</span>), y = get_global_id(<span class="hljs-number">1</span>);
+    <span class="hljs-keyword">if</span> (x &gt;= P-&gt;width || y &gt;= P-&gt;height) <span class="hljs-keyword">return</span>;     <span class="hljs-comment">// guard the rounded-up global size</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; MAX_STEPS; ++i) { <span class="hljs-comment">/* raymarch the instanced-forest SDF */</span> }
+    <span class="hljs-comment">// ... shade, then:</span>
+    outRGBA[y * P-&gt;width + x] = r | (g &lt;&lt; <span class="hljs-number">8</span>) | (b &lt;&lt; <span class="hljs-number">16</span>) | (<span class="hljs-number">0xFF</span>u &lt;&lt; <span class="hljs-number">24</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>The raymarch step count is a <strong>compile-time constant</strong>, not a kernel parameter.
+<code>clspv</code> miscompiles a raymarch loop whose bound is loaded from a storage buffer —
+its structured-control-flow pass cannot prove the loop terminates, and the
+resulting shader hangs the GPU. A native OpenCL driver compiles the same dynamic
+bound fine, so this is a portability gotcha worth knowing: keep loop bounds
+constant in kernels you intend to run through <code>clspv</code>/<code>clvk</code>.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Only buffer arguments</strong> → <code>clspv</code> maps the two <code>__global</code> pointers to a
+predictable layout (<code>set=0,binding=0</code> = Params, <code>set=0,binding=1</code> = output),
+which the AOT path’s hand-built <code>VkDescriptorSetLayout</code> matches exactly.</p>
+</li>
+<li>
+<p><strong>A <code>uint</code> output</strong> (packed RGBA8) keeps everything to 32-bit storage access,
+so no special 8-bit-storage Vulkan feature is needed.</p>
+</li>
+<li>
+<p><strong>A pinned work-group size</strong> plus host round-up keeps the NDRange uniform.</p>
+</li>
+<li>
+<p><strong>No cross-invocation state</strong> — each invocation raymarches one pixel — so the
+same kernel runs unchanged on both backends (any difference between them is
+just float rounding between two different GPUs).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Fly through the forest with <code>WASD</code> (move), <code>E</code>/<code>Q</code> (up/down), mouse-drag (look),
+<code>Shift</code> (boost), <code>R</code> (reset), <code>ESC</code> (quit). With the default backend every pixel
+you see was produced by an OpenCL kernel running as the Vulkan engine’s own
+compute shader — no copies, no second API.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_clvk_and_layering.html" class="xref page">Previous: clvk and Layering</a> | <a href="07_clspv_for_production.html" class="xref page">Next: Developing with clspv</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

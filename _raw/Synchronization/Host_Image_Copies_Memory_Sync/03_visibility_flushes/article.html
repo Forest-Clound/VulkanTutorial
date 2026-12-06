@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Visibility & Flushes: Mastering Coherency :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Visibility &amp; Flushes: Mastering Coherency</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_understanding_host_device_synchronization">Understanding Host-Device Synchronization</a></li><li data-level="1"><a href="#_the_host_to_device_dependency">The Host-to-Device Dependency</a></li><li data-level="1"><a href="#_the_device_to_host_dependency">The Device-to-Host Dependency</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_understanding_host_device_synchronization"><a class="anchor" href="#_understanding_host_device_synchronization"></a>Understanding Host-Device Synchronization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you use <strong>Host Image Copies</strong>, you are essentially performing a direct memory copy between the CPU and GPU. This is highly efficient, but it introduces a new kind of synchronization challenge. We must ensure that the data we write on the host (CPU) is <strong>visible</strong> to the GPU before it starts using it, and that any previous GPU work is <strong>available</strong> before we start our host copy.</p>
+</div>
+<div class="paragraph">
+<p>In the world of <strong>Synchronization 2</strong>, we use <code>vk::MemoryBarrier2</code> to express this. We are no longer syncing two different GPU stages; we are syncing the host and the device.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_host_to_device_dependency"><a class="anchor" href="#_the_host_to_device_dependency"></a>The Host-to-Device Dependency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most common case is a <strong>Host-to-Device</strong> dependency. You write some data on the CPU and then want the GPU to read it in a shader. To do this, you use a barrier with <code>srcStageMask = vk::PipelineStageFlagBits2::eHost</code> and <code>dstStageMask</code> set to the shader stage where the image will be read.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> hostToDeviceBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eHost,
+    .srcAccessMask = vk::AccessFlagBits2::eHostWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eGeneral,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .image = gpuImage.image(),
+    .subresourceRange = subresourceRange
+};
+
+commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;hostToDeviceBarrier});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>eHost</code> stage mask is a special flag that tells the GPU: "This data was updated on the CPU. Please ensure that all CPU writes are visible before the fragment shader starts its read."</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_device_to_host_dependency"><a class="anchor" href="#_the_device_to_host_dependency"></a>The Device-to-Host Dependency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The inverse case is a <strong>Device-to-Host</strong> dependency—for example, when you take a screenshot. You must ensure that the GPU has finished its rendering before the CPU starts the host copy. To do this, you record a barrier with the appropriate GPU stages as the source and <code>eHost</code> as the destination.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">auto</span> deviceToHostBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+    .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+    .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .newLayout = vk::ImageLayout::eGeneral,
+    .image = gpuImage.image(),
+    .subresourceRange = subresourceRange
+};
+
+commandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;deviceToHostBarrier});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In addition to the barrier, you must also use a <strong>Fence</strong> or a <strong>Timeline Semaphore</strong> on the CPU side to ensure that the command buffer containing the barrier has actually finished executing on the GPU before you attempt to call <code>device.copyImageToMemoryEXT</code>.</p>
+</div>
+<div class="paragraph">
+<p>By mastering these host-device handshakes, you can build a renderer that is both extremely fast and perfectly robust, giving you a powerful new tool for managing your engine’s memory. In the final chapters of this series, we’ll see how to debug and optimize these complex synchronization patterns using the latest Vulkan tools.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_cpu_to_image_access.html" class="xref page">Direct CPU-to-Image Access</a> | Next: <a href="../Synchronization_Validation/01_introduction.html" class="xref page">Debugging with Synchronization Validation</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

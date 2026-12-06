@@ -1,0 +1,52 @@
+# Synchronization/Async_Compute_Overlap/04_bubble_problem 译文 1/1（b001–b017）
+
+@@ b001
+气泡问题：发现并修复停顿
+
+@@ b002
+识别气泡
+
+@@ b003
+GPU 时间线上的“气泡”是一段某些单元处于闲置状态的时间，原因是它们还在等待某个依赖得到满足。仅靠阅读代码很难发现它们。你可能**以为**自己已经启用了重叠，但如果你的阶段掩码太宽泛，GPU 可能仍然在停顿。
+
+@@ b004
+为了找出这些气泡，我们使用硬件性能分析器，比如 **NVIDIA Nsight Graphics**、**AMD Radeon GPU Profiler**，或者 **LunarG 同步验证**层。在性能分析器里，气泡看起来像时间线上的一段空隙：Graphics 或 Compute 那一行空着，而另一行正忙着。
+
+@@ b005
+简化的 Vulkan 管线示意图，用于说明气泡可能出现的位置
+
+@@ b006
+气泡的常见成因
+
+@@ b007
+**过于保守的阶段掩码**：如果每个屏障都用 `vk::PipelineStageFlagBits2::eAllCommands`，GPU 就会刷新所有内容并等待它空闲下来，然后才开始下一个任务。这是气泡最常见的成因。请始终使用尽可能具体的阶段掩码。
+
+@@ b008
+**顺序提交**：即使你有两个队列，如果你的 CPU 代码要先等一个队列完成再向另一个提交，那你也已经在 CPU 侧制造了一个气泡。请在合适的地方使用“先等待后发出信号（wait-before-signal）”模式和多个提交线程。
+
+@@ b009
+**依赖链**：一长串小的依赖，有时比一个稍微宽泛一点的屏障代价更高。如果你有五个计算通道彼此都在等待，那么每一个都会引入一次小小的停顿。有时候把它们合并成一次计算提交反而更好。
+
+@@ b010
+修复停顿
+
+@@ b011
+找到气泡之后，修复方法通常是细化你的 `vk::DependencyInfo`。
+
+@@ b012
+**细化阶段掩码**：看看能否把 `srcStageMask` 在管线中往后挪，或者把 `dstStageMask` 往前挪。例如，你的计算工作能否在 `eVertexShader` 一完成就开始，而不是去等 `eFragmentShader`？
+
+@@ b013
+**明智地使用内存屏障**：有时候，如果一个全局内存屏障能让更多工作更早开始，那它就比几个图像屏障更好。
+
+@@ b014
+**提高并发度**：如果你的性能分析器显示计算单元没有被充分利用，能否把更多工作（比如遮挡剔除）从图形挪到计算？
+
+@@ b015
+通过系统地找出并消除这些气泡，你的渲染器就从“能用”升级成了真正的专业级。在下一章中，我们将看到这些原则如何应用在现代游戏里最常见的后台任务之一上：资产流送。
+
+@@ b016
+导航
+
+@@ b017
+上一页：[异步后处理](https://docs.vulkan.org/tutorial/latest/Synchronization/Async_Compute_Overlap/03_async_post_processing.html) \| 下一页：[传输队列与资产流送同步](https://docs.vulkan.org/tutorial/latest/Synchronization/Transfer_Queues_Streaming/01_introduction.html)

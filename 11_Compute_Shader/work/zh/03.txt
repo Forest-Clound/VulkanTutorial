@@ -1,0 +1,106 @@
+# 11_Compute_Shader 译文 3/3（b129–b171）
+
+@@ b129
+另一方面，图形提交需要等待计算工作完成，以免在计算缓冲区还在更新顶点时就开始获取顶点。所以我们等待当前帧的 `computeFinishedSemaphores`，并让图形提交在 `vk::PipelineStageFlagBits::eVertexInput` 阶段等待——顶点就是在这个阶段被消费的。
+
+@@ b130
+但它还需要等待呈现，这样在图像被呈现之前，片元着色器不会输出到颜色附件。所以我们还在 `vk::PipelineStageFlagBits::eColorAttachmentOutput` 阶段等待当前帧的 `imageAvailableSemaphores`。
+
+@@ b131
+时间线信号量：一种改进的同步机制
+
+@@ b132
+上面描述的同步方法用的是二值信号量，它只有已发出信号/未发出信号两种简单状态。虽然这在许多场景下都很好用，但 Vulkan 还提供了一种更强大的同步原语：时间线信号量。
+
+@@ b133
+时间线信号量最初以扩展的形式引入，后来在 Vulkan 1.2 中被提升为核心功能。与二值信号量不同，时间线信号量有一个 64 位无符号整数的计数值，可以等待它到达特定值，也可以把它通知到特定值。相比二值信号量，这带来了几项优势：
+
+@@ b134
+**可复用性**：单个时间线信号量可以用于多个同步点，减少所需的信号量数量。
+
+@@ b135
+**主机同步**：时间线信号量可以从主机（CPU）一侧通知和等待，不必向队列提交命令。
+
+@@ b136
+**乱序通知**：可以把时间线信号量通知到一个高于当前正在等待值的数值，从而实现更灵活的同步模式。
+
+@@ b137
+**多个挂起的通知**：二值信号量一次只能有一个挂起的通知，时间线信号量则可以同时有多个挂起的通知。
+
+@@ b138
+我们来看看如何修改粒子系统示例，用时间线信号量替代二值信号量：
+
+@@ b139
+首先，创建逻辑设备时需要启用时间线信号量特性：
+
+@@ b141
+我们不再创建多个二值信号量，而是只创建一个时间线信号量：
+
+@@ b143
+在绘制帧函数中，我们使用递增的时间线值来协调计算与图形之间的工作：
+
+@@ b145
+对于计算提交，我们使用时间线信号量提交信息结构体：
+
+@@ b147
+同样，对于图形提交：
+
+@@ b149
+在呈现之前，我们等待图形工作完成：
+
+@@ b151
+与二值信号量的实现相比，这种时间线信号量的做法有几项好处：
+
+@@ b152
+**简化资源管理**：我们只需要一个信号量，而不是每个在途帧都要配多个信号量。
+
+@@ b153
+**更明确的同步**：时间线值清楚地表明了哪些操作相互依赖。
+
+@@ b154
+**更少的开销**：同步对象更少，管理它们的开销也就更小。
+
+@@ b155
+**更灵活的同步模式**：时间线信号量能够实现一些用二值信号量很难做到的更复杂的同步场景。
+
+@@ b156
+在存在多个相互依赖操作的场景中，时间线信号量特别有用，比如我们这种先计算后图形的工作流，或者需要在主机和设备之间同步的时候。它们提供了更强大、更灵活的同步机制，既能简化代码，又能支持更复杂的同步模式。
+
+@@ b157
+绘制粒子系统
+
+@@ b158
+前面我们学到过，Vulkan 中的缓冲区可以有多种用途，所以我们创建包含粒子的着色器存储缓冲区时，同时带上了着色器存储缓冲区标志位和顶点缓冲区标志位。这意味着我们可以像前几章使用“纯”顶点缓冲区那样，直接用着色器存储缓冲区来绘制。
+
+@@ b159
+我们首先设置顶点输入状态，使其与粒子结构体相匹配：
+
+@@ b161
+注意，我们没有把 `velocity` 加进顶点属性，因为它只被计算着色器使用。
+
+@@ b162
+然后我们像使用任何顶点缓冲区那样，绑定它并绘制：
+
+@@ b164
+总结
+
+@@ b165
+在本章中，我们学习了如何用计算着色器把工作从 CPU 卸载到 GPU。没有计算着色器，现代游戏和应用中的许多效果要么无法实现，要么会慢上许多。而且计算的用例比图形还要多，本章只是让你对可能做到的事情窥见一斑。既然你已经知道怎么使用计算着色器了，不妨再了解一些高级的计算主题，比如：
+
+@@ b166
+共享内存
+
+@@ b167
+[异步计算](https://github.com/KhronosGroup/Vulkan-Samples/tree/master/samples/performance/async_compute)
+
+@@ b168
+原子操作
+
+@@ b169
+[子组](https://www.khronos.org/blog/vulkan-subgroup-tutorial)
+
+@@ b170
+你可以在 [Khronos 官方 Vulkan Samples 仓库](https://github.com/KhronosGroup/Vulkan-Samples/tree/master/samples/api)中找到一些高级的计算示例。
+
+@@ b171
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/31_compute_shader.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.frag) / [GLSL 计算着色器](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.comp)

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zero-Copy Hand-off for Sensor Data :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Zero-Copy Hand-off for Sensor Data</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_direct_memory_access_dma">The Concept: Direct Memory Access (DMA)</a></li><li data-level="1"><a href="#_implementation_piping_data_to_compute">Implementation: Piping Data to Compute</a></li><li data-level="1"><a href="#_why_zero_copy_is_critical_for_mr">Why Zero-Copy is Critical for MR</a></li><li data-level="1"><a href="#_advanced_sensor_denoising_and_high_frequency_injection">Advanced: Sensor Denoising and High-Frequency Injection</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Real-time scene understanding requires moving sensor data (like depth maps or camera feeds) directly to the GPU without CPU intervention to minimize latency.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Importing runtime-allocated sensor buffers using Vulkan’s external memory extensions is a standard way to achieve high-performance Mixed Reality. You must use these extensions to enable direct memory access (DMA) between the headset’s sensors and your compute shaders.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_direct_memory_access_dma"><a class="anchor" href="#_the_concept_direct_memory_access_dma"></a>The Concept: Direct Memory Access (DMA)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a zero-copy hand-off, the OpenXR runtime captures sensor data directly into a GPU buffer that our Vulkan engine can see, bypassing the host processor entirely via <strong>DMA</strong> (Direct Memory Access).</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>VRAM Allocation</strong>: The runtime or OS driver allocates VRAM for the sensor data.</p>
+</li>
+<li>
+<p><strong>External Memory Handle</strong>: OpenXR provides a handle to this memory (e.g., via <code>VK_KHR_external_memory</code>).</p>
+</li>
+<li>
+<p><strong>Engine Import</strong>: Our engine imports this handle, wrapping it in a <code>vk::raii::DeviceMemory</code> object.</p>
+</li>
+<li>
+<p><strong>Compute Access</strong>: Our compute shaders process this raw data in-place.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_piping_data_to_compute"><a class="anchor" href="#_implementation_piping_data_to_compute"></a>Implementation: Piping Data to Compute</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By bypassing the CPU, sensor data moves at the speed of the GPU’s internal bus, keeping <strong>Motion-to-Photon Latency</strong> below the threshold of human perception. we use designated initializers to configure the memory allocation and import:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Importing external sensor memory using designated initializers</span>
+vk::ImportMemoryBufferInfoKHR importInfo{
+    .handleType = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd, <span class="hljs-comment">// OpaqueFd for Linux/Android</span>
+    .handle = sensorMemoryHandle
+};
+
+vk::MemoryAllocateInfo allocInfo{
+    .pNext = &amp;importInfo,
+    .allocationSize = sensorDataSize,
+    .memoryTypeIndex = findSensorCompatibleMemoryType()
+};
+
+<span class="hljs-comment">// RAII handle automatically manages the lifetime of the imported memory</span>
+vk::<span class="hljs-function">raii::DeviceMemory <span class="hljs-title">importedMemory</span><span class="hljs-params">(device, allocInfo)</span></span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The runtime coordinates the DMA transfer and may "alias" physical memory so both the tracking service and your engine can see the same frame simultaneously without duplication.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_zero_copy_is_critical_for_mr"><a class="anchor" href="#_why_zero_copy_is_critical_for_mr"></a>Why Zero-Copy is Critical for MR</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Mixed Reality (MR), users view the real world through <strong>Passthrough</strong>. Even a 20ms delay creates a nauseating disconnect. Zero-copy hand-offs ensure that sensor data arrives with minimum latency, maintaining the illusion that virtual and physical worlds occupy the same space.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_sensor_denoising_and_high_frequency_injection"><a class="anchor" href="#_advanced_sensor_denoising_and_high_frequency_injection"></a>Advanced: Sensor Denoising and High-Frequency Injection</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allow us to refine sensor data beyond standard streams:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>On-the-Fly Processing</strong>: Using Vulkan’s <strong>Hardware Accelerators</strong>, you can run specialized denoising or depth-completion shaders on raw sensor data, providing a cleaner "Digital Twin" than the raw OpenXR stream.</p>
+</li>
+<li>
+<p><strong>High-Frequency Injection</strong>: You can use Vulkan’s <strong>Asynchronous Transfer Queues</strong> to interpolate sensor data in parallel with your 90Hz rendering loop, ensuring virtual occluders stay perfectly aligned even if sensors report at a lower frequency (e.g., 30Hz).</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on external memory and zero-copy transfers, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#external-memory">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_environmental_ingestion.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Synchronization 2 Advantage :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Synchronization 2 Advantage</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_fragmented_past_why_legacy_was_hard">The Fragmented Past: Why Legacy Was Hard</a></li><li data-level="1"><a href="#_the_chain_of_intent_unification_with_vkdependencyinfo">The "Chain of Intent": Unification with vk::DependencyInfo</a></li><li data-level="1"><a href="#_granular_control_with_64_bit_masks">Granular Control with 64-bit Masks</a><ul><li data-level="2"><a href="#_the_power_of_none">The Power of "None"</a></li></ul></li><li data-level="1"><a href="#_sync_2_as_a_mental_model">Sync 2 as a Mental Model</a></li><li data-level="1"><a href="#_putting_it_together_in_the_engine">Putting it Together in the Engine</a></li><li data-level="1"><a href="#_implementation_modernizing_simple_engine">Implementation: Modernizing Simple Engine</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the early days of Vulkan 1.0, defining dependencies was a fragmented and often frustrating process. You had to juggle multiple structures like <code>VkMemoryBarrier</code>, <code>VkBufferMemoryBarrier</code>, and <code>VkImageMemoryBarrier</code>. These structures weren’t just numerous; they were also functionally separate, which meant the logic of your synchronization was spread across several different parts of your code.</p>
+</div>
+<div class="paragraph">
+<p><strong>Synchronization 2</strong> (VK_KHR_synchronization2), which is now core in Vulkan 1.3, fundamentally changes this. It unifies these disparate barriers into a single, cohesive structure: <code>vk::DependencyInfo</code>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_fragmented_past_why_legacy_was_hard"><a class="anchor" href="#_the_fragmented_past_why_legacy_was_hard"></a>The Fragmented Past: Why Legacy Was Hard</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To appreciate the advantage of Synchronization 2, we have to look at what we’re leaving behind. In the legacy Vulkan 1.0 API, a pipeline barrier was a single function call that took three separate arrays of barriers: global, buffer, and image.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Legacy Vulkan 1.0 (Still works, but we don't like it)</span>
+vkCmdPipelineBarrier(
+    commandBuffer,
+    srcStageMask,  <span class="hljs-comment">// Global stage mask for ALL barriers</span>
+    dstStageMask,  <span class="hljs-comment">// Global stage mask for ALL barriers</span>
+    dependencyFlags,
+    memoryBarrierCount, pMemoryBarriers,
+    bufferMemoryBarrierCount, pBufferMemoryBarriers,
+    imageMemoryBarrierCount, pImageMemoryBarriers
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Notice the problem? The <code>srcStageMask</code> and <code>dstStageMask</code> were passed as arguments to the <strong>function</strong>, not as part of the individual barrier structures. This meant that if you had two different image transitions in the same call—say, one from <code>Transfer</code> to <code>Fragment Shader</code> and another from <code>Compute</code> to <code>Vertex Shader</code>—you had to combine all those stages into a single, broad mask.</p>
+</div>
+<div class="paragraph">
+<p>This led to "over-synchronization." By merging the stages at the function level, you were inadvertently telling the GPU to wait for <strong>all</strong> the source stages to finish before <strong>any</strong> of the destination stages could start. You were creating a bottleneck where one didn’t need to exist.</p>
+</div>
+<div class="imageblock text-center">
+<div class="content">
+<img src="../../_images/images/sync2_problem_over_sync.svg" alt="Legacy Synchronization Log Jam" width="600">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_chain_of_intent_unification_with_vkdependencyinfo"><a class="anchor" href="#_the_chain_of_intent_unification_with_vkdependencyinfo"></a>The "Chain of Intent": Unification with vk::DependencyInfo</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Synchronization 2 solves this by moving the stage masks into the barrier structures themselves. In our engine, we use <code>vk::DependencyInfo</code>, which acts as a container for all our synchronization needs.</p>
+</div>
+<div class="paragraph">
+<p>When we unify synchronization, we aren’t just cleaning up the syntax. We are grouping the entire "intent" of the dependency in one place. With <code>vk::DependencyInfo</code>, each individual <code>vk::ImageMemoryBarrier2</code> or <code>vk::BufferMemoryBarrier2</code> contains its own <code>srcStageMask</code> and <code>dstStageMask</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Synchronization 2 (The Modern Way)</span>
+vk::ImageMemoryBarrier2 imageBarrier{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    <span class="hljs-comment">// ... layout transitions, image handles ...</span>
+};
+
+vk::DependencyInfo dependencyInfo{
+    .imageMemoryBarrierCount = <span class="hljs-number">1</span>,
+    .pImageMemoryBarriers = &amp;imageBarrier
+};
+
+commandBuffer.pipelineBarrier2(dependencyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="imageblock text-center">
+<div class="content">
+<img src="../../_images/images/sync2_solution_granular.svg" alt="Synchronization 2 Granular Control" width="600">
+</div>
+</div>
+<div class="paragraph">
+<p>This is a massive win for human readability. When you look at that <code>imageBarrier</code> block, you see a complete "handshake." You know exactly what work is finishing (<code>src</code>) and exactly what work is waiting (<code>dst</code>). There’s no need to hunt through function arguments or global variables to find the other half of the dependency.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_granular_control_with_64_bit_masks"><a class="anchor" href="#_granular_control_with_64_bit_masks"></a>Granular Control with 64-bit Masks</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Another technical reason for the switch was simple math. The original Vulkan 1.0 flags were 32-bit bitmasks. As Vulkan evolved, we added Ray Tracing, Mesh Shading, Video Encoding, and more. We were literally running out of bits.</p>
+</div>
+<div class="paragraph">
+<p>With <code>vk::PipelineStageFlagBits2</code>, we’ve moved to 64-bit masks. This gives us the headroom to target specific hardware units with surgical precision.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_power_of_none"><a class="anchor" href="#_the_power_of_none"></a>The Power of "None"</h3>
+<div class="paragraph">
+<p>In legacy Vulkan, if you didn’t need a memory dependency (just an execution one), you often had to pass <code>0</code> or use confusing flags like <code>BOTTOM_OF_PIPE</code>. In Sync 2, we have an explicit <code>vk::PipelineStageFlagBits2::eNone</code> and <code>vk::AccessFlagBits2::eNone</code>.</p>
+</div>
+<div class="paragraph">
+<p>If you’re doing a layout transition that doesn’t require a memory flush (very rare, but possible), or if you just want to be absolutely clear that a certain barrier has no effect on a specific stage, <code>eNone</code> is your best friend. It makes the code self-documenting.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_sync_2_as_a_mental_model"><a class="anchor" href="#_sync_2_as_a_mental_model"></a>Sync 2 as a Mental Model</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Think of Synchronization 2 not as a new API, but as a better way to talk to the GPU. In the old system, you were shouting broad commands at the hardware: "EVERYONE STOP UNTIL THE RENDERING IS DONE!"</p>
+</div>
+<div class="paragraph">
+<p>In Synchronization 2, you’re having a more nuanced conversation: "Hey, Color Attachment Output, once you’re done writing this specific image, let the Fragment Shader know it’s safe to start reading it."</p>
+</div>
+<div class="paragraph">
+<p>This "human-to-human" level of clarity is why we’ve built our entire engine around these structures. It reduces the cognitive load on you, the developer, and it gives the driver the exact information it needs to keep the GPU’s "pipeline" full of work.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_putting_it_together_in_the_engine"><a class="anchor" href="#_putting_it_together_in_the_engine"></a>Putting it Together in the Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a real-world engine, synchronization isn’t just about single transitions; it’s about orchestrating the entire flow of data between passes. A perfect example of the Synchronization 2 "win" can be found in our <code>Renderer</code> class, specifically during a complex operation like a reflection pass.</p>
+</div>
+<div class="paragraph">
+<p>When rendering reflections, we often need to transition multiple resources at once—for example, a color buffer and a depth buffer. In the legacy API, these would be forced into a "log jam" where both would have to wait for the union of all stages. With Synchronization 2, we can batch them while maintaining their unique requirements.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::renderReflectionPass</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmd)</span> </span>{
+    <span class="hljs-comment">// Transition reflection color to COLOR_ATTACHMENT_OPTIMAL</span>
+    vk::ImageMemoryBarrier2 toColor{
+        .srcStageMask  = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+        .dstStageMask  = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+        .oldLayout     = vk::ImageLayout::eShaderReadOnlyOptimal,
+        .newLayout     = vk::ImageLayout::eColorAttachmentOptimal,
+        .image         = *reflectionColor,
+        .subresourceRange = { vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span> }
+    };
+
+    <span class="hljs-comment">// Transition reflection depth to DEPTH_ATTACHMENT_OPTIMAL</span>
+    vk::ImageMemoryBarrier2 toDepth{
+        .srcStageMask  = vk::PipelineStageFlagBits2::eEarlyFragmentTests,
+        .srcAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+        .dstStageMask  = vk::PipelineStageFlagBits2::eEarlyFragmentTests,
+        .dstAccessMask = vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+        .oldLayout     = vk::ImageLayout::eUndefined,
+        .newLayout     = vk::ImageLayout::eDepthAttachmentOptimal,
+        .image         = *reflectionDepth,
+        .subresourceRange = { vk::ImageAspectFlagBits::eDepth, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span> }
+    };
+
+    <span class="hljs-comment">// The Win: Batching unique intents into a single call</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span> barriers{ toColor, toDepth };
+    vk::DependencyInfo dependencyInfo{
+        .imageMemoryBarrierCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(barriers.size()),
+        .pImageMemoryBarriers    = barriers.data()
+    };
+
+    <span class="hljs-comment">// One call, but the driver knows 'toColor' only cares about</span>
+    <span class="hljs-comment">// ColorAttachmentOutput, while 'toDepth' only cares about EarlyFragmentTests.</span>
+    cmd.pipelineBarrier2(dependencyInfo);
+
+    <span class="hljs-comment">// Now we can safely begin our reflection rendering</span>
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>To see the "win" here, let’s look at the legacy alternative for that same <code>renderReflectionPass</code> operation. You would have been forced to combine your stage masks at the function level:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Legacy Vulkan 1.0 equivalent - The "Log Jam"</span>
+vk::ImageMemoryBarrier legacyToColor{
+    .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+    .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+    .oldLayout     = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .newLayout     = vk::ImageLayout::eColorAttachmentOptimal,
+    .image         = *reflectionColor,
+    .subresourceRange = { vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span> }
+};
+
+vk::ImageMemoryBarrier legacyToDepth{
+    .srcAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+    .dstAccessMask = vk::AccessFlagBits::eDepthStencilAttachmentWrite,
+    .oldLayout     = vk::ImageLayout::eUndefined,
+    .newLayout     = vk::ImageLayout::eDepthAttachmentOptimal,
+    .image         = *reflectionDepth,
+    .subresourceRange = { vk::ImageAspectFlagBits::eDepth, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span> }
+};
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span> legacyBarriers{ legacyToColor, legacyToDepth };
+
+<span class="hljs-comment">// NOTICE: The stage masks are passed to the function, not the barriers!</span>
+cmd.pipelineBarrier(
+    vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests, <span class="hljs-comment">// srcStageMask (Union)</span>
+    vk::PipelineStageFlagBits::eColorAttachmentOutput | vk::PipelineStageFlagBits::eEarlyFragmentTests, <span class="hljs-comment">// dstStageMask (Union)</span>
+    {}, <span class="hljs-comment">// dependencyFlags</span>
+    <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>, legacyBarriers
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In this legacy version, you are forced to pass a single <code>srcStageMask</code> that is the union of <code>eColorAttachmentOutput</code> and <code>eEarlyFragmentTests</code>. This means the GPU would have to wait for <strong>both</strong> the color writes and the depth tests of all previous work to finish before it could even <strong>start</strong> transitioning either image.</p>
+</div>
+<div class="paragraph">
+<p>With Synchronization 2, if the depth tests finish early, the driver can begin the <code>toDepth</code> transition immediately, even if the color hardware is still busy. This keeps the GPU’s "log jam" from forming, allowing different parts of the hardware to work at their own pace.</p>
+</div>
+<div class="paragraph">
+<p>This code typically lives inside your frame recording logic, often in a dedicated pass function like <code>renderReflectionPass</code>, just before calling <code>beginRendering</code>. By placing the synchronization logic right where the resource is needed, and grouping related transitions into a single <code>vk::DependencyInfo</code>, you create a "Chain of Intent" that is both easy for you to read and optimal for the hardware to execute.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_modernizing_simple_engine"><a class="anchor" href="#_implementation_modernizing_simple_engine"></a>Implementation: Modernizing Simple Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While <code>Simple Engine’s renderer has been largely modernized to use the `pipelineBarrier2</code> calls we’ve discussed, the codebase still contains "legacy islands" that we are in the process of refactoring. A prime example is the <code>PhysicsSystem</code> (<code>physics_system.cpp</code>), which still uses the old-style <code>pipelineBarrier</code> for synchronizing its compute dispatches.</p>
+</div>
+<div class="paragraph">
+<p>If you look into <code>PhysicsSystem::SimulatePhysicsOnGPU</code>, you’ll see transitions that look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Legacy synchronization in PhysicsSystem</span>
+vulkanResources.commandBuffer.pipelineBarrier(
+    vk::PipelineStageFlagBits::eComputeShader,
+    vk::PipelineStageFlagBits::eComputeShader,
+    {},
+    vk::MemoryBarrier(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead),
+    <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the upcoming "Synchronization Upgrade" branch of <code>Simple Engine</code>, we will replace these with the cleaner <code>vk::DependencyInfo</code> and <code>vk::BufferMemoryBarrier2</code>. This will allow us to move away from global memory barriers and target the specific physics buffers, reducing the performance penalty on architectures with complex cache hierarchies.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll dive deeper into how to pick the right stages and flags to squeeze every last drop of performance out of the hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_execution_vs_memory.html" class="xref page">Execution vs. Memory Dependencies</a> | Next: <a href="04_refined_pipeline_stages.html" class="xref page">Refined Pipeline Stages</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

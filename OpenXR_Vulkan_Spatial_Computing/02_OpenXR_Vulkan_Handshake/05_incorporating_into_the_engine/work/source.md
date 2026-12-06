@@ -1,0 +1,188 @@
+<!--
+captured with html_to_md.py
+title: Incorporating into the Engine
+title_source: article heading
+lang: en
+container: <article> class="doc", 1 <article> elements in the page, 7372 characters of text
+warning: 1 elements of navigation, sharing buttons and other site chrome removed
+-->
+
+# Incorporating into the Engine
+
+In this chapter, we’ve explored the fundamental handshake between OpenXR and Vulkan 1.3. To bring these concepts into our `simple_game_engine`, we must evolve our core initialization logic in `renderer_core.cpp` and `xr_context.cpp`. An example of this implementation can be found in [xr_context.cpp](https://docs.vulkan.org/tutorial/attachments/openxr_engine/xr_context.cpp) and [renderer_core.cpp](https://docs.vulkan.org/tutorial/attachments/openxr_engine/renderer_core.cpp).
+
+## Testing for XR Mode {#_testing_for_xr_mode}
+
+Before we change the engine, we need a way to detect if we should even try to use OpenXR. In `main.cpp`, within the `main` function, we can add a check before initializing the engine:
+
+```cpp
+// main.cpp
+int main(int, char *[]) {
+    // ... initial setup ...
+
+    Engine engine;
+
+    // Test if we are able to run in XR mode
+    bool useXR = false;
+    if (XrContext::checkRuntimeAvailable()) {
+        std::cout << "OpenXR Runtime detected. Attempting spatial initialization..." << std::endl;
+        useXR = true;
+    }
+
+    if (!engine.Initialize("Simple Engine", WINDOW_WIDTH, WINDOW_HEIGHT, ENABLE_VALIDATION_LAYERS, useXR)) {
+        throw std::runtime_error("Failed to initialize engine");
+    }
+
+    // ...
+}
+```
+
+## Modifying the Renderer Initialization {#_modifying_the_renderer_initialization}
+
+In `renderer_core.cpp`, we need to update `Renderer::Initialize` and its helper methods to handle the OpenXR handshake.
+
+## Supporting Code: The XrContext Helper {#_supporting_code_the_xrcontext_helper}
+
+Throughout this tutorial, we will use a helper class named `XrContext` (or `xrContext` as an instance) to wrap the OpenXR API. This keeps our engine code clean and focused on spatial logic. Before modifying the renderer, ensure your engine has a basic structure for this helper.
+
+```cpp
+// xr_context.h
+class XrContext {
+public:
+    // Core Handshake (Chapter 2)
+    std::vector<const char*> getVulkanInstanceExtensions();
+    // The runtime hands back the exact VkPhysicalDevice it requires — no matching needed.
+    vk::PhysicalDevice getRequiredPhysicalDevice();
+
+    // Swapchain Management (Chapter 3)
+    void createSwapchains(vk::Device device, vk::Format format, vk::Extent2D extent);
+    std::vector<vk::Image> enumerateSwapchainImages();
+    vk::Extent2D getSwapchainExtent();
+    vk::Format getSwapchainFormat();
+    void waitSwapchainImage();
+    uint32_t acquireSwapchainImage();
+    void releaseSwapchainImage();
+
+    // Frame Lifecycle (Chapter 5)
+    XrFrameState waitFrame();
+    void beginFrame();
+    void endFrame(const std::array<std::vector<vk::ImageView>, 2>& eyeViews);
+
+    // View & Projection (Chapter 4 & 11)
+    void locateViews(XrTime predictedTime);
+    std::vector<XrView> getLatestViews();
+    std::array<XrPosef, 2> getLatestViewPoses(); // Added for Late Latching
+    vk::Viewport getViewport(uint32_t eye);
+    vk::Rect2D getScissor(uint32_t eye);
+    glm::mat4 getProjectionMatrix(uint32_t eye);
+    glm::mat4 getViewMatrix(uint32_t eye);
+    glm::vec3 getEyePosition(uint32_t eye); // Added for UBO updates
+
+    // Input Actions (Chapter 7)
+    void pollActions();
+    bool isActionActive(const std::string& name);
+    XrPosef getActionPose(const std::string& name);
+
+    // Scene Understanding (Chapter 16)
+    std::vector<XrSpatialMesh> getLatestSpatialMeshes();
+
+    // ML & Occlusion (Chapter 17 & 18)
+    glm::vec2 getGazeNDC();
+    XrReferenceSpaceType getReferenceSpace();
+};
+
+// Common Helper: Convert XrPosef to glm::mat4
+inline glm::mat4 xrPoseToMatrix(const XrPosef& pose) {
+    glm::quat q(pose.orientation.w, pose.orientation.x, pose.orientation.y, pose.orientation.z);
+    glm::mat4 m = glm::mat4_cast(q);
+    m[3] = glm::vec4(pose.position.x, pose.position.y, pose.position.z, 1.0f);
+    return m;
+}
+```
+
+## 1. Instance Creation with XR Extensions {#_1_instance_creation_with_xr_extensions}
+
+In `Renderer::createInstance`, we must append the extensions required by OpenXR. Instead of only relying on GLFW, we query the XR runtime:
+
+```cpp
+// renderer_core.cpp
+bool Renderer::createInstance(const std::string& appName, bool enableValidationLayers) {
+    // ...
+    std::vector<const char *> extensions;
+
+    // Standard GLFW extensions
+    #if defined(PLATFORM_DESKTOP)
+    uint32_t glfwExtensionCount = 0;
+    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    extensions.insert(extensions.end(), glfwExtensions, glfwExtensions + glfwExtensionCount);
+    #endif
+
+    // NEW: Add OpenXR mandatory extensions
+    if (xrMode) {
+        auto xrExtensions = xrContext.getVulkanInstanceExtensions();
+        extensions.insert(extensions.end(), xrExtensions.begin(), xrExtensions.end());
+    }
+
+    // ... create vk::raii::Instance ...
+}
+```
+
+### 2. Hardware Alignment (Runtime-Enforced Device) {#_2_hardware_alignment_runtime_enforced_device}
+
+In `Renderer::pickPhysicalDevice`, we must ensure we select the GPU that OpenXR requires. The runtime does not merely suggest a device—it enforces one, and hands it back to us directly from `xrGetVulkanGraphicsDevice2KHR`. We just compare handles:
+
+```cpp
+// renderer_core.cpp
+bool Renderer::pickPhysicalDevice() {
+    // ... enumerate devices ...
+
+    for (auto& _device : devices) {
+        if (xrMode) {
+            // The OpenXR runtime already told us which VkPhysicalDevice to use.
+            vk::PhysicalDevice required = xrContext.getRequiredPhysicalDevice();
+            if (static_cast<VkPhysicalDevice>(required) == VK_NULL_HANDLE) {
+                continue; // Could not query the runtime's required device.
+            }
+            if (*_device != required) {
+                continue; // Not the GPU OpenXR requires.
+            }
+        }
+        // ... rest of suitability scoring ...
+    }
+}
+```
+
+!!! note
+
+    Earlier versions of this tutorial matched devices by comparing their LUID (`VkPhysicalDeviceIDProperties::deviceLUID`) against a LUID extracted from the runtime’s device. That extra step was unnecessary—`xrGetVulkanGraphicsDevice2KHR` already gives you the `VkPhysicalDevice` handle itself—and unreliable on runtimes/drivers where `deviceLUIDValid` isn’t set. Compare handles directly instead.
+
+### 3. Enabling Vulkan 1.3 Features {#_3_enabling_vulkan_1_3_features}
+
+In `Renderer::createLogicalDevice`, we must explicitly enable the Vulkan 1.3 features required for spatial computing, particularly **Dynamic Rendering** and **Synchronization 2**:
+
+```cpp
+// renderer_core.cpp
+bool Renderer::createLogicalDevice(bool enableValidationLayers) {
+    // ...
+
+    // Enable Vulkan 1.3 features using designated initializers
+    vk::PhysicalDeviceVulkan13Features vulkan13Features{
+        .synchronization2 = vk::True,
+        .dynamicRendering = vk::True
+    };
+
+    // Enable Multiview (if in XR mode) using designated initializers
+    vk::PhysicalDeviceMultiviewFeatures multiviewFeatures{
+        .pNext = &vulkan13Features,
+        .multiview = xrMode ? vk::True : vk::False
+    };
+
+    // ... create vk::raii::Device with multiviewFeatures in pNext ...
+}
+```
+
+## Why These Changes? {#_why_these_changes}
+
+By referencing the specific locations in `renderer_core.cpp`, we can see that OpenXR isn’t just an "add-on"—it’s a **collaborator** in the Vulkan lifecycle. Without honoring the runtime-enforced device in `pickPhysicalDevice`, our engine might initialize on a discrete GPU while the VR headset is tethered to an integrated one, leading to a complete failure to display. Similarly, the extension negotiation ensures that the XR compositor and our engine speak the same "dialect" of Vulkan.
+
+[Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/04_vulkan_1_3_feature_requirements.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/01_introduction.html)

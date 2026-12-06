@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ray Traced Synthesis & Microlens Arrays :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Ray Traced Synthesis &amp; Microlens Arrays</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_physical_optics_the_microlens_array_mla">Physical Optics: The Microlens Array (MLA)</a></li><li data-level="1"><a href="#_implementing_the_virtual_lens_in_slang">Implementing the Virtual Lens in Slang</a></li><li data-level="1"><a href="#_advanced_holographic_persistence_and_mla_optimization">Advanced: Holographic Persistence and MLA Optimization</a></li><li data-level="1"><a href="#_why_ray_trace_physical_fidelity">Why Ray Trace? Physical Fidelity</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>For high-fidelity holographic displays, we use <strong>Vulkan Ray Tracing (VRT)</strong> to simulate the exact physical optics of a <strong>Microlens Array (MLA)</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Standard OpenXR runtimes are built around traditional projection models. You use Vulkan’s Ray Tracing pipelines to simulate complex virtual microlens optics, allowing for vergence-accommodation solutions and sparse lightfield traversal that exceed the capabilities of the standard runtime compositor.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_physical_optics_the_microlens_array_mla"><a class="anchor" href="#_physical_optics_the_microlens_array_mla"></a>Physical Optics: The Microlens Array (MLA)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand ray-traced synthesis, you must understand how lightfield cameras work. They use a <strong>Microlens Array</strong>—a grid of thousands of tiny lenses placed in front of a sensor. In our ray tracing pipeline, we reverse this process:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Primary Ray</strong>: We trace a ray from the virtual eye to the screen.</p>
+</li>
+<li>
+<p><strong>Microlens Intersection</strong>: We simulate the ray passing through a virtual microlens.</p>
+</li>
+<li>
+<p><strong>Refraction</strong>: We calculate how the lens bends the ray based on focal length and curvature.</p>
+</li>
+<li>
+<p><strong>LightField Lookup</strong>: The refracted ray now points to a specific 4D plenoptic coordinate.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The runtime provides the focal length, pitch, and curvature parameters of the physical MLA via vendor extensions, and may even provide a pre-built acceleration structure for the lens geometry.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_virtual_lens_in_slang"><a class="anchor" href="#_implementing_the_virtual_lens_in_slang"></a>Implementing the Virtual Lens in Slang</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Using the <code>RaytracingAccelerationStructure</code> in Vulkan, we can simulate complex lenses that a raster shader cannot. We use designated initializers to configure the ray generation pass:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Configuring the ray tracing pipeline using designated initializers</span>
+vk::RayTracingPipelineCreateInfoKHR pipelineInfo{
+    .pNext = &amp;dynamicRenderingInfo, <span class="hljs-comment">// Link to our dynamic rendering state</span>
+    .stageCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(stages.size()),
+    .pStages = stages.data(),
+    .groupCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(groups.size()),
+    .pGroups = groups.data(),
+    .maxPipelineRayRecursionDepth = <span class="hljs-number">1</span>,
+    .layout = *pipelineLayout
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In our Slang RayGen shader, we perform the physical optics simulation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// RayGen shader in Slang for plenoptic synthesis</span>
+<span class="hljs-meta">[shader("raygeneration")]</span>
+<span class="hljs-keyword">void</span> rayGenMain() {
+    <span class="hljs-type">uint2</span> pixelID = DispatchRaysIndex().xy;
+    <span class="hljs-type">float2</span> uv = <span class="hljs-type">float2</span>(pixelID) / <span class="hljs-type">float2</span>(DispatchRaysDimensions().xy);
+
+    <span class="hljs-comment">// 1. Trace a ray through the virtual microlens optics</span>
+    RayDesc ray = generateRayThroughLens(uv);
+
+    <span class="hljs-comment">// 2. Intersect the ray with our 4D LightField "box"</span>
+    <span class="hljs-type">float4</span> color = intersectLightField(ray, lightFieldData);
+
+    <span class="hljs-comment">// 3. Write the final result to the OpenXR swapchain image</span>
+    outputImage<span class="hljs-meta">[pixelID]</span> = color;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_holographic_persistence_and_mla_optimization"><a class="anchor" href="#_advanced_holographic_persistence_and_mla_optimization"></a>Advanced: Holographic Persistence and MLA Optimization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows you to push synthesis beyond standard view-dependent models:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Temporal Holographic Persistence</strong>: Using Vulkan’s <strong>Ray Tracing Motion Blur</strong> extensions, you can simulate the persistence of a holographic display by tracing rays across the predicted display window. This ensures moving objects remain sharp and stable.</p>
+</li>
+<li>
+<p><strong>Subgroup MLA Intersections</strong>: You can use Vulkan’s <strong>Subgroup Operations</strong> to implement highly efficient ray-circle or ray-hexagon intersection logic, sharing the computational cost of the lens simulation across multiple threads.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_ray_trace_physical_fidelity"><a class="anchor" href="#_why_ray_trace_physical_fidelity"></a>Why Ray Trace? Physical Fidelity</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Ray tracing allows us to simulate <strong>Vergence-Accommodation Conflict (VAC)</strong> solutions. By adjusting the virtual focal length of our microlens array in real-time, we can change the "Plane of Focus" of the holographic image. This allows the user’s eyes to naturally focus on near or far virtual objects, eliminating eye strain.</p>
+</div>
+<div class="paragraph">
+<p>Furthermore, ray tracing handles <strong>Non-Uniform LightFields</strong> (like octrees) much more efficiently than nested loops in a fragment shader.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on ray tracing and holographic displays, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#ray-tracing">Vulkan Specification on Ray Tracing</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_synthesis_shaders.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

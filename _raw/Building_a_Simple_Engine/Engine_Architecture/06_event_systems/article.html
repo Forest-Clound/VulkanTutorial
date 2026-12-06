@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine Architecture: Event Systems :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Engine Architecture: Event Systems</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_event_systems">Event Systems</a><ul><li data-level="2"><a href="#_the_need_for_event_systems">The Need for Event Systems</a></li><li data-level="2"><a href="#_event_system_design_principles">Event System Design Principles</a></li><li data-level="2"><a href="#_basic_event_system_implementation">Basic Event System Implementation</a></li><li data-level="2"><a href="#_using_the_event_system">Using the Event System</a></li><li data-level="2"><a href="#_advanced_event_system_features">Advanced Event System Features</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_event_systems"><a class="anchor" href="#_event_systems"></a>Event Systems</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Event systems provide a flexible way for different parts of your engine to communicate with each other without creating tight coupling. In this section, we’ll explore how to design and implement an effective event system for your rendering engine.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_need_for_event_systems"><a class="anchor" href="#_the_need_for_event_systems"></a>The Need for Event Systems</h3>
+<div class="paragraph">
+<p>Even in the simple engine we’re building, subsystems need to communicate with each other efficiently. As our engine grows, these communication needs become increasingly important:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Physics</strong> needs to notify <strong>Audio</strong> when collisions occur.</p>
+</li>
+<li>
+<p><strong>Input</strong> needs to notify <strong>Game Logic</strong> when buttons are pressed.</p>
+</li>
+<li>
+<p><strong>Game Logic</strong> needs to notify <strong>Rendering</strong> when objects change.</p>
+</li>
+<li>
+<p><strong>Resource Management</strong> needs to notify <strong>Rendering</strong> when assets are loaded.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Without an event system, these interactions would require direct references between subsystems, creating tight coupling and making the code harder to maintain and extend.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_event_system_design_principles"><a class="anchor" href="#_event_system_design_principles"></a>Event System Design Principles</h3>
+<div class="paragraph">
+<p>When designing an event system, consider these principles:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Decoupling</strong> - Minimize dependencies between event producers and consumers.</p>
+</li>
+<li>
+<p><strong>Type Safety</strong> - Use the type system to prevent errors.</p>
+</li>
+<li>
+<p><strong>Performance</strong> - Efficiently dispatch events, especially for high-frequency events.</p>
+</li>
+<li>
+<p><strong>Flexibility</strong> - Support different event delivery patterns (immediate, queued, etc.).</p>
+</li>
+<li>
+<p><strong>Debugging</strong> - Make it easy to debug event flow.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_event_system_implementation"><a class="anchor" href="#_basic_event_system_implementation"></a>Basic Event System Implementation</h3>
+<div class="paragraph">
+<p>Let’s implement a basic event system:</p>
+</div>
+<div class="sect3">
+<h4 id="_base_event_type_and_convenience_macro"><a class="anchor" href="#_base_event_type_and_convenience_macro"></a>Base event type and convenience macro</h4>
+<div class="paragraph">
+<p>We start with a minimal base event interface and a helper macro to define strongly typed events without boilerplate.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Base event class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Event</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Event() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-comment">// Get the type of the event</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* <span class="hljs-title">GetType</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Clone the event (for queued events)</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> Event* <span class="hljs-title">Clone</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-comment">// Macro to help define event types</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> DEFINE_EVENT_TYPE(type) \
+    static const char* GetStaticType() { return #type; } \
+    virtual const char* GetType() const override { return GetStaticType(); } \
+    virtual Event* Clone() const override { return new type(*this); }</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This lets us identify and copy events generically while keeping concrete event classes small.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_concrete_event_types"><a class="anchor" href="#_concrete_event_types"></a>Concrete event types</h4>
+<div class="paragraph">
+<p>Keep event payloads focused and lightweight; they should represent facts, not behavior.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Example event types</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">WindowResizeEvent</span> :</span> <span class="hljs-keyword">public</span> Event {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">int</span> width;
+    <span class="hljs-keyword">int</span> height;
+
+<span class="hljs-keyword">public</span>:
+    WindowResizeEvent(<span class="hljs-keyword">int</span> w, <span class="hljs-keyword">int</span> h) : width(w), height(h) {}
+
+    <span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">GetWidth</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> width; }
+    <span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">GetHeight</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> height; }
+
+    DEFINE_EVENT_TYPE(WindowResizeEvent)
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">KeyPressEvent</span> :</span> <span class="hljs-keyword">public</span> Event {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">int</span> keyCode;
+    <span class="hljs-keyword">bool</span> repeat;
+
+<span class="hljs-keyword">public</span>:
+    KeyPressEvent(<span class="hljs-keyword">int</span> key, <span class="hljs-keyword">bool</span> isRepeat) : keyCode(key), repeat(isRepeat) {}
+
+    <span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">GetKeyCode</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> keyCode; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsRepeat</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> repeat; }
+
+    DEFINE_EVENT_TYPE(KeyPressEvent)
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_listener_and_type_safe_dispatcher"><a class="anchor" href="#_listener_and_type_safe_dispatcher"></a>Listener and type-safe dispatcher</h4>
+<div class="paragraph">
+<p>Listeners receive events; the dispatcher routes a generic Event to a typed handler when types match.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Event listener interface</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventListener</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~EventListener() = <span class="hljs-keyword">default</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">void</span> <span class="hljs-title">OnEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> </span>= <span class="hljs-number">0</span>;
+};
+
+<span class="hljs-comment">// Event dispatcher</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventDispatcher</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">const</span> Event&amp; event;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">EventDispatcher</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; e)</span> : <span class="hljs-title">event</span><span class="hljs-params">(e)</span> </span>{}
+
+    <span class="hljs-comment">// Dispatch event to handler if types match</span>
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-keyword">typename</span> F&gt;
+    <span class="hljs-keyword">bool</span> <span class="hljs-title">Dispatch</span><span class="hljs-params">(<span class="hljs-keyword">const</span> F&amp; handler)</span> </span>{
+        <span class="hljs-keyword">if</span> (event.GetType() == T::GetStaticType()) {
+            handler(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">const</span> T&amp;&gt;(event));
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_event_bus_immediate_vs_queued"><a class="anchor" href="#_event_bus_immediate_vs_queued"></a>Event bus (immediate vs. queued)</h4>
+<div class="paragraph">
+<p>The bus can deliver immediately (low latency) or queue for later (deterministic ordering across frames).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Event bus</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventBus</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;EventListener*&gt; listeners;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">queue</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Event&gt;&gt; eventQueue;
+    <span class="hljs-built_in">std</span>::mutex queueMutex;
+    <span class="hljs-keyword">bool</span> immediateMode = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetImmediateMode</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> immediate)</span> </span>{
+        immediateMode = immediate;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddListener</span><span class="hljs-params">(EventListener* listener)</span> </span>{
+        listeners.push_back(listener);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveListener</span><span class="hljs-params">(EventListener* listener)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::find(listeners.begin(), listeners.end(), listener);
+        <span class="hljs-keyword">if</span> (it != listeners.end()) {
+            listeners.erase(it);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PublishEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> </span>{
+        <span class="hljs-keyword">if</span> (immediateMode) {
+            <span class="hljs-comment">// Dispatch event immediately</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> listener : listeners) {
+                listener-&gt;OnEvent(event);
+            }
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// Queue event for later processing</span>
+            <span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; lock(queueMutex);
+            eventQueue.push(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Event&gt;(event.Clone()));
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ProcessEvents</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">if</span> (immediateMode) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">queue</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Event&gt;&gt; currentEvents;
+
+        {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+            <span class="hljs-built_in">std</span>::swap(currentEvents, eventQueue);
+        }
+
+        <span class="hljs-keyword">while</span> (!currentEvents.empty()) {
+            <span class="hljs-keyword">auto</span>&amp; event = *currentEvents.front();
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> listener : listeners) {
+                listener-&gt;OnEvent(event);
+            }
+
+            currentEvents.pop();
+        }
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_the_event_system"><a class="anchor" href="#_using_the_event_system"></a>Using the Event System</h3>
+<div class="paragraph">
+<p>Here’s how you might use the event system in your application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Component that listens for events</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">CameraController</span> :</span> <span class="hljs-keyword">public</span> Component, <span class="hljs-keyword">public</span> EventListener {
+<span class="hljs-keyword">private</span>:
+    CameraComponent* camera;
+    <span class="hljs-keyword">float</span> moveSpeed = <span class="hljs-number">5.0f</span>;
+    <span class="hljs-keyword">float</span> rotateSpeed = <span class="hljs-number">0.1f</span>;
+
+    <span class="hljs-keyword">bool</span> moveForward = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">bool</span> moveBackward = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">bool</span> moveLeft = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">bool</span> moveRight = <span class="hljs-literal">false</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        camera = GetOwner()-&gt;GetComponent&lt;CameraComponent&gt;();
+
+        <span class="hljs-comment">// Register as event listener</span>
+        GetEventBus().AddListener(<span class="hljs-keyword">this</span>);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-keyword">if</span> (!camera) <span class="hljs-keyword">return</span>;
+
+        <span class="hljs-comment">// Handle movement</span>
+        <span class="hljs-function">glm::vec3 <span class="hljs-title">movement</span><span class="hljs-params">(<span class="hljs-number">0.0f</span>)</span></span>;
+
+        <span class="hljs-keyword">if</span> (moveForward) movement.z -= <span class="hljs-number">1.0f</span>;
+        <span class="hljs-keyword">if</span> (moveBackward) movement.z += <span class="hljs-number">1.0f</span>;
+        <span class="hljs-keyword">if</span> (moveLeft) movement.x -= <span class="hljs-number">1.0f</span>;
+        <span class="hljs-keyword">if</span> (moveRight) movement.x += <span class="hljs-number">1.0f</span>;
+
+        <span class="hljs-keyword">if</span> (glm::length(movement) &gt; <span class="hljs-number">0.0f</span>) {
+            movement = glm::normalize(movement) * moveSpeed * deltaTime;
+
+            <span class="hljs-keyword">auto</span> transform = GetOwner()-&gt;GetComponent&lt;TransformComponent&gt;();
+            <span class="hljs-keyword">if</span> (transform) {
+                glm::vec3 position = transform-&gt;GetPosition();
+                position += movement;
+                transform-&gt;SetPosition(position);
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">OnEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-function">EventDispatcher <span class="hljs-title">dispatcher</span><span class="hljs-params">(event)</span></span>;
+
+        <span class="hljs-comment">// Handle key press events</span>
+        dispatcher.Dispatch&lt;KeyPressEvent&gt;([<span class="hljs-keyword">this</span>](<span class="hljs-keyword">const</span> KeyPressEvent&amp; e) {
+            <span class="hljs-keyword">switch</span> (e.GetKeyCode()) {
+                <span class="hljs-keyword">case</span> KEY_W: moveForward = <span class="hljs-literal">true</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_S: moveBackward = <span class="hljs-literal">true</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_A: moveLeft = <span class="hljs-literal">true</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_D: moveRight = <span class="hljs-literal">true</span>; <span class="hljs-keyword">break</span>;
+            }
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        });
+
+        <span class="hljs-comment">// Handle key release events</span>
+        dispatcher.Dispatch&lt;KeyReleaseEvent&gt;([<span class="hljs-keyword">this</span>](<span class="hljs-keyword">const</span> KeyReleaseEvent&amp; e) {
+            <span class="hljs-keyword">switch</span> (e.GetKeyCode()) {
+                <span class="hljs-keyword">case</span> KEY_W: moveForward = <span class="hljs-literal">false</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_S: moveBackward = <span class="hljs-literal">false</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_A: moveLeft = <span class="hljs-literal">false</span>; <span class="hljs-keyword">break</span>;
+                <span class="hljs-keyword">case</span> KEY_D: moveRight = <span class="hljs-literal">false</span>; <span class="hljs-keyword">break</span>;
+            }
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        });
+
+        <span class="hljs-comment">// Handle window resize events</span>
+        dispatcher.Dispatch&lt;WindowResizeEvent&gt;([<span class="hljs-keyword">this</span>](<span class="hljs-keyword">const</span> WindowResizeEvent&amp; e) {
+            <span class="hljs-keyword">if</span> (camera) {
+                <span class="hljs-keyword">float</span> aspectRatio = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(e.GetWidth()) / <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(e.GetHeight());
+                camera-&gt;SetAspectRatio(aspectRatio);
+            }
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        });
+    }
+
+    ~CameraController() <span class="hljs-keyword">override</span> {
+        <span class="hljs-comment">// Unregister as event listener</span>
+        GetEventBus().RemoveListener(<span class="hljs-keyword">this</span>);
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function">EventBus&amp; <span class="hljs-title">GetEventBus</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get event bus from somewhere (e.g., singleton or parameter)</span>
+        <span class="hljs-keyword">static</span> EventBus eventBus;
+        <span class="hljs-keyword">return</span> eventBus;
+    }
+};
+
+<span class="hljs-comment">// Input system that generates events</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">InputSystem</span> {</span>
+<span class="hljs-keyword">private</span>:
+    EventBus&amp; eventBus;
+
+    <span class="hljs-comment">// Key states</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-keyword">int</span>, <span class="hljs-keyword">bool</span>&gt; keyStates;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">InputSystem</span><span class="hljs-params">(EventBus&amp; bus)</span> : <span class="hljs-title">eventBus</span><span class="hljs-params">(bus)</span> </span>{}
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Poll input events from the platform</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-comment">// Example: Process a key press</span>
+        ProcessKeyPress(KEY_W, <span class="hljs-literal">false</span>);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ProcessKeyPress</span><span class="hljs-params">(<span class="hljs-keyword">int</span> keyCode, <span class="hljs-keyword">bool</span> repeat)</span> </span>{
+        <span class="hljs-keyword">bool</span>&amp; keyState = keyStates[keyCode];
+
+        <span class="hljs-keyword">if</span> (!keyState || repeat) {
+            <span class="hljs-comment">// Key was not pressed before or this is a repeat</span>
+            <span class="hljs-function">KeyPressEvent <span class="hljs-title">event</span><span class="hljs-params">(keyCode, repeat)</span></span>;
+            eventBus.PublishEvent(event);
+        }
+
+        keyState = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ProcessKeyRelease</span><span class="hljs-params">(<span class="hljs-keyword">int</span> keyCode)</span> </span>{
+        <span class="hljs-keyword">bool</span>&amp; keyState = keyStates[keyCode];
+
+        <span class="hljs-keyword">if</span> (keyState) {
+            <span class="hljs-comment">// Key was pressed before</span>
+            <span class="hljs-function">KeyReleaseEvent <span class="hljs-title">event</span><span class="hljs-params">(keyCode)</span></span>;
+            eventBus.PublishEvent(event);
+        }
+
+        keyState = <span class="hljs-literal">false</span>;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_event_system_features"><a class="anchor" href="#_advanced_event_system_features"></a>Advanced Event System Features</h3>
+<div class="sect3">
+<h4 id="_event_categories"><a class="anchor" href="#_event_categories"></a>Event Categories</h4>
+<div class="paragraph">
+<p>Events can be categorized to allow listeners to filter which types of events they receive:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-comment">// Event categories</span>
+<span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventCategory</span> {</span>
+    None = <span class="hljs-number">0</span>,
+    Application = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">0</span>,
+    Input = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">1</span>,
+    Keyboard = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">2</span>,
+    Mouse = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">3</span>,
+    MouseButton = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">4</span>,
+    Window = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">5</span>
+};
+
+<span class="hljs-comment">// Enhanced event base class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Event</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Event() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* <span class="hljs-title">GetType</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> Event* <span class="hljs-title">Clone</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Get the categories this event belongs to</span>
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">int</span> <span class="hljs-title">GetCategoryFlags</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// Check if event is in category</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsInCategory</span><span class="hljs-params">(EventCategory category)</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> GetCategoryFlags() &amp; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(category);
+    }
+};
+
+<span class="hljs-comment">// Enhanced macro to define event types with categories</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> DEFINE_EVENT_TYPE_CATEGORY(type, categoryFlags) \
+    static const char* GetStaticType() { return #type; } \
+    virtual const char* GetType() const override { return GetStaticType(); } \
+    virtual Event* Clone() const override { return new type(*this); } \
+    virtual int GetCategoryFlags() const override { return categoryFlags; }</span>
+
+<span class="hljs-comment">// Example event with categories</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">KeyPressEvent</span> :</span> <span class="hljs-keyword">public</span> Event {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">int</span> keyCode;
+    <span class="hljs-keyword">bool</span> repeat;
+
+<span class="hljs-keyword">public</span>:
+    KeyPressEvent(<span class="hljs-keyword">int</span> key, <span class="hljs-keyword">bool</span> isRepeat) : keyCode(key), repeat(isRepeat) {}
+
+    <span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">GetKeyCode</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> keyCode; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsRepeat</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> repeat; }
+
+    DEFINE_EVENT_TYPE_CATEGORY(KeyPressEvent,
+                              <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(EventCategory::Input) |
+                              <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(EventCategory::Keyboard))
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_event_filtering"><a class="anchor" href="#_event_filtering"></a>Event Filtering</h4>
+<div class="paragraph">
+<p>Listeners can filter events based on categories:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Enhanced event bus with filtering</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventBus</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ListenerInfo</span> {</span>
+        EventListener* listener;
+        <span class="hljs-keyword">int</span> categoryFilter;
+    };
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;ListenerInfo&gt; listeners;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">queue</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Event&gt;&gt; eventQueue;
+    <span class="hljs-built_in">std</span>::mutex queueMutex;
+    <span class="hljs-keyword">bool</span> immediateMode = <span class="hljs-literal">true</span>;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddListener</span><span class="hljs-params">(EventListener* listener, <span class="hljs-keyword">int</span> categoryFilter = <span class="hljs-number">-1</span>)</span> </span>{
+        listeners.push_back({listener, categoryFilter});
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">RemoveListener</span><span class="hljs-params">(EventListener* listener)</span> </span>{
+        <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::find_if(listeners.begin(), listeners.end(),
+                              [listener](<span class="hljs-keyword">const</span> ListenerInfo&amp; info) {
+                                  <span class="hljs-keyword">return</span> info.listener == listener;
+                              });
+        <span class="hljs-keyword">if</span> (it != listeners.end()) {
+            listeners.erase(it);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PublishEvent</span><span class="hljs-params">(<span class="hljs-keyword">const</span> Event&amp; event)</span> </span>{
+        <span class="hljs-keyword">if</span> (immediateMode) {
+            <span class="hljs-comment">// Dispatch event immediately</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; info : listeners) {
+                <span class="hljs-keyword">if</span> (info.categoryFilter == <span class="hljs-number">-1</span> || (event.GetCategoryFlags() &amp; info.categoryFilter)) {
+                    info.listener-&gt;OnEvent(event);
+                }
+            }
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// Queue event for later processing</span>
+            <span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; lock(queueMutex);
+            eventQueue.push(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;Event&gt;(event.Clone()));
+        }
+    }
+
+    <span class="hljs-comment">// Rest of the implementation...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_event_priorities"><a class="anchor" href="#_event_priorities"></a>Event Priorities</h4>
+<div class="paragraph">
+<p>Some events may need to be processed before others:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// Enhanced event bus with priorities</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">EventBus</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ListenerInfo</span> {</span>
+        EventListener* listener;
+        <span class="hljs-keyword">int</span> categoryFilter;
+        <span class="hljs-keyword">int</span> priority;
+    };
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;ListenerInfo&gt; listeners;
+    <span class="hljs-comment">// Rest of the implementation...</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AddListener</span><span class="hljs-params">(EventListener* listener, <span class="hljs-keyword">int</span> categoryFilter = <span class="hljs-number">-1</span>, <span class="hljs-keyword">int</span> priority = <span class="hljs-number">0</span>)</span> </span>{
+        listeners.push_back({listener, categoryFilter, priority});
+
+        <span class="hljs-comment">// Sort listeners by priority (higher priority first)</span>
+        <span class="hljs-built_in">std</span>::sort(listeners.begin(), listeners.end(),
+                 [](<span class="hljs-keyword">const</span> ListenerInfo&amp; a, <span class="hljs-keyword">const</span> ListenerInfo&amp; b) {
+                     <span class="hljs-keyword">return</span> a.priority &gt; b.priority;
+                 });
+    }
+
+    <span class="hljs-comment">// Rest of the implementation...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_event_bubbling_and_capturing"><a class="anchor" href="#_event_bubbling_and_capturing"></a>Event Bubbling and Capturing</h4>
+<div class="paragraph">
+<p>In hierarchical systems like UI, events can propagate through the hierarchy in two ways:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Event Bubbling</strong> - The event starts at the target element and "bubbles up" through parent elements in the hierarchy. For example, a click event on a button first triggers on the button, then on its container, and continues up to the root element.</p>
+</li>
+<li>
+<p><strong>Event Capturing</strong> - The event starts at the root element and travels down the hierarchy to the target element (the opposite direction of bubbling).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This approach allows parent elements to intercept and handle events triggered on their children, while also giving children the ability to stop propagation if needed. For hierarchical systems like UI, this provides a flexible way to handle events at the appropriate level:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-comment">// UI event with bubbling</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">UIEvent</span> :</span> <span class="hljs-keyword">public</span> Event {
+<span class="hljs-keyword">private</span>:
+    UIElement* target;
+    <span class="hljs-keyword">bool</span> bubbles;
+    <span class="hljs-keyword">bool</span> cancelBubble = <span class="hljs-literal">false</span>;
+
+<span class="hljs-keyword">public</span>:
+    UIEvent(UIElement* targetElement, <span class="hljs-keyword">bool</span> bubbling = <span class="hljs-literal">true</span>)
+        : target(targetElement), bubbles(bubbling) {}
+
+    <span class="hljs-function">UIElement* <span class="hljs-title">GetTarget</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> target; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Bubbles</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> bubbles; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">StopPropagation</span><span class="hljs-params">()</span> </span>{
+        cancelBubble = <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsPropagationStopped</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> cancelBubble;
+    }
+
+    DEFINE_EVENT_TYPE_CATEGORY(UIEvent, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(EventCategory::UI))
+};
+
+<span class="hljs-comment">// UI system with event bubbling</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">UISystem</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">DispatchEvent</span><span class="hljs-params">(UIEvent&amp; event)</span> </span>{
+        UIElement* target = event.GetTarget();
+
+        <span class="hljs-comment">// Capturing phase (top-down)</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;UIElement*&gt; path;
+        UIElement* current = target;
+
+        <span class="hljs-keyword">while</span> (current) {
+            path.push_back(current);
+            current = current-&gt;GetParent();
+        }
+
+        <span class="hljs-comment">// Dispatch to each element in the path (bottom-up)</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> it = path.rbegin(); it != path.rend(); ++it) {
+            (*it)-&gt;OnEvent(event);
+
+            <span class="hljs-keyword">if</span> (event.IsPropagationStopped()) {
+                <span class="hljs-keyword">break</span>;
+            }
+        }
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>A well-designed event system is crucial for creating a flexible and maintainable engine architecture. By implementing the techniques described in this section, you can create a system that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Decouples subsystems, making your code more modular and easier to maintain</p>
+</li>
+<li>
+<p>Provides type-safe event handling</p>
+</li>
+<li>
+<p>Supports different event delivery patterns</p>
+</li>
+<li>
+<p>Can be extended with advanced features like filtering, priorities, and bubbling</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This concludes our exploration of engine architecture. In this chapter, we’ve covered:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Architectural patterns for structuring your engine</p>
+</li>
+<li>
+<p>Component systems for building flexible game objects</p>
+</li>
+<li>
+<p>Resource management for efficiently handling assets</p>
+</li>
+<li>
+<p>Rendering pipeline design for flexible and efficient rendering</p>
+</li>
+<li>
+<p>Event systems for decoupled communication between subsystems</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>With these foundations in place, you’re well-equipped to build a robust and flexible rendering engine that can be extended to support a wide range of features and techniques.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_rendering_pipeline.html" class="xref page">Previous: Rendering Pipeline</a> | <a href="conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,73 @@
+# ML_Inference/Third_Party_Libraries/16_choosing_compiler 译文 1/1（b001–b025）
+
+@@ b001
+选择合适的机器学习编译器
+
+@@ b002
+简介
+
+@@ b003
+并不存在唯一“最好”的机器学习编译器——只有最适合你的约束的那一个。围绕这些因素做优化：输入格式（ONNX、StableHLO、TFLite、NNEF）、目标平台（桌面、移动、嵌入式）、所需的后端（Vulkan、Metal、CUDA）、开发者工作流、运行时占用，以及你打算在调优上投入多少精力。
+
+@@ b004
+先定下没得商量的条件
+
+@@ b005
+先决定哪些东西是你绝对必须有的。如果你的所有平台都要求 Vulkan，首选候选就是 [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html) 和 [TVM](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/13_apache_tvm.html)。如果极小的运行时和提前编译打包是必需品，就倾向 IREE 或 TVM 的 AOT/CRT 路径。当你需要为某台特定的手机或集成显卡做设备特定的自动调优时，TVM 大放异彩。如果你的训练管线已经“说” StableHLO/XLA 这门语言，就优先导出 StableHLO、用 IREE 为 Vulkan 编译；对非 Vulkan 的目标，XLA 继续留在自己的领域里。而如果你的团队已经统一在 Modular 的工具上，且它们的后端覆盖你的硬件，MAX/Mojo 可能是最舒服的选择。
+
+@@ b006
+一个简单的决策流程
+
+@@ b008
+这条流程能让你快速得到一个初步选择。接下来，做一个概念验证来检验它。
+
+@@ b009
+场景指引
+
+@@ b010
+如果你要在桌面和 Android 上发布 Vulkan，并想要一个小而简单的运行时，从 IREE 开始。如果你的世界就是一台手机或一块集成显卡、每一毫秒都要计较，就在 Vulkan 上用 TVM 并做调优。如果你的组织已经在从 TensorFlow/JAX 导出 StableHLO，就保留那个导出，用 IREE 为 Vulkan 编译。如果你已经舒舒服服地待在 Modular 的生态里，且你的设备受支持，MAX/Mojo 可能摩擦最小。
+
+@@ b011
+用两个具体的画面来锚定思路：
+
+@@ b012
+1\) 嵌入式相机应用（电池/温控要紧）：你想要在热节流下延迟可预测、占用极小。导出一个形状固定的模型，用 IREE 为 Vulkan 编译，对照 CPU 黄金参考验证数值行为，然后发布。如果在你的设备上 p95 延迟仍然太高，就试试 TVM 并在设备上自动调优；验证工具（harness）保持同一套。哪个能以最小的集成成本满足你的延迟/方差目标，就选哪个。
+
+@@ b013
+2\) 桌面批处理工具（吞吐量至上）：你要成批处理图片或短视频文件夹。IREE 和 TVM 都能干；更简单的路径胜出。如果你预计要在一大批不同硬件上做逐 GPU 调优，就从 TVM 开始。如果你想要一个可移植的产物、运行时包袱最小，就从 IREE 开始。无论哪种情况，如果你为机器付钱，就测量每瓦特和每美元的吞吐量。
+
+@@ b014
+NNEF 相关考虑
+
+@@ b015
+如果你的权威数据来源（source of truth）是 NNEF，先转换成 ONNX 或 StableHLO。从 StableHLO 出发，用 IREE 到达 Vulkan；从 ONNX 出发，导入 TVM（Relay）并以 Vulkan 为目标。对非 Vulkan 的目标，走各自原生的下游（MAX/Metal、XLA/CUDA）。把转换写成脚本，并在一个小样本上测试，让意外尽早暴露。
+
+@@ b016
+概念验证清单
+
+@@ b017
+在你的真实设备上用你的真实模型。把它当作一段叙述来做，而不是一张购物清单：
+
+@@ b018
+首先，锁定一个固定的输入张量，保存一份 CPU 黄金输出（ONNX Runtime）。接着，用 IREE 和 TVM 以各自默认、保守的选项为 Vulkan 编译模型。在你的目标设备上把两者都跑几分钟：先做 N 次预热，然后在频率/温度稳定后测量 p50/p95 延迟和内存。只有在两条路径都正确且稳定之后，才去试 fp16 或 INT8。如果你需要在某台特定的手机/集成显卡上榨出最后 20%，就运行 TVM 的自动调度器并重新测量；否则优先选更简单的集成。做决定时手里要有数字，产物/运行时的大小要摆在桌面上。
+
+@@ b019
+要避开的常见陷阱：
+
+@@ b020
+基于别人的基准测试来选，而不是基于你自己的模型和设备。
+
+@@ b021
+跳过黄金参考比较，“容忍”无声的数值漂移。
+
+@@ b022
+在预处理和编译出的计算图之间混用布局；一次定好，坚持不变。
+
+@@ b023
+还没正确就先调优，或者内核时间是主导时却去优化拷贝（或反过来）。
+
+@@ b024
+只报告平均延迟；p95（交互式应用还要看 p99）才是用户实际感受到的。
+
+@@ b025
+[上一页：OpenXLA：XLA、StableHLO，以及 Vulkan 的用武之地](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html) \| [下一页：面向机器学习的 Vulkan 计算：简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/01_introduction.html)

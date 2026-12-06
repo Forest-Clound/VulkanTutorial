@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Untitled :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<div class="sect1">
+<h2 id="_ray_query_rendering"><a class="anchor" href="#_ray_query_rendering"></a>Ray Query Rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This engine includes a ray-traced rendering mode built on Vulkan’s <strong>ray queries</strong>. Instead of building a full ray tracing pipeline (raygen / miss / hit shaders), ray queries let you perform intersection tests directly from regular shaders.</p>
+</div>
+<div class="paragraph">
+<p>In this sample we use ray queries from a <strong>compute shader</strong> to render the whole frame:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Build <strong>BLAS</strong> (per mesh) and a <strong>TLAS</strong> (scene instances).</p>
+</li>
+<li>
+<p>Dispatch a compute shader that:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Generates one primary ray per pixel from the camera.</p>
+</li>
+<li>
+<p>Uses <code>TraceRayInline()</code> to find intersections in the TLAS.</p>
+</li>
+<li>
+<p>Shades the hit using the same PBR utilities as the raster path.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Write the result into a storage image, then composite to the swapchain.</p>
+</li>
+</ul>
+</div>
+<div class="sect2">
+<h3 id="_why_ray_queries"><a class="anchor" href="#_why_ray_queries"></a>Why ray queries?</h3>
+<div class="paragraph">
+<p>Ray queries are a good fit for a “hybrid” renderer:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>You can call them from compute, fragment, or other shader stages.</p>
+</li>
+<li>
+<p>They reuse the standard descriptor system.</p>
+</li>
+<li>
+<p>They keep control flow in your shader code: you decide how to traverse, when to accept hits, and how to shade.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_high_level_architecture"><a class="anchor" href="#_high_level_architecture"></a>High-level architecture</h3>
+<div class="paragraph">
+<p>At a high level, Ray Query mode touches three areas:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Acceleration structures</strong>: built from the scene’s vertex and index buffers.</p>
+</li>
+<li>
+<p><strong>Descriptors</strong>: bind the TLAS, the output storage image, and the scene data needed for shading.</p>
+</li>
+<li>
+<p><strong>Shader</strong>: generate rays, do the query, shade the hit.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The important idea is that the ray query shader does not “own” the scene. It reads the same scene assets as rasterization (meshes, materials, textures), but through a separate descriptor set designed for the compute path.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_acceleration_structure_build_blastlas"><a class="anchor" href="#_acceleration_structure_build_blastlas"></a>Acceleration structure build (BLAS/TLAS)</h3>
+<div class="paragraph">
+<p>We build acceleration structures once the scene is ready:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>A BLAS is created per unique mesh.</p>
+</li>
+<li>
+<p>Each scene instance is added to the TLAS with its transform.</p>
+</li>
+<li>
+<p>Each TLAS instance encodes a custom instance index so the shader can index into a matching <code>GeometryInfo</code> table.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The Ray Query shader uses that per-instance index to look up:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>device addresses for vertex and index buffers</p>
+</li>
+<li>
+<p>the material index</p>
+</li>
+<li>
+<p>a per-instance normal transform for correct world-space normals</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_descriptor_layout"><a class="anchor" href="#_descriptor_layout"></a>Descriptor layout</h3>
+<div class="paragraph">
+<p>Ray Query mode uses a dedicated descriptor set layout. The exact binding numbers matter because they must match the shader.</p>
+</div>
+<div class="paragraph">
+<p>Typical bindings in this engine are:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Binding 0: a small Ray Query-specific UBO (camera matrices, exposure/gamma, toggles)</p>
+</li>
+<li>
+<p>Binding 1: the TLAS</p>
+</li>
+<li>
+<p>Binding 2: output storage image</p>
+</li>
+<li>
+<p>Binding 3: light buffer</p>
+</li>
+<li>
+<p>Binding 4: <code>GeometryInfo</code> buffer</p>
+</li>
+<li>
+<p>Binding 5: material buffer</p>
+</li>
+<li>
+<p>Binding 6: a large combined image sampler array used as a texture table</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_streaming_safe_texture_access"><a class="anchor" href="#_streaming_safe_texture_access"></a>Streaming-safe texture access</h3>
+<div class="paragraph">
+<p>This engine streams textures asynchronously. A key design choice for Ray Query mode is that the shader indexes textures through a fixed-size array (a “texture table”).</p>
+</div>
+<div class="paragraph">
+<p>At runtime:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Materials store texture <strong>indices</strong> into the table (baseColor, normal, metallic-roughness, occlusion, emissive).</p>
+</li>
+<li>
+<p>The renderer refreshes the table using the <strong>current</strong> texture handles.</p>
+</li>
+<li>
+<p>Slots <code>0..4</code> are reserved for shared default textures (so sampling always has a valid fallback).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This approach keeps shading simple in the shader: sampling uses <code>NonUniformResourceIndex()</code> and <code>SampleLevel(…​, 0.0)</code> (explicit LOD is important for compute).</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_dispatch_and_presenting_the_result"><a class="anchor" href="#_dispatch_and_presenting_the_result"></a>Dispatch and presenting the result</h3>
+<div class="paragraph">
+<p>The Ray Query compute shader writes to a storage image (typically HDR-capable).</p>
+</div>
+<div class="paragraph">
+<p>After dispatch:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>A barrier transitions the Ray Query output image from <code>GENERAL</code> (write) to <code>SHADER_READ_ONLY_OPTIMAL</code> (read).</p>
+</li>
+<li>
+<p>A fullscreen composite pass samples the output image and writes to the swapchain.</p>
+</li>
+<li>
+<p>A final transition prepares the swapchain for present.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This lets the engine reuse the same post-processing controls (exposure/gamma) for both raster and ray query paths.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Shader:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>shaders/ray_query.slang</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>CPU-side Ray Query build and descriptors:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_ray_query.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Render loop integration + UI:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Descriptor indexing features (for large sampler arrays):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_core.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

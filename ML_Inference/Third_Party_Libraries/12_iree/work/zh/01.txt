@@ -1,0 +1,151 @@
+# ML_Inference/Third_Party_Libraries/12_iree 译文 1/3（b001–b054）
+
+@@ b001
+IREE（OpenXLA）：面向机器学习的提前编译与即时编译
+
+@@ b002
+概述
+
+@@ b003
+IREE 是一个机器学习编译器和运行时，它把模型 lowering 成面向多个后端——Vulkan、Metal、CUDA 和 CPU——的高效可执行文件，特别注重可移植性和小的运行时占用。从概念上讲，IREE 接收一个高层模型（通常是 StableHLO 或其他 MLIR dialect），施加计算图级和内核级优化，然后生成后端特定的代码（Vulkan 就是 SPIR-V）。你把编译好的产物和一个很小的运行时一起发布，然后像调用普通库 API 一样调用其中的函数。
+
+@@ b004
+如果你想要“手写着色器”的性能，却又不想真的去写着色器，这就是那条路线。它非常适合作为本教程的第三条路线：在 Vulkan 上做编译器驱动的机器学习。
+
+@@ b005
+如果 MLIR/StableHLO/XLA 对你来说很陌生（60 秒速览）
+
+@@ b006
+本章里你会见到 MLIR、StableHLO、XLA 和 OpenXLA 这几个词。先给几个简短定义，免得你摸不着头脑：
+
+@@ b007
+MLIR：一个用来构建中间表示（IR）和变换的编译器基础设施。MLIR 把概念组织成一个个“dialect”（运算和类型的集合），用来表示不同的阶段或领域。IREE 在内部用 MLIR 把机器学习计算图逐步 lowering 到 Vulkan（经由 SPIR-V）这样的目标平台。StableHLO 本身就是一个 MLIR dialect。参见[术语表](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html)。
+
+@@ b008
+StableHLO：一种面向机器学习计算图的标准化中间表示（IR）。可以把它当作从框架导出之后的、可移植的神经网络“汇编语言”。很多工具都能生成或消费它。
+
+@@ b009
+XLA：一个成熟的编译器（来自 OpenXLA 项目），主要由 TensorFlow/JAX 使用，把 StableHLO/HLO lowering 到 CPU/GPU 后端。
+
+@@ b010
+IREE：OpenXLA 的另一个项目，专注于生成可部署的产物，面向 Vulkan（经由 SPIR-V）、Metal、CUDA 和 CPU 这类目标平台——并带一个小型运行时。
+
+@@ b011
+对 Vulkan 来说，典型路线是：StableHLO → IREE → SPIR-V（在 Vulkan 上运行）。如果你的模型还不是 StableHLO，也别担心——你可以从 ONNX 或 TFLite 出发再转换。我们在 [OpenXLA：XLA 和 StableHLO](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html)里讲背景，简明的定义（包括 MLIR）都收在[术语表](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html)里。
+
+@@ b012
+本章你要构建什么
+
+@@ b013
+读完本章，你将得到一条可复现的管线和应用代码，它能：
+
+@@ b014
+把训练好的模型转换/导出成 IREE 能理解的 StableHLO/MLIR
+
+@@ b015
+把该模型编译成以 Vulkan 为目标的 `.vmfb` 产物
+
+@@ b016
+从 C++ 加载该模块，并用新输入反复执行它
+
+@@ b017
+把产物和你的应用一起打包（桌面和 Android/嵌入式）
+
+@@ b018
+出问题时知道去哪里找原因（不支持的算子、形状、设备）
+
+@@ b019
+什么时候使用 IREE
+
+@@ b020
+对大多数游戏和应用来说，ONNX Runtime 或 TensorFlow Lite 能让你更快上线。在以下情况选择 IREE：
+
+@@ b021
+你想要一个小型运行时加提前编译（AOT），用于空间紧张的部署场景（嵌入式/移动/桌面工具）。
+
+@@ b022
+你需要 Vulkan 成为一等目标（发布 SPIR-V，在任何支持 Vulkan 计算的厂商硬件上都能运行）。
+
+@@ b023
+你想要跨厂商的可移植性能，而不依赖厂商 SDK。
+
+@@ b024
+你能接受在构建/CI 里跑一个编译步骤，并发布编译好的模块。
+
+@@ b025
+端到端工作流（实操）
+
+@@ b026
+如今最简单的路径是：导出成 StableHLO（或经由上游工具导入），用 `iree-compile` 以 Vulkan 为目标编译，然后在 C/C++ 里加载并调用编译好的模块。
+
+@@ b027
+0) 你需要的工具
+
+@@ b028
+在谈概念或展示命令之前，先确保你真的能把它们跑起来。你会用到两样东西：IREE 命令行工具（编译器和几个辅助工具），以及你的 C/C++ 应用要链接的 IREE 运行时。对日常桌面开发来说，最快的路径是用 Python wheel 安装这套 CLI，然后确认它们已经在你的 PATH 里。
+
+@@ b030
+对你的应用来说，你要链接的是 IREE 的小型 C 运行时。在某些平台上你可以直接用预构建包；在另一些平台上你要从源码构建，并把 CMake 包/头文件安装到一个你的项目能找到的已知前缀（prefix）目录里。本章后面接上一个最小 C++ 程序时，我们会给出 CMake 方面的说明。
+
+@@ b031
+这就是入门所需的全部工具：一个你会在构建或 CI 里运行的编译器，和一个你会链接进应用的轻量运行时。
+
+@@ b032
+命令之前，先讲思路
+
+@@ b033
+心智模型是这样的。你从一个编译器友好的形式（最常见的是 StableHLO，一个 MLIR dialect）的训练好的模型出发。IREE 接收这个模型，优化它，把它 lowering 成目标代码——Vulkan 就是 SPIR-V——然后打包成单个文件（`.vmfb`）。运行时，你的应用加载这个文件，让 IREE 指向你的 Vulkan 设备，并按名字调用函数。不用写着色器，不用驱动专属的 SDK——只需要一个很小的运行时，替你录制 Vulkan 计算工作。
+
+@@ b034
+如果 MLIR 或 StableHLO 是新词，就把 MLIR 当作编译器框架，把 StableHLO 当作“可移植的机器学习汇编”。XLA 和 IREE 都是 OpenXLA 的一部分：XLA 通常由 TensorFlow/JAX 使用；IREE 则是我们用来抵达 Vulkan 的、以部署为重点的路径。你可以在[术语表](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html)里找到清晰的定义，在 [OpenXLA](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html)里看到一篇简短的讲解。本章你只需要记住一条流程：StableHLO → IREE → SPIR-V（在 Vulkan 上运行）。
+
+@@ b035
+本章你要构建什么
+
+@@ b036
+我们会构建一条可以直接放进任何项目的可复现管线：把训练好的模型导出成 IREE 能理解的形式，把它编译成以 Vulkan 为目标的 `.vmfb`，从 C++ 加载它，然后在新输入的循环里调用它。途中我们还会讲如何把产物放在你的应用旁边一起打包，以及如何诊断常见的“首次运行”问题（函数名不对、不支持的算子、形状不匹配、设备问题）。
+
+@@ b037
+什么时候使用 IREE
+
+@@ b038
+对许多应用来说，ONNX Runtime 或 TensorFlow Lite 是上线最快的路径。当你想要小型运行时和提前编译、需要 Vulkan 成为跨厂商的一等目标，并且乐于在构建或 CI 里跑一个编译步骤、把编译好的模块作为应用的一部分发布时，就选 IREE。
+
+@@ b039
+端到端工作流
+
+@@ b040
+日常的正常流程是：导出成 StableHLO（或从你的框架转换），用 `iree-compile` 为 Vulkan 编译，然后在 C/C++ 里加载并调用编译好的模块。
+
+@@ b041
+1) 导出或准备模型
+
+@@ b042
+先把训练好的模型导出成编译器能理解的东西。StableHLO 是最直接的路线。如果你从 ONNX 或 TFLite 出发，就用你的框架生态里现有的工具转换成 StableHLO——具体命令会随时间演变，但这条路径已经很成熟。这里我们会把 Python 的用量压到最低；目标只是产出 `iree-compile` 能消费的 StableHLO（或 MLIR）。
+
+@@ b043
+趁现在把形状和布局敲定。如果你的函数有动态维度，决定好运行时实际会用什么，并在导出和调用之间保持一致。还要选一个和你的 Vulkan 预处理匹配的张量布局（NCHW 或 NHWC），免得之后来回倒腾数据。
+
+@@ b044
+2) 为 Vulkan 编译
+
+@@ b045
+现在编译成可部署的模块（`.vmfb`）：
+
+@@ b047
+`--iree-hal-target-backends=vulkan` 这个标志选择 Vulkan 后端（IREE 会在底层生成 SPIR-V）。你可以为数值行为和布局添加标志——验证过正确性之后，fp16 往往是不错的下一步——但先从简单的开始，先做测量。
+
+@@ b048
+不用写任何代码就验证编译好的模块：
+
+@@ b050
+如果你的函数名不是 `main`，就用你的导出实际生成的名字。
+
+@@ b051
+3) 最小运行时：加载并调用
+
+@@ b052
+IREE 的运行时是一个小巧的 C API。下面是一个最小、自包含的骨架：加载编译好的模块，创建 Vulkan 设备，并运行一个入口函数。为了简洁它用 C++ 写成，但用的是 C API 类型。
+
+@@ b054
+这里刻意保持最小。真实的应用会把设备/队列池化、复用列表、预分配缓冲区。HAL 模块把编译好的程序和你的 Vulkan 设备桥接起来，因此分发在底层被录制到 Vulkan 上执行。

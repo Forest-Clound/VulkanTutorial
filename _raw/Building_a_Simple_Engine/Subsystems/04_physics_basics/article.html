@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subsystems: Physics Basics :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subsystems: Physics Basics</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_physics_system_fundamentals">Physics System Fundamentals</a><ul><li data-level="2"><a href="#_physics_system_architecture">Physics System Architecture</a></li><li data-level="2"><a href="#_basic_physics_system_implementation">Basic Physics System Implementation</a></li><li data-level="2"><a href="#_integrating_with_the_engine">Integrating with the Engine</a></li><li data-level="2"><a href="#_basic_implementation_of_physics_simulation">Basic Implementation of Physics Simulation</a></li><li data-level="2"><a href="#_basic_usage_example">Basic Usage Example</a></li><li data-level="2"><a href="#_limitations_of_basic_physics_systems">Limitations of Basic Physics Systems</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_physics_system_fundamentals"><a class="anchor" href="#_physics_system_fundamentals"></a>Physics System Fundamentals</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before we explore how Vulkan can accelerate physics simulations, let’s establish a foundation by implementing a basic physics system for our engine. This will give us a framework that we can later enhance with Vulkan compute capabilities.</p>
+</div>
+<div class="sect2">
+<h3 id="_physics_system_architecture"><a class="anchor" href="#_physics_system_architecture"></a>Physics System Architecture</h3>
+<div class="paragraph">
+<p>A typical game physics system consists of several key components:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Rigid Body Dynamics</strong>: Simulation of solid objects with mass, velocity, and rotational properties.</p>
+</li>
+<li>
+<p><strong>Collision Detection</strong>: Determining when objects intersect or contact each other.</p>
+</li>
+<li>
+<p><strong>Collision Response</strong>: Calculating how objects should react when they collide.</p>
+</li>
+<li>
+<p><strong>Constraints</strong>: Limiting the movement of objects based on joints, hinges, or other connections.</p>
+</li>
+<li>
+<p><strong>Continuous Collision Detection</strong>: Handling fast-moving objects that might pass through others between frames.</p>
+</li>
+<li>
+<p><strong>Spatial Partitioning</strong>: Optimizing collision detection by dividing the world into regions.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Let’s implement a simple physics system that covers these basics, using a modern C++ approach consistent with our engine’s design.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_physics_system_implementation"><a class="anchor" href="#_basic_physics_system_implementation"></a>Basic Physics System Implementation</h3>
+<div class="paragraph">
+<p>We’ll start by defining the core classes for our physics system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Physics.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">pragma</span> once</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vector&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;memory&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;unordered_map&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;string&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/gtc/quaternion.hpp&gt;</span></span>
+
+<span class="hljs-keyword">namespace</span> Engine {
+<span class="hljs-keyword">namespace</span> Physics {
+
+<span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ColliderType</span> {</span>
+    Box,
+    Sphere,
+    Capsule,
+    Mesh
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Collider</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-keyword">virtual</span> ~Collider() = <span class="hljs-keyword">default</span>;
+    <span class="hljs-function"><span class="hljs-keyword">virtual</span> ColliderType <span class="hljs-title">GetType</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>= <span class="hljs-number">0</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetOffset</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; offset)</span> </span>{ m_Offset = offset; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetOffset</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Offset; }
+
+<span class="hljs-keyword">protected</span>:
+    glm::vec3 m_Offset = glm::vec3(<span class="hljs-number">0.0f</span>);
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">BoxCollider</span> :</span> <span class="hljs-keyword">public</span> Collider {
+<span class="hljs-keyword">public</span>:
+    BoxCollider(<span class="hljs-keyword">const</span> glm::vec3&amp; halfExtents) : m_HalfExtents(halfExtents) {}
+
+    <span class="hljs-function">ColliderType <span class="hljs-title">GetType</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">override</span> </span>{ <span class="hljs-keyword">return</span> ColliderType::Box; }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetHalfExtents</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_HalfExtents; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetHalfExtents</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; halfExtents)</span> </span>{ m_HalfExtents = halfExtents; }
+
+<span class="hljs-keyword">private</span>:
+    glm::vec3 m_HalfExtents;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">SphereCollider</span> :</span> <span class="hljs-keyword">public</span> Collider {
+<span class="hljs-keyword">public</span>:
+    SphereCollider(<span class="hljs-keyword">float</span> radius) : m_Radius(radius) {}
+
+    <span class="hljs-function">ColliderType <span class="hljs-title">GetType</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">override</span> </span>{ <span class="hljs-keyword">return</span> ColliderType::Sphere; }
+
+    <span class="hljs-function"><span class="hljs-keyword">float</span> <span class="hljs-title">GetRadius</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Radius; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetRadius</span><span class="hljs-params">(<span class="hljs-keyword">float</span> radius)</span> </span>{ m_Radius = radius; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">float</span> m_Radius;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">RigidBody</span> {</span>
+<span class="hljs-keyword">public</span>:
+    RigidBody();
+    ~RigidBody();
+
+    <span class="hljs-comment">// Kinematic state</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetPosition</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; position)</span> </span>{ m_Position = position; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetRotation</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::quat&amp; rotation)</span> </span>{ m_Rotation = rotation; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetLinearVelocity</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; velocity)</span> </span>{ m_LinearVelocity = velocity; }
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetAngularVelocity</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; velocity)</span> </span>{ m_AngularVelocity = velocity; }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetPosition</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Position; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::quat&amp; <span class="hljs-title">GetRotation</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Rotation; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetLinearVelocity</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_LinearVelocity; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetAngularVelocity</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_AngularVelocity; }
+
+    <span class="hljs-comment">// Physical properties</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetMass</span><span class="hljs-params">(<span class="hljs-keyword">float</span> mass)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">float</span> <span class="hljs-title">GetMass</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Mass; }
+    <span class="hljs-function"><span class="hljs-keyword">float</span> <span class="hljs-title">GetInverseMass</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_InverseMass; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetRestitution</span><span class="hljs-params">(<span class="hljs-keyword">float</span> restitution)</span> </span>{ m_Restitution = restitution; }
+    <span class="hljs-function"><span class="hljs-keyword">float</span> <span class="hljs-title">GetRestitution</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Restitution; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetFriction</span><span class="hljs-params">(<span class="hljs-keyword">float</span> friction)</span> </span>{ m_Friction = friction; }
+    <span class="hljs-function"><span class="hljs-keyword">float</span> <span class="hljs-title">GetFriction</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Friction; }
+
+    <span class="hljs-comment">// Collider management</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetCollider</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Collider&gt; collider)</span> </span>{ m_Collider = collider; }
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Collider&gt; <span class="hljs-title">GetCollider</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Collider; }
+
+    <span class="hljs-comment">// Forces and impulses</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ApplyForce</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; force)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ApplyImpulse</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; impulse)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ApplyTorque</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; torque)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ApplyTorqueImpulse</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; torqueImpulse)</span></span>;
+
+    <span class="hljs-comment">// Simulation flags</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetKinematic</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> kinematic)</span> </span>{ m_IsKinematic = kinematic; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsKinematic</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_IsKinematic; }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetGravityEnabled</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enabled)</span> </span>{ m_UseGravity = enabled; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsGravityEnabled</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_UseGravity; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Kinematic state</span>
+    glm::vec3 m_Position = glm::vec3(<span class="hljs-number">0.0f</span>);
+    glm::quat m_Rotation = glm::quat(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    glm::vec3 m_LinearVelocity = glm::vec3(<span class="hljs-number">0.0f</span>);
+    glm::vec3 m_AngularVelocity = glm::vec3(<span class="hljs-number">0.0f</span>);
+
+    <span class="hljs-comment">// Forces</span>
+    glm::vec3 m_AccumulatedForce = glm::vec3(<span class="hljs-number">0.0f</span>);
+    glm::vec3 m_AccumulatedTorque = glm::vec3(<span class="hljs-number">0.0f</span>);
+
+    <span class="hljs-comment">// Physical properties</span>
+    <span class="hljs-keyword">float</span> m_Mass = <span class="hljs-number">1.0f</span>;
+    <span class="hljs-keyword">float</span> m_InverseMass = <span class="hljs-number">1.0f</span>;
+    glm::mat3 m_InertiaTensor = glm::mat3(<span class="hljs-number">1.0f</span>);
+    glm::mat3 m_InverseInertiaTensor = glm::mat3(<span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">float</span> m_Restitution = <span class="hljs-number">0.5f</span>;
+    <span class="hljs-keyword">float</span> m_Friction = <span class="hljs-number">0.5f</span>;
+
+    <span class="hljs-comment">// Collision</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Collider&gt; m_Collider;
+
+    <span class="hljs-comment">// Flags</span>
+    <span class="hljs-keyword">bool</span> m_IsKinematic = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">bool</span> m_UseGravity = <span class="hljs-literal">true</span>;
+
+    <span class="hljs-comment">// Update inertia tensor based on mass and collider</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">UpdateInertiaTensor</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-keyword">friend</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicsSystem</span>;</span>
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">CollisionInfo</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt; bodyA;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt; bodyB;
+    glm::vec3 contactPoint;
+    glm::vec3 normal;
+    <span class="hljs-keyword">float</span> penetrationDepth;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicsSystem</span> {</span>
+<span class="hljs-keyword">public</span>:
+    PhysicsSystem();
+    ~PhysicsSystem();
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Initialize</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Shutdown</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Update physics simulation</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span></span>;
+
+    <span class="hljs-comment">// RigidBody management</span>
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt; <span class="hljs-title">CreateRigidBody</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">DestroyRigidBody</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt; body)</span></span>;
+
+    <span class="hljs-comment">// World settings</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetGravity</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; gravity)</span> </span>{ m_Gravity = gravity; }
+    <span class="hljs-function"><span class="hljs-keyword">const</span> glm::vec3&amp; <span class="hljs-title">GetGravity</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_Gravity; }
+
+    <span class="hljs-comment">// Collision detection</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Raycast</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; origin, <span class="hljs-keyword">const</span> glm::vec3&amp; direction, <span class="hljs-keyword">float</span> maxDistance, RaycastHit&amp; hit)</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt;&gt; m_RigidBodies;
+    glm::vec3 m_Gravity = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-9.81f</span>, <span class="hljs-number">0.0f</span>);
+
+    <span class="hljs-comment">// Simulation steps</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">IntegrateForces</span><span class="hljs-params">(RigidBody&amp; body, <span class="hljs-keyword">float</span> deltaTime)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">IntegrateVelocities</span><span class="hljs-params">(RigidBody&amp; body, <span class="hljs-keyword">float</span> deltaTime)</span></span>;
+
+    <span class="hljs-comment">// Collision detection and response</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">DetectCollisions</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;CollisionInfo&gt;&amp; collisions)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ResolveCollisions</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;CollisionInfo&gt;&amp; collisions)</span></span>;
+
+    <span class="hljs-comment">// Helper functions for collision detection</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">CheckCollision</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">SphereVsSphere</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">BoxVsBox</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">SphereVsBox</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span></span>;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">RaycastHit</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;RigidBody&gt; body;
+    glm::vec3 point;
+    glm::vec3 normal;
+    <span class="hljs-keyword">float</span> distance;
+};
+
+} <span class="hljs-comment">// namespace Physics</span>
+} <span class="hljs-comment">// namespace Engine</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This basic structure provides a foundation for simulating rigid body physics with collision detection and response. In a real implementation, you would likely use a physics library like Bullet, PhysX, or Havok for more advanced features and optimizations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integrating_with_the_engine"><a class="anchor" href="#_integrating_with_the_engine"></a>Integrating with the Engine</h3>
+<div class="paragraph">
+<p>To integrate our physics system with the rest of our engine, we’ll add it to our engine’s main class:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Engine.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"Physics.h"</span></span>
+
+<span class="hljs-keyword">namespace</span> Engine {
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Engine</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// ... existing engine code ...</span>
+
+    <span class="hljs-function">Physics::PhysicsSystem&amp; <span class="hljs-title">GetPhysicsSystem</span><span class="hljs-params">()</span> </span>{ <span class="hljs-keyword">return</span> m_PhysicsSystem; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// ... existing engine members ...</span>
+
+    Physics::PhysicsSystem m_PhysicsSystem;
+};
+
+} <span class="hljs-comment">// namespace Engine</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And we’ll initialize it during engine startup:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::Initialize</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... existing initialization code ...</span>
+
+    m_PhysicsSystem.Initialize();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::Shutdown</span><span class="hljs-params">()</span> </span>{
+    m_PhysicsSystem.Shutdown();
+
+    <span class="hljs-comment">// ... existing shutdown code ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_implementation_of_physics_simulation"><a class="anchor" href="#_basic_implementation_of_physics_simulation"></a>Basic Implementation of Physics Simulation</h3>
+<div class="paragraph">
+<p>To keep the update loop easy to follow, think of a fixed‑timestep frame as six steps:</p>
+</div>
+<div class="paragraph">
+<p>1) Accumulate forces (e.g., gravity, user forces)
+2) Integrate forces (update velocities with damping)
+3) Detect collisions (broad/narrow checks per pair)
+4) Resolve collisions (impulses + positional correction)
+5) Integrate velocities (update positions and orientations)
+6) Clear forces (prepare for next step)</p>
+</div>
+<div class="paragraph">
+<p>Let’s implement the core physics simulation functions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Physics.cpp</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"Physics.h"</span></span>
+
+<span class="hljs-keyword">namespace</span> Engine {
+<span class="hljs-keyword">namespace</span> Physics {
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Fixed timestep for stability</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> fixedTimeStep = <span class="hljs-number">1.0f</span> / <span class="hljs-number">60.0f</span>;
+
+    <span class="hljs-comment">// Accumulate forces (e.g., gravity)</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; body : m_RigidBodies) {
+        <span class="hljs-keyword">if</span> (!body-&gt;IsKinematic() &amp;&amp; body-&gt;IsGravityEnabled()) {
+            body-&gt;m_AccumulatedForce += m_Gravity * body-&gt;m_Mass;
+        }
+    }
+
+    <span class="hljs-comment">// Integrate forces</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; body : m_RigidBodies) {
+        <span class="hljs-keyword">if</span> (!body-&gt;IsKinematic()) {
+            IntegrateForces(*body, fixedTimeStep);
+        }
+    }
+
+    <span class="hljs-comment">// Detect and resolve collisions</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;CollisionInfo&gt; collisions;
+    DetectCollisions(collisions);
+    ResolveCollisions(collisions);
+
+    <span class="hljs-comment">// Integrate velocities</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; body : m_RigidBodies) {
+        <span class="hljs-keyword">if</span> (!body-&gt;IsKinematic()) {
+            IntegrateVelocities(*body, fixedTimeStep);
+        }
+    }
+
+    <span class="hljs-comment">// Clear accumulated forces</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; body : m_RigidBodies) {
+        body-&gt;m_AccumulatedForce = glm::vec3(<span class="hljs-number">0.0f</span>);
+        body-&gt;m_AccumulatedTorque = glm::vec3(<span class="hljs-number">0.0f</span>);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::IntegrateForces</span><span class="hljs-params">(RigidBody&amp; body, <span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Update linear velocity</span>
+    body.m_LinearVelocity += (body.m_AccumulatedForce * body.m_InverseMass) * deltaTime;
+
+    <span class="hljs-comment">// Update angular velocity</span>
+    body.m_AngularVelocity += glm::vec3(body.m_InverseInertiaTensor * glm::vec4(body.m_AccumulatedTorque, <span class="hljs-number">0.0f</span>)) * deltaTime;
+
+    <span class="hljs-comment">// Apply damping</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> linearDamping = <span class="hljs-number">0.01f</span>;
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> angularDamping = <span class="hljs-number">0.01f</span>;
+    body.m_LinearVelocity *= (<span class="hljs-number">1.0f</span> - linearDamping);
+    body.m_AngularVelocity *= (<span class="hljs-number">1.0f</span> - angularDamping);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::IntegrateVelocities</span><span class="hljs-params">(RigidBody&amp; body, <span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Update position</span>
+    body.m_Position += body.m_LinearVelocity * deltaTime;
+
+    <span class="hljs-comment">// Update rotation</span>
+    <span class="hljs-function">glm::quat <span class="hljs-title">angularVelocityQuat</span><span class="hljs-params">(<span class="hljs-number">0.0f</span>, body.m_AngularVelocity.x, body.m_AngularVelocity.y, body.m_AngularVelocity.z)</span></span>;
+    body.m_Rotation += (angularVelocityQuat * body.m_Rotation) * <span class="hljs-number">0.5f</span> * deltaTime;
+    body.m_Rotation = glm::normalize(body.m_Rotation);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::DetectCollisions</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;CollisionInfo&gt;&amp; collisions)</span> </span>{
+    <span class="hljs-comment">// Simple O(n²) collision detection</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; m_RigidBodies.size(); i++) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> j = i + <span class="hljs-number">1</span>; j &lt; m_RigidBodies.size(); j++) {
+            <span class="hljs-keyword">auto</span>&amp; bodyA = m_RigidBodies[i];
+            <span class="hljs-keyword">auto</span>&amp; bodyB = m_RigidBodies[j];
+
+            <span class="hljs-comment">// Skip if both bodies are kinematic</span>
+            <span class="hljs-keyword">if</span> (bodyA-&gt;IsKinematic() &amp;&amp; bodyB-&gt;IsKinematic()) {
+                <span class="hljs-keyword">continue</span>;
+            }
+
+            <span class="hljs-comment">// Skip if either body doesn't have a collider</span>
+            <span class="hljs-keyword">if</span> (!bodyA-&gt;GetCollider() || !bodyB-&gt;GetCollider()) {
+                <span class="hljs-keyword">continue</span>;
+            }
+
+            CollisionInfo info;
+            <span class="hljs-keyword">if</span> (CheckCollision(*bodyA, *bodyB, info)) {
+                info.bodyA = bodyA;
+                info.bodyB = bodyB;
+                collisions.push_back(info);
+            }
+        }
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::ResolveCollisions</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;CollisionInfo&gt;&amp; collisions)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; collision : collisions) {
+        <span class="hljs-keyword">auto</span> bodyA = collision.bodyA;
+        <span class="hljs-keyword">auto</span> bodyB = collision.bodyB;
+
+        <span class="hljs-comment">// Calculate relative velocity</span>
+        glm::vec3 relativeVelocity = bodyB-&gt;m_LinearVelocity - bodyA-&gt;m_LinearVelocity;
+
+        <span class="hljs-comment">// Calculate impulse magnitude</span>
+        <span class="hljs-keyword">float</span> velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
+
+        <span class="hljs-comment">// Don't resolve if velocities are separating</span>
+        <span class="hljs-keyword">if</span> (velocityAlongNormal &gt; <span class="hljs-number">0</span>) {
+            <span class="hljs-keyword">continue</span>;
+        }
+
+        <span class="hljs-comment">// Calculate restitution (bounciness)</span>
+        <span class="hljs-keyword">float</span> restitution = <span class="hljs-built_in">std</span>::min(bodyA-&gt;m_Restitution, bodyB-&gt;m_Restitution);
+
+        <span class="hljs-comment">// Calculate impulse scalar</span>
+        <span class="hljs-keyword">float</span> j = -(<span class="hljs-number">1.0f</span> + restitution) * velocityAlongNormal;
+        j /= bodyA-&gt;m_InverseMass + bodyB-&gt;m_InverseMass;
+
+        <span class="hljs-comment">// Apply impulse</span>
+        glm::vec3 impulse = collision.normal * j;
+
+        <span class="hljs-keyword">if</span> (!bodyA-&gt;IsKinematic()) {
+            bodyA-&gt;m_LinearVelocity -= impulse * bodyA-&gt;m_InverseMass;
+        }
+
+        <span class="hljs-keyword">if</span> (!bodyB-&gt;IsKinematic()) {
+            bodyB-&gt;m_LinearVelocity += impulse * bodyB-&gt;m_InverseMass;
+        }
+
+        <span class="hljs-comment">// Resolve penetration (position correction)</span>
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> percent = <span class="hljs-number">0.2f</span>; <span class="hljs-comment">// usually 20% to 80%</span>
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> slop = <span class="hljs-number">0.01f</span>; <span class="hljs-comment">// small penetration allowed</span>
+        glm::vec3 correction = <span class="hljs-built_in">std</span>::max(collision.penetrationDepth - slop, <span class="hljs-number">0.0f</span>) * percent * collision.normal / (bodyA-&gt;m_InverseMass + bodyB-&gt;m_InverseMass);
+
+        <span class="hljs-keyword">if</span> (!bodyA-&gt;IsKinematic()) {
+            bodyA-&gt;m_Position -= correction * bodyA-&gt;m_InverseMass;
+        }
+
+        <span class="hljs-keyword">if</span> (!bodyB-&gt;IsKinematic()) {
+            bodyB-&gt;m_Position += correction * bodyB-&gt;m_InverseMass;
+        }
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">PhysicsSystem::CheckCollision</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span> </span>{
+    <span class="hljs-keyword">auto</span> colliderA = bodyA.GetCollider();
+    <span class="hljs-keyword">auto</span> colliderB = bodyB.GetCollider();
+
+    <span class="hljs-keyword">if</span> (colliderA-&gt;GetType() == ColliderType::Sphere &amp;&amp; colliderB-&gt;GetType() == ColliderType::Sphere) {
+        <span class="hljs-keyword">return</span> SphereVsSphere(bodyA, bodyB, info);
+    }
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (colliderA-&gt;GetType() == ColliderType::Box &amp;&amp; colliderB-&gt;GetType() == ColliderType::Box) {
+        <span class="hljs-keyword">return</span> BoxVsBox(bodyA, bodyB, info);
+    }
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (colliderA-&gt;GetType() == ColliderType::Sphere &amp;&amp; colliderB-&gt;GetType() == ColliderType::Box) {
+        <span class="hljs-keyword">return</span> SphereVsBox(bodyA, bodyB, info);
+    }
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (colliderA-&gt;GetType() == ColliderType::Box &amp;&amp; colliderB-&gt;GetType() == ColliderType::Sphere) {
+        <span class="hljs-keyword">bool</span> result = SphereVsBox(bodyB, bodyA, info);
+        <span class="hljs-keyword">if</span> (result) {
+            <span class="hljs-comment">// Flip normal direction</span>
+            info.normal = -info.normal;
+        }
+        <span class="hljs-keyword">return</span> result;
+    }
+
+    <span class="hljs-comment">// Unsupported collision types</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">PhysicsSystem::SphereVsSphere</span><span class="hljs-params">(<span class="hljs-keyword">const</span> RigidBody&amp; bodyA, <span class="hljs-keyword">const</span> RigidBody&amp; bodyB, CollisionInfo&amp; info)</span> </span>{
+    <span class="hljs-keyword">auto</span> sphereA = <span class="hljs-built_in">std</span>::static_pointer_cast&lt;SphereCollider&gt;(bodyA.GetCollider());
+    <span class="hljs-keyword">auto</span> sphereB = <span class="hljs-built_in">std</span>::static_pointer_cast&lt;SphereCollider&gt;(bodyB.GetCollider());
+
+    glm::vec3 posA = bodyA.GetPosition() + sphereA-&gt;GetOffset();
+    glm::vec3 posB = bodyB.GetPosition() + sphereB-&gt;GetOffset();
+
+    <span class="hljs-keyword">float</span> radiusA = sphereA-&gt;GetRadius();
+    <span class="hljs-keyword">float</span> radiusB = sphereB-&gt;GetRadius();
+
+    glm::vec3 direction = posB - posA;
+    <span class="hljs-keyword">float</span> distance = glm::length(direction);
+    <span class="hljs-keyword">float</span> minDistance = radiusA + radiusB;
+
+    <span class="hljs-keyword">if</span> (distance &gt;= minDistance) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-comment">// Normalize direction</span>
+    direction = distance &gt; <span class="hljs-number">0.0001f</span> ? direction / distance : glm::vec3(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>);
+
+    info.contactPoint = posA + direction * radiusA;
+    info.normal = direction;
+    info.penetrationDepth = minDistance - distance;
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}
+
+<span class="hljs-comment">// Implementation of BoxVsBox and SphereVsBox collision detection would go here</span>
+<span class="hljs-comment">// These are more complex and would require additional helper functions</span>
+
+} <span class="hljs-comment">// namespace Physics</span>
+} <span class="hljs-comment">// namespace Engine</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_usage_example"><a class="anchor" href="#_basic_usage_example"></a>Basic Usage Example</h3>
+<div class="paragraph">
+<p>Here’s how you might use this physics system in a game:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Game code</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Game::Initialize</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Create a ground plane</span>
+    <span class="hljs-keyword">auto</span> ground = m_Engine.GetPhysicsSystem().CreateRigidBody();
+    ground-&gt;SetPosition(glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>, <span class="hljs-number">0.0f</span>));
+    ground-&gt;SetKinematic(<span class="hljs-literal">true</span>); <span class="hljs-comment">// Static object</span>
+    <span class="hljs-keyword">auto</span> groundCollider = <span class="hljs-built_in">std</span>::make_shared&lt;Physics::BoxCollider&gt;(glm::vec3(<span class="hljs-number">50.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">50.0f</span>));
+    ground-&gt;SetCollider(groundCollider);
+
+    <span class="hljs-comment">// Create a dynamic box</span>
+    <span class="hljs-keyword">auto</span> box = m_Engine.GetPhysicsSystem().CreateRigidBody();
+    box-&gt;SetPosition(glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">5.0f</span>, <span class="hljs-number">0.0f</span>));
+    box-&gt;SetMass(<span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">auto</span> boxCollider = <span class="hljs-built_in">std</span>::make_shared&lt;Physics::BoxCollider&gt;(glm::vec3(<span class="hljs-number">0.5f</span>, <span class="hljs-number">0.5f</span>, <span class="hljs-number">0.5f</span>));
+    box-&gt;SetCollider(boxCollider);
+
+    <span class="hljs-comment">// Create a dynamic sphere</span>
+    <span class="hljs-keyword">auto</span> sphere = m_Engine.GetPhysicsSystem().CreateRigidBody();
+    sphere-&gt;SetPosition(glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">10.0f</span>, <span class="hljs-number">0.0f</span>));
+    sphere-&gt;SetMass(<span class="hljs-number">2.0f</span>);
+    <span class="hljs-keyword">auto</span> sphereCollider = <span class="hljs-built_in">std</span>::make_shared&lt;Physics::SphereCollider&gt;(<span class="hljs-number">0.7f</span>);
+    sphere-&gt;SetCollider(sphereCollider);
+
+    <span class="hljs-comment">// Store references to our objects</span>
+    m_PhysicsObjects.push_back(ground);
+    m_PhysicsObjects.push_back(box);
+    m_PhysicsObjects.push_back(sphere);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Game::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Update physics</span>
+    m_Engine.GetPhysicsSystem().Update(deltaTime);
+
+    <span class="hljs-comment">// Update visual representations of physics objects</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; physicsObject : m_PhysicsObjects) {
+        <span class="hljs-keyword">auto</span> visualObject = m_PhysicsToVisualMap[physicsObject];
+        <span class="hljs-keyword">if</span> (visualObject) {
+            visualObject-&gt;SetPosition(physicsObject-&gt;GetPosition());
+            visualObject-&gt;SetRotation(physicsObject-&gt;GetRotation());
+        }
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Game::OnExplosion</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; position, <span class="hljs-keyword">float</span> force)</span> </span>{
+    <span class="hljs-comment">// Apply radial impulse to nearby objects</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; physicsObject : m_PhysicsObjects) {
+        <span class="hljs-keyword">if</span> (!physicsObject-&gt;IsKinematic()) {
+            glm::vec3 direction = physicsObject-&gt;GetPosition() - position;
+            <span class="hljs-keyword">float</span> distance = glm::length(direction);
+
+            <span class="hljs-keyword">if</span> (distance &lt; <span class="hljs-number">10.0f</span>) {
+                direction = glm::normalize(direction);
+                <span class="hljs-keyword">float</span> impulseMagnitude = force * (<span class="hljs-number">1.0f</span> - distance / <span class="hljs-number">10.0f</span>);
+                physicsObject-&gt;ApplyImpulse(direction * impulseMagnitude);
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_limitations_of_basic_physics_systems"><a class="anchor" href="#_limitations_of_basic_physics_systems"></a>Limitations of Basic Physics Systems</h3>
+<div class="paragraph">
+<p>While this basic physics system provides the essential functionality for simulating rigid bodies in a game, it has several limitations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Performance</strong>: The O(n²) collision detection becomes a bottleneck with many objects.</p>
+</li>
+<li>
+<p><strong>Limited Collision Shapes</strong>: We’ve only implemented basic shapes like boxes and spheres.</p>
+</li>
+<li>
+<p><strong>Stability Issues</strong>: Simple integrators and collision resolution can lead to instability.</p>
+</li>
+<li>
+<p><strong>No Continuous Collision Detection</strong>: Fast-moving objects might tunnel through thin obstacles.</p>
+</li>
+<li>
+<p><strong>Limited Constraints</strong>: We haven’t implemented joints, springs, or other constraints.</p>
+</li>
+<li>
+<p><strong>CPU-Bound Processing</strong>: All calculations are performed on the CPU, limiting scalability.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore how Vulkan compute shaders can address these limitations by offloading physics calculations to the GPU, particularly for large-scale simulations with many objects.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_vulkan_audio.html" class="xref page">Previous: Vulkan for Audio Processing</a> | <a href="05_vulkan_physics.html" class="xref page">Next: Vulkan for Physics Simulation</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,101 @@
+b001 h1       L10    | Practical Examples
+b002 h2       L12    | Introduction
+b003 p        L14    | Theory and concepts are essential, but nothing beats working code. You’ve learned about GPU resource sharing, data transfer optimization, and integration patterns. Now it’s time to see how these concepts come together in real applications.
+b004 p        L16    | This chapter provides complete, working examples of integrating ML inference libraries with Vulkan applications. We’ll build three practical examples: a desktop application using ONNX Runtime with shared GPU memory, a mobile application using TensorFlow Lite on Android, and a real-time inference pipeline that processes frames at 60 FPS. Each example includes full code, detailed explanations, and practical guidance on common pitfalls and solutions.
+b005 p        L18    | These aren’t toy examples—they’re production-ready patterns you can adapt to your own applications. The code is complete enough to compile and run, but focused enough to understand. Let’s dive in.
+b006 h2       L20    | Example 1: Desktop Object Detection with ONNX Runtime
+b007 p        L22    | Our first example demonstrates the most common desktop scenario: running object detection on rendered frames using ONNX Runtime with OpenCL execution provider, sharing GPU memory between Vulkan and OpenCL.
+b008 h3       L24    | The Scenario
+b009 p        L26    | You’re building a game or graphics application that renders a 3D scene. You want to run object detection on each frame to identify objects in the scene—maybe for gameplay mechanics, analytics, or debugging. The naive approach (render, read back to CPU, upload to ML library, run inference, read back results) is too slow. Instead, we’ll share GPU memory directly.
+b010 h3       L28    | Architecture Overview
+b011 p        L30    | Before we dive into code, let’s understand how the pieces fit together. Think of this as a relay race where Vulkan and OpenCL pass the baton (GPU memory) back and forth, but instead of runners physically handing off a baton, they use semaphores to signal "I’m done, you can go now."
+b012 p        L32    | Here’s the flow:
+b013 p        L34    | Vulkan renders your 3D scene to a special texture—one that’s allocated with external memory support so OpenCL can access it. When rendering finishes, Vulkan signals a semaphore. OpenCL, which has been waiting on that semaphore, wakes up and tells ONNX Runtime "the data is ready." ONNX Runtime runs inference directly on that shared texture—no copying to CPU, no uploading back to GPU. When inference completes, OpenCL signals another semaphore. Vulkan waits on that semaphore before using the results.
+b014 p        L36    | The beauty of this approach? Everything stays on the GPU. Zero CPU roundtrips. The data never leaves GPU memory, and the CPU is only involved in coordinating the work, not moving data around.
+b015 h3       L38    | Step 1: Setting Up Shared Memory
+b016 p        L40    | The foundation of this entire approach is creating a Vulkan image that OpenCL can access. This isn’t your typical Vulkan image—it needs special flags that tell Vulkan "other APIs will need to access this memory." On Windows, we’ll export a Win32 handle; on Linux, we’ll export a file descriptor. Both serve the same purpose: giving OpenCL a way to reference the same physical GPU memory.
+b017 p        L42    | Here’s how we set it up:
+b018 code cpp      L45    (84 lines, kept as is)
+b019 h3       L131   | Step 2: Importing into OpenCL
+b020 p        L133   | Now that we have a Vulkan image with an exported handle, we need to tell OpenCL about it. OpenCL has its own way of thinking about memory—it uses "external memory" objects that wrap handles from other APIs. We’ll import the handle and create an OpenCL image object that references the same physical GPU memory.
+b021 p        L135   | Think of this step as translating between Vulkan’s language and OpenCL’s language. Both are talking about the same physical memory, but they use different vocabulary to describe it.
+b022 code cpp      L138   (43 lines, kept as is)
+b023 h3       L183   | Step 3: Setting Up Synchronization
+b024 p        L185   | Sharing memory is only half the battle. We also need to coordinate timing—Vulkan can’t start rendering to the texture while OpenCL is reading from it, and OpenCL can’t start inference until Vulkan finishes rendering. This is where semaphores come in.
+b025 p        L187   | Just like we exported memory handles, we’ll export semaphore handles that both Vulkan and OpenCL can use. Vulkan signals a semaphore when it’s done rendering, OpenCL waits on that semaphore before starting inference, then OpenCL signals another semaphore when inference completes, and Vulkan waits on that before using the results. It’s a carefully choreographed dance that keeps both APIs from stepping on each other’s toes.
+b026 code cpp      L190   (57 lines, kept as is)
+b027 h3       L249   | Step 4: Running Inference
+b028 p        L251   | With shared memory and synchronization in place, we’re ready for the main event: running inference. ONNX Runtime needs to be configured to use OpenCL as its execution provider, and we need to tell it to use our shared memory for input. The key insight here is that ONNX Runtime can create tensors directly from OpenCL memory—we don’t need to copy data into ONNX Runtime’s own buffers.
+b029 p        L253   | Here’s how we wire it all together:
+b030 code cpp      L256   (55 lines, kept as is)
+b031 h3       L313   | Step 5: The Main Loop
+b032 p        L315   | Now let’s see how all these pieces work together in a real render loop. Each frame, we’ll render with Vulkan, signal that rendering is complete, let OpenCL run inference on the shared texture, wait for inference to complete, and then use the results. The beauty of this approach is that once everything is set up, the per-frame overhead is minimal—just signaling and waiting on semaphores, which are GPU-side operations.
+b033 p        L317   | Here’s the complete loop:
+b034 code cpp      L320   (32 lines, kept as is)
+b035 h3       L354   | Key Takeaways
+b036 p        L356   | Let’s step back and appreciate what we’ve built here. We started with a fundamental problem: running ML inference on rendered frames is too slow if you’re constantly copying data between CPU and GPU. The solution required coordinating two different GPU APIs—Vulkan and OpenCL—to work with the same physical memory.
+b037 p        L358   | We allocated Vulkan memory with special flags that let us export handles to other APIs. Those handles (Win32 handles on Windows, file descriptors on Linux) gave OpenCL a way to reference the same memory. We created external semaphores using the same export-and-import pattern, giving both APIs a way to coordinate timing without CPU involvement.
+b038 p        L360   | The payoff? Zero-copy inference that runs entirely on the GPU. Vulkan renders, signals a semaphore, OpenCL runs inference on the shared texture, signals completion, and Vulkan continues. No data ever touches CPU memory. The CPU is just orchestrating the work, not moving data around. For real-time applications, this makes the difference between feasible and infeasible.
+b039 h2       L362   | Example 2: Mobile Image Classification with TensorFlow Lite
+b040 p        L364   | Our second example targets Android, using TensorFlow Lite with GPU delegate to classify images from the camera or rendered frames.
+b041 h3       L366   | The Scenario
+b042 p        L368   | You’re building an Android app that needs real-time image classification—maybe an AR application, a visual search tool, or a game with computer vision features. You’re using Vulkan for rendering and want to integrate ML inference efficiently.
+b043 h3       L370   | Architecture Overview
+b044 p        L372   | Android provides its own mechanism for sharing GPU memory between different APIs: AHardwareBuffer. Think of it as Android’s answer to the external memory problem we solved on desktop with Win32 handles and file descriptors. AHardwareBuffer is a system-level abstraction that any Android API can use—Vulkan, OpenGL ES, the camera system, the media codecs, and yes, TensorFlow Lite’s GPU delegate.
+b045 p        L374   | The flow is simpler than the desktop example because Android designed AHardwareBuffer specifically for this kind of sharing. Vulkan renders to an image backed by an AHardwareBuffer, TensorFlow Lite’s GPU delegate accesses that same AHardwareBuffer for inference, and the results are ready for the next frame. No manual handle exporting, no platform-specific code paths—Android handles the complexity for us.
+b046 h3       L376   | Step 1: Setting Up AHardwareBuffer
+b047 p        L378   | The first step is creating an AHardwareBuffer and importing it into Vulkan. We allocate the AHardwareBuffer with usage flags that tell Android we’ll use it for GPU rendering and as a data buffer (for TensorFlow Lite to read). Then we query Vulkan for the properties of this buffer—what format it actually uses, how much memory it needs—and create a Vulkan image that wraps it.
+b048 p        L380   | This is more straightforward than the desktop approach because Android’s APIs are designed to work together. The platform handles the complexity of making sure different APIs can access the same memory safely.
+b049 code cpp      L383   (76 lines, kept as is)
+b050 h3       L461   | Step 2: TensorFlow Lite Integration
+b051 p        L463   | Set up TensorFlow Lite with GPU delegate:
+b052 code cpp      L466   (64 lines, kept as is)
+b053 h3       L532   | Step 3: The Android Main Loop
+b054 p        L534   | Integrate with Android activity:
+b055 code cpp      L537   (30 lines, kept as is)
+b056 h3       L569   | Key Takeaways
+b057 p        L571   | This example demonstrates:
+b058 li       L573   | Using AHardwareBuffer for memory sharing on Android
+b059 li       L574   | Importing AHardwareBuffer into Vulkan
+b060 li       L575   | Setting up TensorFlow Lite with GPU delegate
+b061 li       L576   | Running inference on shared memory
+b062 li       L577   | Integrating with Android’s native activity lifecycle
+b063 p        L579   | The pattern is similar to desktop but uses Android-specific APIs for memory sharing.
+b064 h2       L581   | Example 3: Real-Time Inference Pipeline
+b065 p        L583   | Our final example shows how to build a high-performance pipeline that processes frames at 60 FPS, using pipelining and async execution to hide latency.
+b066 h3       L585   | The Challenge
+b067 p        L587   | Running ML inference every frame at 60 FPS means you have 16.67ms per frame. If inference takes 10ms, you can’t do it synchronously—you’d miss your frame budget. The solution: pipeline multiple frames, so inference for frame N runs while you’re rendering frame N+1.
+b068 h3       L589   | Architecture
+b069 code none     L592   (3 lines, kept as is)
+b070 p        L597   | Each stage runs in parallel with other stages of other frames.
+b071 h3       L599   | Implementation
+b072 code cpp      L602   (95 lines, kept as is)
+b073 h3       L699   | Key Takeaways
+b074 p        L701   | This example demonstrates:
+b075 li       L703   | Pipelining multiple frames to hide inference latency
+b076 li       L704   | Using per-frame resources to avoid conflicts
+b077 li       L705   | Asynchronous result processing
+b078 li       L706   | Maintaining 60 FPS while running expensive inference
+b079 p        L708   | The tradeoff: results are delayed by a few frames. For many applications (analytics, non-critical gameplay features), this latency is acceptable.
+b080 h2       L710   | Common Pitfalls and Solutions
+b081 p        L712   | Based on real-world experience, here are common issues and how to solve them:
+b082 h3       L714   | Pitfall 1: Synchronization Bugs
+b083 p        L716   | **Symptom**: Flickering, corruption, or crashes.
+b084 p        L718   | **Cause**: Missing or incorrect synchronization—reading data before it’s written, or writing data that’s still being read.
+b085 p        L720   | **Solution**: Use validation layers aggressively. Enable Vulkan validation layers and OpenCL error checking. Insert explicit synchronization (fences, clFinish) during debugging to isolate timing issues.
+b086 h3       L722   | Pitfall 2: Format Mismatches
+b087 p        L724   | **Symptom**: Inference produces garbage results despite correct synchronization.
+b088 p        L726   | **Cause**: Vulkan renders in BGRA, but ML model expects RGB. Or model expects normalized \[0,1\] values but receives \[0,255\].
+b089 p        L728   | **Solution**: Add explicit format conversion and normalization steps. Use compute shaders to convert formats on the GPU before inference.
+b090 h3       L730   | Pitfall 3: Memory Leaks
+b091 p        L732   | **Symptom**: Application memory usage grows over time, eventually crashing.
+b092 p        L734   | **Cause**: Not properly releasing external memory handles, semaphores, or OpenCL resources.
+b093 p        L736   | **Solution**: Use RAII wrappers. Ensure every create/allocate has a corresponding destroy/free. Use memory debugging tools (Valgrind, AddressSanitizer) to catch leaks.
+b094 h3       L738   | Pitfall 4: Platform-Specific Issues
+b095 p        L740   | **Symptom**: Code works on one platform but fails on another.
+b096 p        L742   | **Cause**: Different platforms have different capabilities and quirks. Not all drivers support all features.
+b097 p        L744   | **Solution**: Check capabilities at runtime. Implement fallback paths. Test on target hardware early and often.
+b098 h2       L746   | Summary
+b099 p        L748   | These practical examples demonstrate real-world integration patterns for ML inference with Vulkan. The desktop example shows ONNX Runtime with OpenCL and external memory sharing. The mobile example shows TensorFlow Lite on Android with AHardwareBuffer. The pipelined example shows how to achieve real-time performance through parallelism.
+b100 p        L750   | The key principles across all examples: share memory to avoid copies, synchronize correctly to avoid race conditions, and pipeline operations to hide latency. With these patterns, you can build high-performance ML-integrated graphics applications that run efficiently on diverse hardware.
+b101 p        L752   | [Previous: Data Transfer Optimization](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/08_data_transfer_optimization.html) \| [Next: Choosing the Right Library](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/10_choosing_library.html)

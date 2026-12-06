@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_updating_shader_loading">Updating Shader Loading</a></li><li data-level="1"><a href="#_adapting_slang_shaders">Adapting Slang Shaders</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Adopting Multiview in our <code>simple_game_engine</code> allows us to render both eyes in a single pass, significantly reducing CPU draw call overhead. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/shaders/pbr.slang">pbr.slang</a> and <a href="../../../attachments/openxr_engine/renderer_pipelines.cpp">renderer_pipelines.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_shader_loading"><a class="anchor" href="#_updating_shader_loading"></a>Updating Shader Loading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_resources.cpp</code>, we need to update our pipeline creation to enable multiview. We do this by adding <code>vk::PipelineRenderingCreateInfo</code> with the <code>viewMask</code> set.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_resources.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createGraphicsPipeline</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    vk::PipelineRenderingCreateInfo renderingInfo{
+        .viewMask = xrMode ? <span class="hljs-number">0x3</span> : <span class="hljs-number">0x0</span>, <span class="hljs-comment">// 0x3 enables views 0 and 1</span>
+        .colorAttachmentCount = <span class="hljs-number">1</span>,
+        .pColorAttachmentFormats = &amp;swapChainImageFormat
+    };
+
+    pipelineInfo.pNext = &amp;renderingInfo;
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_adapting_slang_shaders"><a class="anchor" href="#_adapting_slang_shaders"></a>Adapting Slang Shaders</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our Slang shaders (like <code>pbr.slang</code>) must be updated to handle the <code>SV_ViewID</code> semantic. This allows the shader to distinguish between the left and right eye.</p>
+</div>
+<div class="paragraph">
+<p>First, we update our <code>common_types.slang</code> to include an array of matrices in our <code>UniformBufferObject</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// common_types.slang</span>
+<span class="hljs-keyword">struct</span> UniformBufferObject {
+    <span class="hljs-comment">// NEW: Replace the single viewProjection matrix with an array</span>
+    <span class="hljs-comment">// This supports Stereo (N=2), Quad-Views (N=4), and beyond</span>
+    <span class="hljs-type">float4x4</span> viewProjections<span class="hljs-meta">[4]</span>;
+    <span class="hljs-type">float4x4</span> model;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, in <code>pbr.slang</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// pbr.slang</span>
+<span class="hljs-keyword">struct</span> VS_Input {
+    <span class="hljs-type">float3</span> position : <span class="hljs-built_in">POSITION</span>;
+    <span class="hljs-comment">// ...</span>
+};
+
+<span class="hljs-keyword">struct</span> VS_Output {
+    <span class="hljs-type">float4</span> position : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">uint</span> viewID : SV_ViewID; <span class="hljs-comment">// NEW: The hardware-provided view index</span>
+    <span class="hljs-comment">// ...</span>
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VS_Output vertexMain(VS_Input input, <span class="hljs-type">uint</span> viewID : SV_ViewID) {
+    VS_Output output;
+
+    <span class="hljs-comment">// Select the correct ViewProjection matrix based on the eye index (0 to 3)</span>
+    <span class="hljs-type">float4x4</span> vp = ubo.viewProjections<span class="hljs-meta">[viewID]</span>;
+    output.position = <span class="hljs-built_in">mul</span>(vp, <span class="hljs-built_in">mul</span>(pushConstants.model, <span class="hljs-type">float4</span>(input.position, <span class="hljs-number">1.0</span>)));
+    output.viewID = viewID;
+
+    <span class="hljs-keyword">return</span> output;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By enabling the <code>viewMask</code> and using <code>SV_ViewID</code>, we shift the burden of stereo rendering from the CPU to the GPU. Instead of the engine looping twice and submitting two sets of commands, it submits one set, and the hardware’s <strong>Instance Data Step</strong> or <strong>Geometry Replication</strong> handles the expansion to two views. This is the most efficient way to achieve high-performance spatial rendering in Vulkan 1.3.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_slang_architecture.html" class="xref page">Previous</a> | <a href="../09_Quad_Views_Foveated/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

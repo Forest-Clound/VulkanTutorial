@@ -1,0 +1,52 @@
+b001 h1       L10    | Fine-Tuning for Your Engine (LoRA)
+b002 h2       L12    | The style problem
+b003 p        L14    | A new hire who’s a strong C++ programmer and knows the Vulkan spec well will still, on their first day, write raw `vkCreateBuffer` calls and reach for `std::vector` when your engine actually uses the Vulkan Memory Allocator and a custom `FixedArray` type. You’d spend the first week correcting their style to match your conventions.
+b004 p        L16    | Base models have the same issue: even a strong one like Qwen 3-Coder knows Vulkan in general but not your specific engine. Fine-tuning, specifically Low-Rank Adaptation (LoRA), is one way to close that gap.
+b005 h2       L18    | How LoRA works, roughly
+b006 p        L20    | Full fine-tuning retrains all of a model’s parameters, which is expensive and needs real GPU clusters. LoRA instead trains a small adapter — typically under 1% of the model’s size — that sits on top of the frozen base model. You get the base model’s general Vulkan and C++ knowledge, plus an adapter carrying your engine’s specific naming conventions and abstractions.
+b007 h2       L22    | Generating training data with a cloud model
+b008 p        L24    | Turning a general 12–17B model into something specialized to your engine needs a decent instruction/response dataset, and writing thousands of these by hand isn’t practical for a small team. A common approach is to use a stronger cloud model (Claude 4.6, GPT-5.3) to generate that dataset from your own source code:
+b009 li       L26    | **Curate** your engine’s core headers and architecture docs.
+b010 li       L27    | **Generate instructions.** Feed those files to a cloud model and ask it to produce instruction/response pairs testing understanding of your API.
+b011 li       L28    | **Fine-tune locally** using that generated dataset.
+b012 p        L30    | Since the cloud model is working from your actual headers, the resulting fine-tuned local model tends to learn the logic of your engine’s abstractions — not just isolated snippets — and can end up handling your specific synchronization primitives or allocators better than a much larger model that only has generic Vulkan knowledge.
+b013 h2       L32    | Why bother with LoRA specifically
+b014 p        L34    | Every sizable engine has its own conventions — one might use `vmaCreateBuffer`, another a custom suballocator built on Android’s `AHardwareBuffer`, another the `vk::raii` C++ wrappers. Without a LoRA adapter, you end up repeatedly using RAG or manual prompting to remind the model of these preferences each session.
+b015 h2       L36    | Training a LoRA adapter
+b016 p        L38    | A single high-end consumer GPU (RTX 3090/4090) is enough to train a LoRA adapter for a 17B model like Llama 4 in under an hour.
+b017 p        L40    | **Workflow:**
+b018 li       L42    | **Collect a dataset.** Extract header/implementation pairs from your repo — for instance, pairing `PipelineBuilder.hpp` with a `main.cpp` that uses it.
+b019 li       L43    | **Run training** with a tool like Unsloth. You’ll see the loss drop as the model stops suggesting a generic `VkGraphicsPipelineCreateInfo` and starts suggesting your engine’s own `GraphicsPipelineBuilder`.
+b020 li       L44    | **Use the result.** Load the resulting adapter (often under 50MB) into Ollama or LM Studio. When you start a new render pass, the model uses your engine’s synchronization wrappers without extra prompting.
+b021 h2       L46    | Step-by-step
+b022 h3       L48    | Step 1: curate the dataset
+b023 p        L50    | Use a strong cloud model to generate instruction/response pairs from your own headers.
+b024 p        L52    | **Example prompt:**
+b025 code text     L55    (6 lines, kept as is)
+b026 h3       L63    | Step 2: format as JSONL
+b027 p        L65    | Each line of `train.jsonl` should look like:
+b028 code json     L68    (1 lines, kept as is)
+b029 h3       L71    | Step 3: train with Unsloth
+b030 p        L73    | Run on a Linux machine with at least 24GB VRAM (RTX 3090/4090):
+b031 code python   L76    (18 lines, kept as is)
+b032 p        L96    | Watching the loss value decrease over the run is a reasonable check that the model is actually picking up your engine’s API. On an RTX 4090 this typically takes 30–60 minutes.
+b033 h2       L98    | Combining LoRA and RAG
+b034 p        L100   | A small model (roughly 17–30B) with both a LoRA adapter and a RAG index can hold its own against much larger general-purpose models on tasks specific to your engine. The LoRA adapter handles general C++ conventions in your dialect; the RAG index handles facts that change (docs, current task list), so the model isn’t relying on its frozen weights for either.
+b035 h2       L102   | Setting up a shared inference server
+b036 p        L104   | In a team setting, you typically want one capable model — including the LoRA you trained — running centrally, rather than every developer paying the VRAM cost individually.
+b037 p        L106   | On a host machine with enough VRAM, configure Ollama to listen on all interfaces by setting `OLLAMA_HOST` to `0.0.0.0` before running `ollama serve`, then pull a capable base model such as Qwen 3-Coder (30B).
+b038 p        L108   | Each developer then points their local Goose instance at the remote server. The agent itself stays local — it can read local files directly — but offloads inference to the shared machine. Since the OpenAI API has become a common interface for this, Goose can talk to the remote Ollama server using the `openai` provider. Edit your Goose config (`~/.config/goose/config.yaml` on Unix, `%APPDATA%\goose\config.yaml` on Windows) to add an entry pointing at the host’s IP:
+b039 code yaml     L111   (6 lines, kept as is)
+b040 p        L119   | In this setup, Goose reads your local files, sends the relevant snippets to the shared server for inference, and writes the response back to disk locally — so you get a 30B model’s output without spending your own GPU’s VRAM on it.
+b041 p        L121   | To keep the team consistent, put technical manuals and specs in a shared, git-tracked directory and have Goose index that directory first in each session.
+b042 p        L123   | **Example.** A developer hitting a new synchronization bug can ask: "Goose, query our shared `docs/sync_patterns.md` and the remote 30B model to audit my current pipeline barrier." Retrieval happens locally against the developer’s actual code, while the heavier reasoning runs on the shared server — so the developer’s own frame rate isn’t affected.
+b043 p        L125   | After updating `config.yaml`, verify the connection:
+b044 code bash     L128   (5 lines, kept as is)
+b045 p        L135   | If that works, your local VRAM usage should stay flat even while the model reasons through a large shader.
+b046 h2       L137   | RAG vs. LoRA
+b047 p        L139   | Use RAG for things that change often — third-party docs, project requirements, current task lists. Use LoRA for things that are structural and stable — naming conventions, memory management philosophy, and engine-specific abstractions.
+b048 h2       L141   | Summary
+b049 p        L143   | Fine-tuning with LoRA is the deepest level of specialization covered in this section — it closes the gap between a generically competent programmer and one who already knows your team’s conventions.
+b050 p        L145   | With this section done, you’ve selected a base model, worked out a VRAM budget, added ground-truth knowledge via RAG and MCP, adjusted the model’s style with LoRA, and optionally deployed it to a shared server for your team.
+b051 p        L147   | Next, we look at multimodal AI — using vision-capable models to diagnose visual bugs like shadow acne and z-fighting.
+b052 p        L149   | Next: [Multimodal AI](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/04_multimodal_ai/01_introduction.html)

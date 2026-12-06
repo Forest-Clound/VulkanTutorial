@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Descriptor pool and sets :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Descriptor pool and sets</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_descriptor_pool">Descriptor pool</a></li><li data-level="1"><a href="#_descriptor_set">Descriptor set</a></li><li data-level="1"><a href="#_using_descriptor_sets">Using descriptor sets</a></li><li data-level="1"><a href="#_alignment_requirements">Alignment requirements</a></li><li data-level="1"><a href="#_multiple_descriptor_sets">Multiple descriptor sets</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The descriptor set layout from the previous chapter describes the type of descriptors that can be bound.
+In this chapter we’re going to create a descriptor set for each <code>vk::raii::Buffer</code> resource to bind it to the uniform buffer descriptor.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_pool"><a class="anchor" href="#_descriptor_pool"></a>Descriptor pool</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Descriptor sets can’t be created directly, they must be allocated from a pool like command buffers.
+The equivalent for descriptor sets is unsurprisingly called a <em>descriptor pool</em>.
+We’ll write a new function <code>createDescriptorPool</code> to set it up.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    createUniformBuffers();
+    createDescriptorPool();
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorPool</span><span class="hljs-params">()</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We first need to describe which descriptor types our descriptor sets are going to contain and how many of them, using <code>vk::DescriptorPoolSize</code> structures.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">vk::DescriptorPoolSize poolSize{ .type = vk::DescriptorType::eUniformBuffer, .descriptorCount = MAX_FRAMES_IN_FLIGHT };</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We will allocate one of these descriptors for every frame.
+This pool size structure is referenced by the main <code>vk::DescriptorPoolCreateInfo</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">vk::DescriptorPoolCreateInfo poolInfo{ .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, .maxSets = MAX_FRAMES_IN_FLIGHT, .poolSizeCount = <span class="hljs-number">1</span>, .pPoolSizes = &amp;poolSize };</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Aside from the maximum number of individual descriptors that are available, we also need to specify the maximum number of descriptor sets that may be allocated.</p>
+</div>
+<div class="paragraph">
+<p>The structure has an optional flag similar to command pools that determines if individual descriptor sets can be freed or not.
+As the <code>vk::raii::DescriptorSets</code> destroy the underlying <code>vk::DescriptorSet</code> on destruction we need to set it to <code>vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet</code> to allow that.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::DescriptorPool descriptorPool = <span class="hljs-literal">nullptr</span>;
+
+...
+
+descriptorPool = vk::raii::DescriptorPool(device, poolInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Add a new class member to store the handle of the descriptor pool and call the <code>vk::raii::DescriptorPool</code> constructor to create it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_set"><a class="anchor" href="#_descriptor_set"></a>Descriptor set</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We can now allocate the descriptor sets themselves.
+Add a <code>createDescriptorSets</code> function for that purpose:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    createDescriptorPool();
+    createDescriptorSets();
+    ...
+}
+
+...
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSets</span><span class="hljs-params">()</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A descriptor set allocation is described with a <code>vk::DescriptorSetAllocateInfo</code> struct.
+You need to specify the descriptor pool to allocate from, the number of descriptor sets to allocate, and the descriptor set layout to base them on:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::DescriptorSetLayout&gt; <span class="hljs-title">layouts</span><span class="hljs-params">(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout)</span></span>;
+vk::DescriptorSetAllocateInfo        allocInfo{.descriptorPool     = descriptorPool,
+                                               .descriptorSetCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(layouts.size()),
+                                               .pSetLayouts        = layouts.data()};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In our case, we will create one descriptor set for each frame in flight, all with the same layout.
+Unfortunately, we do need all the copies of the layout because the next function expects an array matching the number of sets.</p>
+</div>
+<div class="paragraph">
+<p>Add a class member to hold the descriptor set handles and allocate them with <code>vk::raii::Device::allocateDescriptorSets</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)">vk::raii::DescriptorPool             descriptorPool = <span class="hljs-literal">nullptr</span>;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DescriptorSet&gt; descriptorSets;
+
+...
+
+descriptorSets = device.allocateDescriptorSets(allocInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The descriptor sets have been allocated now, but the descriptors within still need to be configured.
+We’ll now add a loop to populate every descriptor:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++)
+{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Descriptors that refer to buffers, like our uniform buffer descriptor, are configured with a <code>vk::DescriptorBufferInfo</code> struct.
+This structure specifies the buffer and the region within it that contains the data for the descriptor.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++)
+{
+    vk::DescriptorBufferInfo bufferInfo{ .buffer = uniformBuffers[i], .offset = <span class="hljs-number">0</span>, .range = <span class="hljs-keyword">sizeof</span>(UniformBufferObject) };
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you’re overwriting the whole buffer, like we are in this case, then it is also possible to use the <code>vk::WholeSize</code> value for the range.
+The configuration of descriptors is updated using the <code>vk::raii::Device::updateDescriptorSets</code> function, which takes an array of <code>vk::WriteDescriptorSet</code> structs as parameter.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">vk::DescriptorBufferInfo bufferInfo{.buffer = uniformBuffers[i], .offset = <span class="hljs-number">0</span>, .range = <span class="hljs-keyword">sizeof</span>(UniformBufferObject)};
+vk::WriteDescriptorSet   descriptorWrite{.dstSet          = descriptorSets[i],
+                                         .dstBinding      = <span class="hljs-number">0</span>,
+                                         .dstArrayElement = <span class="hljs-number">0</span>,
+                                         .descriptorCount = <span class="hljs-number">1</span>,
+                                         .descriptorType  = vk::DescriptorType::eUniformBuffer,
+                                         .pBufferInfo     = &amp;bufferInfo};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The first two fields specify the descriptor set to update and the binding.
+We gave our uniform buffer binding index <code>0</code>.
+Remember that descriptors can be arrays, so we also need to specify the first index in the array that we want to update.
+We’re not using an array, so the index is simply <code>0</code>.</p>
+</div>
+<div class="paragraph">
+<p>We need to specify the type of descriptor again.
+It’s possible to update multiple descriptors at once in an array, starting at index <code>dstArrayElement</code>.
+The <code>descriptorCount</code> field specifies how many array elements you want to update.</p>
+</div>
+<div class="paragraph">
+<p>The last field references an array with <code>descriptorCount</code> structs that actually configure the descriptors.
+It depends on the type of descriptor which one of the three you actually need to use.
+The <code>pBufferInfo</code> field is used for descriptors that refer to buffer data. There are additional elements in this struct, that are not
+used in this sample: <code>pImageInfo</code> is used for descriptors that refer to image data, and <code>pTexelBufferView</code> is used for descriptors that refer to buffer views.
+Our descriptor is based on buffers, so we’re just using <code>pBufferInfo</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">device.updateDescriptorSets(descriptorWrite, {});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The updates are applied using <code>vk::raii::Device::updateDescriptorSets</code>.
+It accepts two arrays as parameters: an array of <code>vk::WriteDescriptorSet</code> and an array of <code>vk::CopyDescriptorSet</code>.
+The latter can be used to copy descriptors to each other, as its name implies.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_descriptor_sets"><a class="anchor" href="#_using_descriptor_sets"></a>Using descriptor sets</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We now need to update the <code>recordCommandBuffer</code> function to actually bind the right descriptor set for each frame to the descriptors in the shader with <code>vk::raii::CommandBuffer::bindDescriptorSets</code>.
+This needs to be done before the <code>vk::raii::CommandBuffer::drawIndexed</code> call:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)">commandBuffers[frameIndex].bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, <span class="hljs-number">0</span>, *descriptorSets[frameIndex], <span class="hljs-literal">nullptr</span>);
+commandBuffer.drawIndexed(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(indices.size()), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Unlike vertex and index buffers, descriptor sets are not unique to graphics pipelines.
+Therefore, we need to specify if we want to bind descriptor sets to the graphics or compute pipeline.
+The next parameter is the layout that the descriptors are based on.
+The next two parameters specify the index of the first descriptor set, and the array of sets to bind.
+We’ll get back to this in a moment.
+The last parameter specifies an array of offsets that are used for dynamic descriptors.
+We’ll look at these in a future chapter.</p>
+</div>
+<div class="paragraph">
+<p>If you run your program now, then you’ll notice that unfortunately nothing is visible.
+The problem is that because of the Y-flip we did in the projection matrix, the vertices are now being drawn in counter-clockwise order instead of clockwise order.
+This causes backface culling to kick in and prevents any geometry from being drawn.
+Go to the <code>createGraphicsPipeline</code> function and modify the <code>frontFace</code> in <code>vk::PipelineRasterizationStateCreateInfo</code> to correct this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">vk::PipelineRasterizationStateCreateInfo rasterizer{.depthClampEnable        = vk::False,
+                                                    .rasterizerDiscardEnable = vk::False,
+                                                    .polygonMode             = vk::PolygonMode::eFill,
+                                                    .cullMode                = vk::CullModeFlagBits::eBack,
+                                                    .frontFace               = vk::FrontFace::eCounterClockwise,
+                                                    .depthBiasEnable         = vk::False,
+                                                    .lineWidth               = <span class="hljs-number">1.0f</span>};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Run your program again, and you should now see the following:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../_images/images/spinning_quad.png" alt="spinning quad">
+</div>
+</div>
+<div class="paragraph">
+<p>The rectangle has changed into a square because the projection matrix now corrects for aspect ratio.
+The <code>updateUniformBuffer</code> takes care of screen resizing, so we don’t need to recreate the descriptor set in <code>recreateSwapChain</code>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_alignment_requirements"><a class="anchor" href="#_alignment_requirements"></a>Alignment requirements</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One thing we’ve glossed over so far is how exactly the data in the C++ structure should match with the uniform definition in the shader.
+It seems obvious enough to simply use the same types in both:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBuffer</span>
+{</span>
+    float4x4 model;
+    float4x4 view;
+    float4x4 proj;
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>However, that’s not all there is to it.
+For example, try modifying the struct and shader to look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    glm::vec2 foo;
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBuffer</span> {</span>
+    float2 foo;
+    float4x4 model;
+    float4x4 view;
+    float4x4 proj;
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Recompile your shader and your program and run it, and you’ll find that the colorful square you worked so far has disappeared!
+That’s because we haven’t taken into account the <em>alignment requirements</em>.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan expects the data in your structure to be aligned in memory in a specific way, for example:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Scalars have to be aligned by N (= 4 bytes given 32-bit floats).</p>
+</li>
+<li>
+<p>A <code>float2</code> must be aligned by 2N (= 8 bytes)</p>
+</li>
+<li>
+<p>A <code>float3</code> or <code>float4</code> must be aligned by 4N (= 16 bytes)</p>
+</li>
+<li>
+<p>A nested structure must be aligned by the base alignment of its members rounded up to a multiple of 16.</p>
+</li>
+<li>
+<p>A <code>float4x4</code> matrix must have the same alignment as a <code>float4</code>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>You can find the full list of alignment requirements in <a href="https://docs.vulkan.org/spec/latest/chapters/interfaces.html#interfaces-resources-layout">the specification</a>.</p>
+</div>
+<div class="paragraph">
+<p>Our original shader with just three <code>mat4</code> fields already met the alignment requirements.
+As each <code>mat4</code> is 4 x 4 x 4 = 64 bytes in size, <code>model</code> has an offset of <code>0</code>, <code>view</code> has an offset of 64 and <code>proj</code> has an offset of 128.
+All of these are multiples of 16 and that’s why it worked fine.</p>
+</div>
+<div class="paragraph">
+<p>The new structure starts with a <code>vec2</code> which is only 8 bytes in size and therefore throws off all of the offsets.
+Now <code>model</code> has an offset of <code>8</code>, <code>view</code> an offset of <code>72</code> and <code>proj</code> an offset of <code>136</code>, none of which are multiples of 16.
+To fix this problem we can use the <a href="https://en.cppreference.com/w/cpp/language/alignas"><code>alignas</code></a> specifier introduced in C++11:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    glm::vec2 foo;
+    <span class="hljs-keyword">alignas</span>(<span class="hljs-number">16</span>) glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you now compile and run your program again, you should see that the shader correctly receives its matrix values once again.</p>
+</div>
+<div class="paragraph">
+<p>Luckily there is a way to not have to think about these alignment requirements <em>most</em> of the time.
+We can define <code>GLM_FORCE_DEFAULT_ALIGNED_GENTYPES</code> right before including GLM:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> GLM_FORCE_DEFAULT_ALIGNED_GENTYPES</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This will force GLM to use a version of <code>vec2</code> and <code>mat4</code> that has the alignment requirements already specified for us.
+If you add this definition then you can remove the <code>alignas</code> specifier and your program should still work.</p>
+</div>
+<div class="paragraph">
+<p>Unfortunately, this method can break down if you start using nested structures.
+Consider the following definition in the C++ code:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Foo</span>
+{</span>
+    glm::vec2 v;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    Foo f1;
+    Foo f2;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And the following shader definition:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Foo</span>
+{</span>
+    vec2 v;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBuffer</span>
+{</span>
+    Foo f1;
+    Foo f2;
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In this case <code>f2</code> will have an offset of <code>8</code> whereas it should have an offset of <code>16</code> since it is a nested structure.
+In this case, you must specify the alignment yourself:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    Foo f1;
+    <span class="hljs-keyword">alignas</span>(<span class="hljs-number">16</span>) Foo f2;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These gotchas are a good reason to always be explicit about alignment.
+That way you won’t be caught off guard by the strange symptoms of alignment errors.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span>
+{</span>
+    <span class="hljs-keyword">alignas</span>(<span class="hljs-number">16</span>) glm::mat4 model;
+    <span class="hljs-keyword">alignas</span>(<span class="hljs-number">16</span>) glm::mat4 view;
+    <span class="hljs-keyword">alignas</span>(<span class="hljs-number">16</span>) glm::mat4 proj;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Remember to recompile your shader after removing the <code>foo</code> field.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_multiple_descriptor_sets"><a class="anchor" href="#_multiple_descriptor_sets"></a>Multiple descriptor sets</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>As some of the structures and function calls hinted at, it is actually possible to bind multiple descriptor sets simultaneously.
+You need to specify a descriptor set layout for each descriptor set when creating the pipeline layout.
+Shaders can then reference specific descriptor sets like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBuffer</span>
+{</span>
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You can use this feature to put descriptors that vary per-object and descriptors that are shared into separate descriptor sets.
+In that case, you avoid rebinding most of the descriptors across draw calls which are potentially more efficient.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="../06_Texture_mapping/00_Images.html" class="xref page">next chapters</a> we’ll build upon what we just learned and add textures to our scene.</p>
+</div>
+<div class="paragraph">
+<p><a href="../_attachments/23_descriptor_sets.cpp">C++ code</a>  /
+<a href="../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../_attachments/22_shader_ubo.slang">slang shader</a> /
+<a href="../_attachments/22_shader_ubo.vert">GLSL Vertex shader</a> /
+<a href="../_attachments/22_shader_ubo.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

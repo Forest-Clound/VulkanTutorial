@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Bubble Problem: Finding and Fixing Stalls :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Bubble Problem: Finding and Fixing Stalls</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_identifying_the_bubble">Identifying the Bubble</a></li><li data-level="1"><a href="#_common_causes_of_bubbles">Common Causes of Bubbles</a></li><li data-level="1"><a href="#_fixing_the_stall">Fixing the Stall</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_identifying_the_bubble"><a class="anchor" href="#_identifying_the_bubble"></a>Identifying the Bubble</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A "bubble" in the GPU timeline is a period where some units are idle because they are waiting for a dependency to be satisfied. These can be hard to find just by looking at your code. You might <strong>think</strong> you’ve enabled overlap, but if your stage masks are too broad, the GPU might still be stalling.</p>
+</div>
+<div class="paragraph">
+<p>To find these, we use hardware profilers like <strong>NVIDIA Nsight Graphics</strong>, <strong>AMD Radeon GPU Profiler</strong>, or even the <strong>LunarG Synchronization Validation</strong> layer. In a profiler, a bubble looks like a gap in the timeline where the Graphics or Compute rows are empty while the other is busy.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/vulkan_simplified_pipeline.svg" alt="Simplified diagram of the Vulkan pipeline used to illustrate where bubbles can occur" width="400">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_common_causes_of_bubbles"><a class="anchor" href="#_common_causes_of_bubbles"></a>Common Causes of Bubbles</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Overly Conservative Stage Masks</strong>: If you use <code>vk::PipelineStageFlagBits2::eAllCommands</code> for every barrier, the GPU will flush everything and wait for it to be idle before starting the next task. This is the most common cause of bubbles. Always use the most specific stage mask possible.</p>
+</li>
+<li>
+<p><strong>Sequential Submission</strong>: Even if you have two queues, if your CPU code waits for one to finish before submitting to the other, you’ve created a bubble on the CPU side. Use the <strong>Wait-Before-Signal</strong> pattern and multiple submission threads where appropriate.</p>
+</li>
+<li>
+<p><strong>Dependency Chains</strong>: A chain of small dependencies can sometimes be more expensive than one slightly broader barrier. If you have five compute passes that all wait for each other, each one introduces a small stall. Sometimes batching these into a single compute submission is better.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_fixing_the_stall"><a class="anchor" href="#_fixing_the_stall"></a>Fixing the Stall</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once you’ve found a bubble, the fix is usually to refine your <code>vk::DependencyInfo</code>.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Refine Stage Masks</strong>: Check if you can move your <code>srcStageMask</code> later in the pipeline or your <code>dstStageMask</code> earlier. For example, can your compute work start as soon as <code>eVertexShader</code> is done, instead of waiting for <code>eFragmentShader</code>?</p>
+</li>
+<li>
+<p><strong>Use Memory Barriers Wisely</strong>: Sometimes a global memory barrier is better than several image barriers if it allows more work to start sooner.</p>
+</li>
+<li>
+<p><strong>Increase Concurrency</strong>: If your profiler shows that the compute units are under-utilized, can you move more work (like occlusion culling) from graphics to compute?</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>By systematically finding and eliminating these bubbles, you move from a renderer that "just works" to one that is truly professional-grade. In the next chapter, we’ll see how these same principles apply to one of the most common background tasks in modern games: asset streaming.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="03_async_post_processing.html" class="xref page">Async Post-Processing</a> | Next: <a href="../Transfer_Queues_Streaming/01_introduction.html" class="xref page">Transfer Queues &amp; Asset Streaming Sync</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

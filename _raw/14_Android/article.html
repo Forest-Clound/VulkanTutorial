@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android: Taking Your Vulkan App Mobile :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Android: Taking Your Vulkan App Mobile</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_android_specific_considerations">Android-specific Considerations</a></li><li data-level="1"><a href="#_project_setup">Project Setup</a><ul><li data-level="2"><a href="#_prerequisites">Prerequisites</a></li><li data-level="2"><a href="#_project_structure">Project Structure</a></li></ul></li><li data-level="1"><a href="#_setting_up_the_android_project">Setting Up the Android Project</a><ul><li data-level="2"><a href="#_the_manifest_file">The Manifest File</a></li><li data-level="2"><a href="#_java_activity">Java Activity</a></li><li data-level="2"><a href="#_build_configuration">Build Configuration</a></li><li data-level="2"><a href="#_cmake_configuration">CMake Configuration</a></li></ul></li><li data-level="1"><a href="#_native_implementation">Native Implementation</a><ul><li data-level="2"><a href="#_gameactivity_bridge">GameActivity Bridge</a></li><li data-level="2"><a href="#_android_entry_point">Android Entry Point</a></li><li data-level="2"><a href="#_creating_the_vulkan_surface">Creating the Vulkan Surface</a></li><li data-level="2"><a href="#_handling_android_events">Handling Android Events</a></li></ul></li><li data-level="1"><a href="#_cross_platform_implementation">Cross-Platform Implementation</a><ul><li data-level="2"><a href="#_platform_detection">Platform Detection</a></li><li data-level="2"><a href="#_consistent_class_structure">Consistent Class Structure</a></li><li data-level="2"><a href="#_platform_specific_includes">Platform-Specific Includes</a></li><li data-level="2"><a href="#_cross_platform_file_loading">Cross-Platform File Loading</a></li><li data-level="2"><a href="#_platform_specific_entry_points">Platform-Specific Entry Points</a></li><li data-level="2"><a href="#_build_system_integration">Build System Integration</a></li></ul></li><li data-level="1"><a href="#_shader_handling_on_android">Shader Handling on Android</a><ul><li data-level="2"><a href="#_local_shader_compilation">Local Shader Compilation</a></li><li data-level="2"><a href="#_loading_assets_in_a_cross_platform_way">Loading Assets in a Cross-Platform Way</a></li></ul></li><li data-level="1"><a href="#_building_and_running">Building and Running</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous chapter, we explored how Vulkan profiles can simplify feature detection and make your code more maintainable. Now, let’s take our Vulkan knowledge a step further by bringing our application to the mobile world with Android.</p>
+</div>
+<div class="paragraph">
+<p>While Vulkan was designed to be cross-platform from the ground up, deploying to Android introduces some new challenges and opportunities. The core Vulkan API remains the same, but the surrounding ecosystem - from window management to build systems - requires a different approach.</p>
+</div>
+<div class="paragraph">
+<p>This chapter will guide you through adapting your Vulkan application for Android, reusing as much code as possible while addressing platform-specific requirements. You’ll see that with the right setup, you can maintain a single codebase that works across desktop and mobile platforms.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_android_specific_considerations"><a class="anchor" href="#_android_specific_considerations"></a>Android-specific Considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into implementation details, let’s understand the key differences when developing Vulkan applications for Android compared to desktop:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Window System Integration</strong>: Instead of GLFW, we use Android’s native window system and activity lifecycle.</p>
+</li>
+<li>
+<p><strong>Application Lifecycle</strong>: Android apps can be paused, resumed, or terminated by the system at any time, requiring careful resource management.</p>
+</li>
+<li>
+<p><strong>Asset Loading</strong>: Resources are packaged in APK files and accessed through Android’s asset manager.</p>
+</li>
+<li>
+<p><strong>Build System</strong>: We use Gradle and CMake together to build Android applications.</p>
+</li>
+<li>
+<p><strong>Input Handling</strong>: Touch input replaces mouse and keyboard, requiring different event handling.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>These differences might seem daunting at first, but with the right approach, we can address them while maintaining a clean, maintainable codebase.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_project_setup"><a class="anchor" href="#_project_setup"></a>Project Setup</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we understand the key differences, let’s set up our Android project. Our goal is to reuse as much code as possible from our desktop implementation while addressing Android-specific requirements.</p>
+</div>
+<div class="sect2">
+<h3 id="_prerequisites"><a class="anchor" href="#_prerequisites"></a>Prerequisites</h3>
+<div class="paragraph">
+<p>Before we begin, make sure you have the following tools installed:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong><a href="https://developer.android.com/studio[Android Studio]">Android Studio</a></strong>: The official IDE for Android development</p>
+</li>
+<li>
+<p><strong>Android NDK (Native Development Kit)</strong>: Enables native C++ development on Android</p>
+</li>
+<li>
+<p><strong>Android SDK</strong>: With a recent API level (24+, which corresponds to Android 7.0 or higher) for Vulkan support</p>
+</li>
+<li>
+<p><strong>CMake and Ninja build tools</strong>: For building native code (these can be installed through Android Studio)</p>
+</li>
+<li>
+<p><strong>Vulkan SDK</strong>: For shader compilation tools and validation layers</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock important">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-important" title="Important"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>Unlike the desktop environment, Vulkan HPP (the C++ bindings for Vulkan) is NOT included by default in the Android NDK. You’ll need to download it separately from the <a href="https://github.com/KhronosGroup/Vulkan-Hpp">Vulkan-Hpp GitHub repository</a> or use the version included in the Vulkan SDK.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_project_structure"><a class="anchor" href="#_project_structure"></a>Project Structure</h3>
+<div class="paragraph">
+<p>Let’s start by understanding the structure of our Android project. We’ll follow the standard Android application structure, but with some modifications to efficiently reuse code from our main project:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">android/
+├── app/
+│   ├── build.gradle            // App-level build configuration
+│   ├── src/
+│   │   ├── main/
+│   │   │   ├── AndroidManifest.xml  // App manifest
+│   │   │   ├── cpp/                 // Native code
+│   │   │   │   ├── CMakeLists.txt   // CMake build script
+│   │   │   │   └── game_activity_bridge.cpp // Bridge between GameActivity and our Vulkan code
+│   │   │   ├── java/                // Java code
+│   │   │   │   └── com/example/vulkantutorial/
+│   │   │   │       └── VulkanActivity.java // Main activity (extends GameActivity)
+│   │   │   └── res/                 // Resources
+│   │   │       └── values/
+│   │   │           ├── strings.xml  // String resources
+│   │   │           └── styles.xml   // Style resources
+├── build.gradle                // Project-level build configuration
+├── gradle/                     // Gradle wrapper
+├── settings.gradle             // Project settings</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_setting_up_the_android_project"><a class="anchor" href="#_setting_up_the_android_project"></a>Setting Up the Android Project</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With our project structure in place, let’s dive into the key components of our Android Vulkan application. We’ll start with the essential configuration files and then move on to the native code implementation.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_manifest_file"><a class="anchor" href="#_the_manifest_file"></a>The Manifest File</h3>
+<div class="paragraph">
+<p>Every Android application requires a manifest file that declares important information about the app. For our Vulkan application, the AndroidManifest.xml file is particularly important as it specifies the Vulkan version requirements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-xml hljs" data-lang="xml" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-meta">&lt;?xml version="1.0" encoding="utf-8"?&gt;</span>
+<span class="hljs-tag">&lt;<span class="hljs-name">manifest</span> <span class="hljs-attr">xmlns:android</span>=<span class="hljs-string">"http://schemas.android.com/apk/res/android"</span>
+    <span class="hljs-attr">package</span>=<span class="hljs-string">"com.vulkan.tutorial"</span>&gt;</span>
+
+    <span class="hljs-comment">&lt;!-- Vulkan requires API level 24 (Android 7.0) or higher --&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">uses-sdk</span> <span class="hljs-attr">android:minSdkVersion</span>=<span class="hljs-string">"24"</span> /&gt;</span>
+
+    <span class="hljs-comment">&lt;!-- Declare that this app uses Vulkan --&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">uses-feature</span> <span class="hljs-attr">android:name</span>=<span class="hljs-string">"android.hardware.vulkan.version"</span> <span class="hljs-attr">android:version</span>=<span class="hljs-string">"0x400003"</span> <span class="hljs-attr">android:required</span>=<span class="hljs-string">"true"</span> /&gt;</span>
+    <span class="hljs-tag">&lt;<span class="hljs-name">uses-feature</span> <span class="hljs-attr">android:name</span>=<span class="hljs-string">"android.hardware.vulkan.level"</span> <span class="hljs-attr">android:version</span>=<span class="hljs-string">"0"</span> <span class="hljs-attr">android:required</span>=<span class="hljs-string">"true"</span> /&gt;</span>
+
+    <span class="hljs-tag">&lt;<span class="hljs-name">application</span>
+        <span class="hljs-attr">android:allowBackup</span>=<span class="hljs-string">"true"</span>
+        <span class="hljs-attr">android:icon</span>=<span class="hljs-string">"@mipmap/ic_launcher"</span>
+        <span class="hljs-attr">android:label</span>=<span class="hljs-string">"@string/app_name"</span>
+        <span class="hljs-attr">android:roundIcon</span>=<span class="hljs-string">"@mipmap/ic_launcher_round"</span>
+        <span class="hljs-attr">android:supportsRtl</span>=<span class="hljs-string">"true"</span>
+        <span class="hljs-attr">android:theme</span>=<span class="hljs-string">"@style/AppTheme"</span>&gt;</span>
+        <span class="hljs-tag">&lt;<span class="hljs-name">activity</span>
+            <span class="hljs-attr">android:name</span>=<span class="hljs-string">".VulkanActivity"</span>
+            <span class="hljs-attr">android:label</span>=<span class="hljs-string">"@string/app_name"</span>
+            <span class="hljs-attr">android:configChanges</span>=<span class="hljs-string">"orientation|keyboardHidden|screenSize"</span>
+            <span class="hljs-attr">android:exported</span>=<span class="hljs-string">"true"</span>&gt;</span>
+            <span class="hljs-tag">&lt;<span class="hljs-name">intent-filter</span>&gt;</span>
+                <span class="hljs-tag">&lt;<span class="hljs-name">action</span> <span class="hljs-attr">android:name</span>=<span class="hljs-string">"android.intent.action.MAIN"</span> /&gt;</span>
+                <span class="hljs-tag">&lt;<span class="hljs-name">category</span> <span class="hljs-attr">android:name</span>=<span class="hljs-string">"android.intent.category.LAUNCHER"</span> /&gt;</span>
+            <span class="hljs-tag">&lt;/<span class="hljs-name">intent-filter</span>&gt;</span>
+        <span class="hljs-tag">&lt;/<span class="hljs-name">activity</span>&gt;</span>
+    <span class="hljs-tag">&lt;/<span class="hljs-name">application</span>&gt;</span>
+
+<span class="hljs-tag">&lt;/<span class="hljs-name">manifest</span>&gt;</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">xml</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy XML code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Key points:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We specify a minimum SDK version of 24 (Android 7.0), which is required for Vulkan support.</p>
+</li>
+<li>
+<p>We declare that our app uses Vulkan with specific version requirements.</p>
+</li>
+<li>
+<p>We set up our main activity (VulkanActivity) as the entry point for our application.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_java_activity"><a class="anchor" href="#_java_activity"></a>Java Activity</h3>
+<div class="paragraph">
+<p>After configuring the manifest, we need to create the Java side of our application. While most of our Vulkan code will run in native C++, we still need a Java activity to serve as the entry point for our application.</p>
+</div>
+<div class="paragraph">
+<p>For our Vulkan application, we’ll use the GameActivity from the Android Game SDK instead of the traditional NativeActivity. This modern approach offers better performance and features specifically designed for games and graphics-intensive applications:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-java hljs" data-lang="java" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">package</span> com.vulkan.tutorial;
+
+<span class="hljs-keyword">import</span> android.os.Bundle;
+<span class="hljs-keyword">import</span> android.view.WindowManager;
+<span class="hljs-keyword">import</span> com.google.androidgamesdk.GameActivity;
+
+<span class="hljs-keyword">public</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">VulkanActivity</span> <span class="hljs-keyword">extends</span> <span class="hljs-title">GameActivity</span> </span>{
+    <span class="hljs-meta">@Override</span>
+    <span class="hljs-function"><span class="hljs-keyword">protected</span> <span class="hljs-keyword">void</span> <span class="hljs-title">onCreate</span><span class="hljs-params">(Bundle savedInstanceState)</span> </span>{
+        <span class="hljs-keyword">super</span>.onCreate(savedInstanceState);
+
+        <span class="hljs-comment">// Keep the screen on while the app is running</span>
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    <span class="hljs-comment">// Load the native library</span>
+    <span class="hljs-keyword">static</span> {
+        System.loadLibrary(<span class="hljs-string">"vulkan_tutorial_android"</span>);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">java</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy JAVA code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Key points:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We extend GameActivity from the Android Game SDK, which provides a more optimized bridge between Java and native code.</p>
+</li>
+<li>
+<p>GameActivity offers better performance for games and graphics-intensive applications compared to NativeActivity.</p>
+</li>
+<li>
+<p>We load our native library ("vulkan_tutorial_android") which contains our Vulkan implementation.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_build_configuration"><a class="anchor" href="#_build_configuration"></a>Build Configuration</h3>
+<div class="paragraph">
+<p>With our Java activity in place, we need to configure the build process. Android uses Gradle as its build system, which we’ll configure to work with our native Vulkan code and assets.</p>
+</div>
+<div class="paragraph">
+<p>The build configuration is split across multiple files, with different responsibilities:</p>
+</div>
+<div class="paragraph">
+<p>Project-level build.gradle:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-groovy hljs" data-lang="groovy">buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath <span class="hljs-string">'com.android.tools.build:gradle:7.2.2'</span>
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+task clean(<span class="hljs-string">type:</span> Delete) {
+    delete rootProject.buildDir
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">groovy</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GROOVY code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>App-level build.gradle:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-groovy hljs" data-lang="groovy" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">plugins {
+    id <span class="hljs-string">'com.android.application'</span>
+}
+
+android {
+    compileSdkVersion <span class="hljs-number">33</span>
+    defaultConfig {
+        applicationId <span class="hljs-string">"com.vulkan.tutorial"</span>
+        minSdkVersion <span class="hljs-number">24</span>
+        targetSdkVersion <span class="hljs-number">33</span>
+        versionCode <span class="hljs-number">1</span>
+        versionName <span class="hljs-string">"1.0"</span>
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled <span class="hljs-literal">false</span>
+            proguardFiles getDefaultProguardFile(<span class="hljs-string">'proguard-android-optimize.txt'</span>), <span class="hljs-string">'proguard-rules.pro'</span>
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    externalNativeBuild {
+        cmake {
+            path <span class="hljs-string">"src/main/cpp/CMakeLists.txt"</span>
+            version <span class="hljs-string">"3.22.1"</span>
+        }
+    }
+
+    ndkVersion <span class="hljs-string">"25.2.9519653"</span>
+
+    <span class="hljs-comment">// Use assets from the main project and locally compiled shaders</span>
+    sourceSets {
+        main {
+            assets {
+                srcDirs = [
+                    <span class="hljs-comment">// Point to the main project's assets</span>
+                    <span class="hljs-string">'../../../../'</span>,  <span class="hljs-comment">// For models and textures in the attachments directory</span>
+                    <span class="hljs-comment">// Use locally compiled shaders from the build directory for all ABIs</span>
+                    <span class="hljs-comment">// These paths are relative to the app directory</span>
+                    <span class="hljs-string">'.externalNativeBuild/cmake/debug/arm64-v8a/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/debug/armeabi-v7a/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/debug/x86/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/debug/x86_64/shaders'</span>,
+                    <span class="hljs-comment">// Also include release build paths</span>
+                    <span class="hljs-string">'.externalNativeBuild/cmake/release/arm64-v8a/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/release/armeabi-v7a/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/release/x86/shaders'</span>,
+                    <span class="hljs-string">'.externalNativeBuild/cmake/release/x86_64/shaders'</span>
+                ]
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation <span class="hljs-string">'androidx.appcompat:appcompat:1.6.1'</span>
+    implementation <span class="hljs-string">'com.google.android.material:material:1.9.0'</span>
+    implementation <span class="hljs-string">'com.google.androidgamesdk:game-activity:1.2.0'</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">groovy</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GROOVY code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Key points:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We specify the minimum SDK version as 24 (Android 7.0) for Vulkan support.</p>
+</li>
+<li>
+<p>We configure CMake to build our native code.</p>
+</li>
+<li>
+<p>We include the game-activity dependency for better performance.</p>
+</li>
+<li>
+<p>We set up asset directories to reference the main project’s assets and locally compiled shaders.</p>
+</li>
+<li>
+<p>This approach avoids duplicating assets and ensures we’re using the latest versions.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_cmake_configuration"><a class="anchor" href="#_cmake_configuration"></a>CMake Configuration</h3>
+<div class="paragraph">
+<p>While Gradle handles the overall Android build process, we use CMake to build our native C++ code. This is where we’ll set up our Vulkan environment, compile shaders, and link against the necessary libraries.</p>
+</div>
+<div class="paragraph">
+<p>Let’s examine our CMakeLists.txt file, which is the heart of our native code configuration:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">cmake_minimum_required(VERSION 3.22.1)
+
+project(vulkan_tutorial_android)
+
+# Set the path to the main CMakeLists.txt relative to this file
+set(MAIN_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../CMakeLists.txt")
+
+# Find the Vulkan package
+find_package(Vulkan REQUIRED)
+
+# Set up shader compilation tools
+add_executable(glslang::validator IMPORTED)
+find_program(GLSLANG_VALIDATOR "glslangValidator" HINTS $ENV{VULKAN_SDK}/bin REQUIRED)
+set_property(TARGET glslang::validator PROPERTY IMPORTED_LOCATION "${GLSLANG_VALIDATOR}")
+
+# Define shader building function
+function(add_shaders_target TARGET)
+  cmake_parse_arguments("SHADER" "" "CHAPTER_NAME" "SOURCES" ${ARGN})
+  set(SHADERS_DIR ${SHADER_CHAPTER_NAME}/shaders)
+  add_custom_command(
+    OUTPUT ${SHADERS_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS_DIR}
+  )
+  add_custom_command(
+    OUTPUT ${SHADERS_DIR}/frag.spv ${SHADERS_DIR}/vert.spv
+    COMMAND glslang::validator
+    ARGS --target-env vulkan1.0 ${SHADER_SOURCES} --quiet
+    WORKING_DIRECTORY ${SHADERS_DIR}
+    DEPENDS ${SHADERS_DIR} ${SHADER_SOURCES}
+    COMMENT "Compiling Shaders"
+    VERBATIM
+  )
+  add_custom_target(${TARGET} DEPENDS ${SHADERS_DIR}/frag.spv ${SHADERS_DIR}/vert.spv)
+endfunction()
+
+# Include the game-activity library
+find_package(game-activity REQUIRED CONFIG)
+include_directories(${ANDROID_NDK}/sources/android/game-activity/include)
+
+# Set C++ standard to match the main project
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# (Optional) Add the Vulkan C++ module when ENABLE_CPP20_MODULE=ON
+add_library(VulkanCppModule SHARED)
+target_compile_definitions(VulkanCppModule
+    PUBLIC VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1 VULKAN_HPP_NO_STRUCT_CONSTRUCTORS=1
+)
+target_include_directories(VulkanCppModule
+    PRIVATE
+    "${Vulkan_INCLUDE_DIR}"
+)
+target_link_libraries(VulkanCppModule
+    PUBLIC
+    ${Vulkan_LIBRARIES}
+)
+set_target_properties(VulkanCppModule PROPERTIES CXX_STANDARD 20)
+
+# Set up the C++ module file set
+target_sources(VulkanCppModule
+    PUBLIC
+    FILE_SET cxx_modules TYPE CXX_MODULES
+    BASE_DIRS
+    "${Vulkan_INCLUDE_DIR}"
+    FILES
+    "${Vulkan_INCLUDE_DIR}/vulkan/vulkan.cppm"
+)
+
+# Set up shader compilation for 34_android
+set(SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../attachments")
+set(SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
+
+# Copy shader source files to the build directory
+configure_file(
+    "${SHADER_SOURCE_DIR}/27_shader_depth.frag"
+    "${SHADER_OUTPUT_DIR}/27_shader_depth.frag"
+    COPYONLY
+)
+configure_file(
+    "${SHADER_SOURCE_DIR}/27_shader_depth.vert"
+    "${SHADER_OUTPUT_DIR}/27_shader_depth.vert"
+    COPYONLY
+)
+
+# Compile shaders
+set(SHADER_SOURCES "${SHADER_OUTPUT_DIR}/27_shader_depth.frag" "${SHADER_OUTPUT_DIR}/27_shader_depth.vert")
+add_shaders_target(android_shaders CHAPTER_NAME "${SHADER_OUTPUT_DIR}" SOURCES ${SHADER_SOURCES})
+
+# Add the main native library
+add_library(vulkan_tutorial_android SHARED
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../attachments/34_android.cpp
+    game_activity_bridge.cpp
+)
+
+# Add dependency on shader compilation
+add_dependencies(vulkan_tutorial_android android_shaders)
+
+# Set include directories
+target_include_directories(vulkan_tutorial_android PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${Vulkan_INCLUDE_DIR}
+    ${ANDROID_NDK}/sources/android/game-activity/include
+)
+
+# Link against libraries
+target_link_libraries(vulkan_tutorial_android
+    VulkanCppModule
+    game-activity::game-activity
+    android
+    log
+    ${Vulkan_LIBRARIES}
+)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Key points:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We find the Vulkan package and include the game-activity library instead of native_app_glue.</p>
+</li>
+<li>
+<p>We set up shader compilation tools and define a function to compile shaders.</p>
+</li>
+<li>
+<p>We set the C++ standard to C++20 and optionally create a Vulkan C++ module (recommended) when modules are enabled.</p>
+</li>
+<li>
+<p>We set up shader compilation for the 34_android chapter, copying shader source files from the main project.</p>
+</li>
+<li>
+<p>We add the main native library, which uses the 34_android.cpp file from the main project and a bridge file to connect with GameActivity.</p>
+</li>
+<li>
+<p>We link against the necessary libraries, including game-activity.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_native_implementation"><a class="anchor" href="#_native_implementation"></a>Native Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we’ve set up our build configuration, let’s dive into the native C++ code that powers our Vulkan application on Android. This is where the real magic happens - we’ll see how to adapt our existing Vulkan code to work on Android while minimizing platform-specific changes.</p>
+</div>
+<div class="paragraph">
+<p>One of the key advantages of our approach is code reuse. Instead of maintaining separate codebases for desktop and Android, we’ve structured our project to share as much code as possible:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>34_android.cpp</strong>: This is the same file used in our main project, containing the core Vulkan implementation. By reusing this file, we ensure that our rendering code is identical across platforms.</p>
+</li>
+<li>
+<p><strong>game_activity_bridge.cpp</strong>: This small bridge file connects the Android GameActivity to our core Vulkan code. It handles the platform-specific initialization and event processing.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This separation of concerns allows us to focus on the Vulkan implementation without getting bogged down in platform-specific details. When we make improvements to our rendering code, both desktop and Android versions benefit automatically.</p>
+</div>
+<div class="sect2">
+<h3 id="_gameactivity_bridge"><a class="anchor" href="#_gameactivity_bridge"></a>GameActivity Bridge</h3>
+<div class="paragraph">
+<p>Let’s take a closer look at our bridge code, which is the key to connecting our Java GameActivity with our native Vulkan implementation. This small but crucial file handles the translation between Android’s Java-based activity lifecycle and our C++ code:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;game-activity/GameActivity.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;game-activity/native_app_glue/android_native_app_glue.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android/log.h&gt;</span></span>
+
+<span class="hljs-comment">// Define logging macros</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO, <span class="hljs-meta-string">"VulkanTutorial"</span>, __VA_ARGS__))</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LOGW(...) ((void)__android_log_print(ANDROID_LOG_WARN, <span class="hljs-meta-string">"VulkanTutorial"</span>, __VA_ARGS__))</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LOGE(...) ((void)__android_log_print(ANDROID_LOG_ERROR, <span class="hljs-meta-string">"VulkanTutorial"</span>, __VA_ARGS__))</span>
+
+<span class="hljs-comment">// Forward declaration of the main entry point</span>
+<span class="hljs-keyword">extern</span> <span class="hljs-string">"C"</span> <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">android_main</span><span class="hljs-params">(android_app* app)</span></span>;
+
+<span class="hljs-comment">// GameActivity entry point</span>
+<span class="hljs-keyword">extern</span> <span class="hljs-string">"C"</span> {
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">GameActivity_onCreate</span><span class="hljs-params">(GameActivity* activity)</span> </span>{
+        LOGI(<span class="hljs-string">"GameActivity_onCreate"</span>);
+
+        <span class="hljs-comment">// Create an android_app structure</span>
+        android_app* app = <span class="hljs-keyword">new</span> android_app();
+        <span class="hljs-built_in">memset</span>(app, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(android_app));
+
+        <span class="hljs-comment">// Set up the android_app structure</span>
+        app-&gt;activity = activity;
+        app-&gt;window = activity-&gt;window;
+
+        <span class="hljs-comment">// Call the original android_main function</span>
+        android_main(app);
+
+        <span class="hljs-comment">// Clean up</span>
+        <span class="hljs-keyword">delete</span> app;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This bridge code:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Creates an android_app structure compatible with our Vulkan code</p>
+</li>
+<li>
+<p>Sets up the necessary connections between GameActivity and our code</p>
+</li>
+<li>
+<p>Calls the android_main function in our 34_android.cpp file</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_android_entry_point"><a class="anchor" href="#_android_entry_point"></a>Android Entry Point</h3>
+<div class="paragraph">
+<p>Once our bridge code has created the android_app structure, it calls the android_main function, which serves as the entry point for our native code. This function is defined in our 34_android.cpp file and is analogous to the main() function in desktop applications:</p>
+</div>
+<div class="paragraph">
+<p>Let’s look at how we initialize our Vulkan application from this entry point:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">android_main</span><span class="hljs-params">(android_app* app)</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-comment">// Create and run the Vulkan application</span>
+        <span class="hljs-function">HelloTriangleApplication <span class="hljs-title">application</span><span class="hljs-params">(app)</span></span>;
+        application.run();
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        LOGE(<span class="hljs-string">"Exception caught: %s"</span>, e.what());
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_creating_the_vulkan_surface"><a class="anchor" href="#_creating_the_vulkan_surface"></a>Creating the Vulkan Surface</h3>
+<div class="paragraph">
+<p>One of the key platform-specific differences in our Vulkan implementation is how we create the surface. On desktop, we used GLFW to create a window and surface. On Android, we need to use the VK_KHR_android_surface extension to create a surface from the native Android window.</p>
+</div>
+<div class="paragraph">
+<p>Here’s how we create a Vulkan surface on Android:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSurface</span><span class="hljs-params">()</span> </span>{
+    VkSurfaceKHR _surface;
+    VkResult result = VK_SUCCESS;
+
+    <span class="hljs-comment">// Create Android surface</span>
+    result = vkCreateAndroidSurfaceKHR(
+        *instance,
+        &amp;(VkAndroidSurfaceCreateInfoKHR{
+            .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
+            .pNext = <span class="hljs-literal">nullptr</span>,
+            .flags = <span class="hljs-number">0</span>,
+            .window = androidApp-&gt;window
+        }),
+        <span class="hljs-literal">nullptr</span>,
+        &amp;_surface
+    );
+
+    <span class="hljs-keyword">if</span> (result != VK_SUCCESS) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Failed to create Android surface"</span>);
+    }
+
+    surface = vk::raii::SurfaceKHR(instance, _surface);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_handling_android_events"><a class="anchor" href="#_handling_android_events"></a>Handling Android Events</h3>
+<div class="paragraph">
+<p>Another important platform-specific aspect is event handling. Android applications have a different lifecycle compared to desktop applications - they can be paused, resumed, or terminated by the system at any time. We need to handle these events properly to ensure our Vulkan resources are managed correctly.</p>
+</div>
+<div class="paragraph">
+<p>Here’s how we handle Android-specific events in our application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">handleAppCommand</span><span class="hljs-params">(android_app* app, <span class="hljs-keyword">int32_t</span> cmd)</span> </span>{
+    <span class="hljs-keyword">auto</span>* vulkanApp = <span class="hljs-keyword">static_cast</span>&lt;VulkanApplication*&gt;(app-&gt;userData);
+    <span class="hljs-keyword">switch</span> (cmd) {
+        <span class="hljs-keyword">case</span> APP_CMD_INIT_WINDOW:
+            <span class="hljs-comment">// Window created, initialize Vulkan</span>
+            <span class="hljs-keyword">if</span> (app-&gt;window != <span class="hljs-literal">nullptr</span>) {
+                vulkanApp-&gt;initVulkan();
+            }
+            <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> APP_CMD_TERM_WINDOW:
+            <span class="hljs-comment">// Window destroyed, clean up Vulkan</span>
+            vulkanApp-&gt;cleanup();
+            <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">default</span>:
+            <span class="hljs-keyword">break</span>;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">int32_t</span> <span class="hljs-title">handleInputEvent</span><span class="hljs-params">(android_app* app, AInputEvent* event)</span> </span>{
+    <span class="hljs-keyword">auto</span>* vulkanApp = <span class="hljs-keyword">static_cast</span>&lt;VulkanApplication*&gt;(app-&gt;userData);
+    <span class="hljs-keyword">if</span> (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION) {
+        <span class="hljs-comment">// Handle touch events</span>
+        <span class="hljs-keyword">float</span> x = AMotionEvent_getX(event, <span class="hljs-number">0</span>);
+        <span class="hljs-keyword">float</span> y = AMotionEvent_getY(event, <span class="hljs-number">0</span>);
+
+        <span class="hljs-comment">// Process touch coordinates</span>
+        <span class="hljs-comment">// ...</span>
+
+        <span class="hljs-keyword">return</span> <span class="hljs-number">1</span>;
+    }
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_cross_platform_implementation"><a class="anchor" href="#_cross_platform_implementation"></a>Cross-Platform Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While we’ve focused on Android-specific code so far, our approach allows us to maintain a single codebase that works on both desktop and Android platforms. This is achieved through careful use of preprocessor directives and platform-specific abstractions.</p>
+</div>
+<div class="sect2">
+<h3 id="_platform_detection"><a class="anchor" href="#_platform_detection"></a>Platform Detection</h3>
+<div class="paragraph">
+<p>The first step in our cross-platform approach is to detect which platform we’re building for. We use preprocessor directives to check for platform-specific predefined macros:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Platform detection</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(__ANDROID__)</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> PLATFORM_ANDROID 1</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> PLATFORM_DESKTOP 1</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach leverages the standard predefined macro <code><em>ANDROID</em></code> which is automatically defined by the compiler when building for Android platforms. These platform macros are then used throughout the code to conditionally compile platform-specific code.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_consistent_class_structure"><a class="anchor" href="#_consistent_class_structure"></a>Consistent Class Structure</h3>
+<div class="paragraph">
+<p>To maintain a clean and consistent codebase, we use the same class name (<code>HelloTriangleApplication</code>) for both platforms. This makes it easier to understand the code and reduces the need for platform-specific branches:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)"><span class="hljs-comment">// Cross-platform application class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">HelloTriangleApplication</span> {</span>
+<span class="hljs-keyword">public</span>:
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_DESKTOP</span>
+    <span class="hljs-comment">// Desktop constructor</span>
+    HelloTriangleApplication() {
+        <span class="hljs-comment">// No Android-specific initialization needed</span>
+    }
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    <span class="hljs-comment">// Android constructor</span>
+    HelloTriangleApplication(android_app* app) : androidApp(app) {
+        <span class="hljs-comment">// Android-specific initialization</span>
+    }
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+    <span class="hljs-comment">// ... rest of the class ...</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_platform_specific_includes"><a class="anchor" href="#_platform_specific_includes"></a>Platform-Specific Includes</h3>
+<div class="paragraph">
+<p>Different platforms require different header files. We use preprocessor directives to include the appropriate headers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Platform-specific includes</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_ANDROID</span>
+    <span class="hljs-comment">// Android-specific includes</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android/log.h&gt;</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android_native_app_glue.h&gt;</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android/asset_manager.h&gt;</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android/asset_manager_jni.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    <span class="hljs-comment">// Desktop-specific includes</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> GLFW_INCLUDE_VULKAN</span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;GLFW/glfw3.h&gt;</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;stb_image.h&gt;</span></span>
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;tiny_obj_loader.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_cross_platform_file_loading"><a class="anchor" href="#_cross_platform_file_loading"></a>Cross-Platform File Loading</h3>
+<div class="paragraph">
+<p>File loading is one of the key differences between desktop and Android platforms. On desktop, we load files from the filesystem, while on Android, we load them from the APK’s assets. We’ve created a cross-platform file loading function that works on both platforms:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-comment">// Cross-platform file reading function</span>
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; <span class="hljs-title">readFile</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filename, <span class="hljs-built_in">std</span>::optional&lt;AAssetManager*&gt; assetManager = <span class="hljs-built_in">std</span>::nullopt)</span> </span>{
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_ANDROID</span>
+    <span class="hljs-comment">// On Android, use asset manager if provided</span>
+    <span class="hljs-keyword">if</span> (assetManager.has_value() &amp;&amp; *assetManager != <span class="hljs-literal">nullptr</span>) {
+        <span class="hljs-comment">// Open the asset</span>
+        AAsset* asset = AAssetManager_open(*assetManager, filename.c_str(), AASSET_MODE_BUFFER);
+        <span class="hljs-comment">// ... read file from asset ...</span>
+        <span class="hljs-keyword">return</span> buffer;
+    }
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+    <span class="hljs-comment">// Desktop version or Android fallback to filesystem</span>
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::ifstream <span class="hljs-title">file</span><span class="hljs-params">(filename, <span class="hljs-built_in">std</span>::ios::ate | <span class="hljs-built_in">std</span>::ios::binary)</span></span>;
+    <span class="hljs-comment">// ... read file from filesystem ...</span>
+    <span class="hljs-keyword">return</span> buffer;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_platform_specific_entry_points"><a class="anchor" href="#_platform_specific_entry_points"></a>Platform-Specific Entry Points</h3>
+<div class="paragraph">
+<p>Each platform has its own entry point. On desktop, we use the standard <code>main()</code> function, while on Android, we use the <code>android_main()</code> function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Platform-specific entry point</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_ANDROID</span>
+<span class="hljs-comment">// Android main entry point</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">android_main</span><span class="hljs-params">(android_app* app)</span> </span>{
+    <span class="hljs-comment">// Android-specific initialization</span>
+    <span class="hljs-keyword">try</span> {
+        <span class="hljs-function">HelloTriangleApplication <span class="hljs-title">vulkanApp</span><span class="hljs-params">(app)</span></span>;
+        vulkanApp.run();
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        LOGE(<span class="hljs-string">"Exception caught: %s"</span>, e.what());
+    }
+}
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+<span class="hljs-comment">// Desktop main entry point</span>
+<span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        HelloTriangleApplication app;
+        app.run();
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> EXIT_FAILURE;
+    }
+    <span class="hljs-keyword">return</span> EXIT_SUCCESS;
+}
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_build_system_integration"><a class="anchor" href="#_build_system_integration"></a>Build System Integration</h3>
+<div class="paragraph">
+<p>Our cross-platform approach leverages the compiler’s built-in platform detection capabilities. Since the <code><em>ANDROID</em></code> macro is automatically defined by the compiler when building for Android, we don’t need to explicitly define platform macros in our build system.</p>
+</div>
+<div class="paragraph">
+<p>This approach has several advantages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Simplicity</strong>: We don’t need to maintain platform-specific compile definitions in our CMake files.</p>
+</li>
+<li>
+<p><strong>Reliability</strong>: We rely on standard compiler behavior rather than custom definitions.</p>
+</li>
+<li>
+<p><strong>Maintainability</strong>: Less build system configuration means fewer potential points of failure.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By using the compiler’s predefined macros, we can maintain a single codebase that works on both desktop and Android platforms, with minimal platform-specific code. When we make improvements to our rendering code, both desktop and Android versions benefit automatically.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_shader_handling_on_android"><a class="anchor" href="#_shader_handling_on_android"></a>Shader Handling on Android</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we’ve covered the core native implementation, let’s address another important aspect of Vulkan development on Android: shader handling. Shaders are a critical part of any Vulkan application, and we need to ensure they’re properly compiled and loaded on Android.</p>
+</div>
+<div class="paragraph">
+<p>In our approach, we compile shaders locally during the build process, similar to how it’s done in the main project. This strategy offers several significant advantages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Consistency</strong>: We use the same shader source files for both desktop and Android builds, ensuring identical visual results across platforms.</p>
+</li>
+<li>
+<p><strong>Maintainability</strong>: When we need to update a shader, we only need to change it in one place, and both desktop and Android versions benefit.</p>
+</li>
+<li>
+<p><strong>Build-time validation</strong>: Shader compilation errors are caught during the build process, not at runtime, making debugging much easier.</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_local_shader_compilation"><a class="anchor" href="#_local_shader_compilation"></a>Local Shader Compilation</h3>
+<div class="paragraph">
+<p>We’ve set up our CMake configuration to compile shaders locally during the build process:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Define a shader building function</strong>:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)">function(add_shaders_target TARGET)
+  cmake_parse_arguments("SHADER" "" "CHAPTER_NAME" "SOURCES" ${ARGN})
+  set(SHADERS_DIR ${SHADER_CHAPTER_NAME}/shaders)
+  add_custom_command(
+    OUTPUT ${SHADERS_DIR}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS_DIR}
+  )
+  add_custom_command(
+    OUTPUT ${SHADERS_DIR}/frag.spv ${SHADERS_DIR}/vert.spv
+    COMMAND glslang::validator
+    ARGS --target-env vulkan1.0 ${SHADER_SOURCES} --quiet
+    WORKING_DIRECTORY ${SHADERS_DIR}
+    DEPENDS ${SHADERS_DIR} ${SHADER_SOURCES}
+    COMMENT "Compiling Shaders"
+    VERBATIM
+  )
+  add_custom_target(${TARGET} DEPENDS ${SHADERS_DIR}/frag.spv ${SHADERS_DIR}/vert.spv)
+endfunction()</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Copy shader source files from the main project</strong>:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)"># Set up shader compilation for 34_android
+set(SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../attachments")
+set(SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY ${SHADER_OUTPUT_DIR})
+
+# Copy shader source files to the build directory
+configure_file(
+    "${SHADER_SOURCE_DIR}/27_shader_depth.frag"
+    "${SHADER_OUTPUT_DIR}/27_shader_depth.frag"
+    COPYONLY
+)
+configure_file(
+    "${SHADER_SOURCE_DIR}/27_shader_depth.vert"
+    "${SHADER_OUTPUT_DIR}/27_shader_depth.vert"
+    COPYONLY
+)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Compile the shaders</strong>:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)"># Compile shaders
+set(SHADER_SOURCES "${SHADER_OUTPUT_DIR}/27_shader_depth.frag" "${SHADER_OUTPUT_DIR}/27_shader_depth.vert")
+add_shaders_target(android_shaders CHAPTER_NAME "${SHADER_OUTPUT_DIR}" SOURCES ${SHADER_SOURCES})
+
+# Add dependency on shader compilation
+add_dependencies(vulkan_tutorial_android android_shaders)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Reference the compiled shaders in the Gradle build</strong>:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-groovy hljs" data-lang="groovy" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)">sourceSets {
+    main {
+        assets {
+            srcDirs = [
+                <span class="hljs-comment">// Point to the main project's assets</span>
+                <span class="hljs-string">'../../../../'</span>,  <span class="hljs-comment">// For models and textures in the attachments directory</span>
+                <span class="hljs-comment">// Use locally compiled shaders from the build directory for all ABIs</span>
+                <span class="hljs-string">'.externalNativeBuild/cmake/debug/arm64-v8a/shaders'</span>,
+                <span class="hljs-string">'.externalNativeBuild/cmake/debug/armeabi-v7a/shaders'</span>,
+                <span class="hljs-comment">// ... other ABIs ...</span>
+            ]
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">groovy</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GROOVY code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_loading_assets_in_a_cross_platform_way"><a class="anchor" href="#_loading_assets_in_a_cross_platform_way"></a>Loading Assets in a Cross-Platform Way</h3>
+<div class="paragraph">
+<p>Our unified readFile function makes it easy to load assets in a cross-platform way. Here’s how we use it to load shader files:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 20 (scrollable)"><span class="hljs-comment">// Load shader files using cross-platform function</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_ANDROID</span>
+<span class="hljs-built_in">std</span>::optional&lt;AAssetManager*&gt; optionalAssetManager = assetManager;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+<span class="hljs-built_in">std</span>::optional&lt;AAssetManager*&gt; optionalAssetManager = <span class="hljs-built_in">std</span>::nullopt;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; vertShaderCode = readFile(<span class="hljs-string">"shaders/vert.spv"</span>, optionalAssetManager);
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; fragShaderCode = readFile(<span class="hljs-string">"shaders/frag.spv"</span>, optionalAssetManager);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We use the same approach to load texture images and model files:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 21 (scrollable)"><span class="hljs-comment">// Load texture image</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> PLATFORM_ANDROID</span>
+<span class="hljs-built_in">std</span>::optional&lt;AAssetManager*&gt; optionalAssetManager = assetManager;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; imageData = readFile(TEXTURE_PATH, optionalAssetManager);
+<span class="hljs-comment">// Process the image data...</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+<span class="hljs-comment">// Load directly from filesystem</span>
+<span class="hljs-comment">// ...</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This unified approach gives us the best of both worlds: we use the same code structure for both platforms, with the platform-specific differences handled by the readFile function itself. This makes our code more maintainable and easier to understand.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_building_and_running"><a class="anchor" href="#_building_and_running"></a>Building and Running</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we’ve set up our Android project with all the necessary components, let’s put everything together and run our Vulkan application on an Android device.</p>
+</div>
+<div class="paragraph">
+<p>The process is straightforward:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Open the project in Android Studio.</p>
+</li>
+<li>
+<p>Connect an Android device or start an emulator (make sure it supports Vulkan).</p>
+</li>
+<li>
+<p>Click the "Run" button in Android Studio.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Android Studio will handle the rest - it will build the application, compile the shaders, package everything into an APK, install it on the device/emulator, and launch it. If everything is set up correctly, you should see your Vulkan application running on Android, rendering the same scene as on desktop.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ve explored how to take our Vulkan application from desktop to mobile by adapting it for Android. We’ve seen that while the core Vulkan API remains the same across platforms, the surrounding ecosystem requires platform-specific adaptations.</p>
+</div>
+<div class="paragraph">
+<p>Our approach demonstrates several key principles that you can apply to your own Vulkan projects:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Code Reuse</strong>: By structuring our project properly, we can use the same core rendering code (34_android.cpp) for both desktop and Android platforms, minimizing duplication and maintenance overhead.</p>
+</li>
+<li>
+<p><strong>Modern Android Integration</strong>: We leverage the GameActivity from the Android Game SDK for better performance and more streamlined integration compared to the older NativeActivity approach.</p>
+</li>
+<li>
+<p><strong>Efficient Asset Management</strong>: Instead of duplicating assets, we reference them from the main project, ensuring consistency and reducing APK size.</p>
+</li>
+<li>
+<p><strong>Local Shader Compilation</strong>: By compiling shaders during the build process, we catch errors early and ensure compatibility across platforms.</p>
+</li>
+<li>
+<p><strong>Minimal Platform-Specific Code</strong>: We isolate platform-specific code in a small bridge file, keeping our core Vulkan implementation clean and portable.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This approach not only makes it easier to maintain and update our application but also provides a solid foundation for expanding to other platforms in the future. When you make improvements to your core rendering code, both desktop and Android versions benefit automatically.</p>
+</div>
+<div class="paragraph">
+<p>The complete Android example can be found in the attachments/android directory. Feel free to use it as a template for your own Vulkan projects on Android.</p>
+</div>
+<div class="paragraph">
+<p>Remember that Vulkan HPP is not included by default in the Android NDK, so you’ll need to download it separately from the <a href="https://github.com/KhronosGroup/Vulkan-Hpp">Vulkan-Hpp GitHub repository</a> or use the version included in the Vulkan SDK.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/34_android.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

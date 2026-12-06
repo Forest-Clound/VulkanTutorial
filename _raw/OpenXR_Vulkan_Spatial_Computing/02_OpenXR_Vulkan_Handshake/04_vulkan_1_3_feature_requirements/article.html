@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vulkan 1.3 Feature Requirements :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vulkan 1.3 Feature Requirements</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_1_timeline_semaphores_the_async_heartbeat">1. Timeline Semaphores: The Async Heartbeat</a></li><li data-level="1"><a href="#_2_synchronization_2_mastering_queue_ownership">2. Synchronization 2: Mastering Queue Ownership</a></li><li data-level="1"><a href="#_3_dynamic_rendering_ultimate_flexibility">3. Dynamic Rendering: Ultimate Flexibility</a></li><li data-level="1"><a href="#_enabling_vulkan_1_3_features_in_raii">Enabling Vulkan 1.3 Features in RAII</a></li><li data-level="1"><a href="#_advanced_beyond_the_openxr_mandatory_set">Advanced: Beyond the OpenXR Mandatory Set</a></li><li data-level="1"><a href="#_summary_of_the_handshake">Summary of the Handshake</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The final step in our spatial handshake is ensuring that our <code>VkDevice</code> is initialized with the correct set of features. While OpenXR can technically run on older Vulkan versions, the <strong>Vulkan 1.3</strong> specification is the "gold standard" for modern spatial computing. It codifies several previously optional extensions into the core API, providing a guaranteed baseline of high-performance tools.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Enabling modern Vulkan features like Timeline Semaphores and Dynamic Rendering is essential for building a low-latency spatial pipeline that adheres to OpenXR best practices.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_timeline_semaphores_the_async_heartbeat"><a class="anchor" href="#_1_timeline_semaphores_the_async_heartbeat"></a>1. Timeline Semaphores: The Async Heartbeat</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a standard application, we use binary semaphores to sync the GPU. A binary semaphore is like a single-use "go" signal. In XR, where we have complex dependencies between the CPU simulation, the GPU render, and the XR compositor (which might be in a different process), binary semaphores are too rigid.</p>
+</div>
+<div class="paragraph">
+<p><strong>Timeline Semaphores</strong> provide a 64-bit monotonically increasing value. Think of them as a "Global Clock" for your GPU work. The XR runtime uses these to signal exactly when a frame is ready for composition and to manage the "Global Clock" of the GPU work, ensuring that reprojection happens at the last possible moment.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Pacing</strong>: We can signal that "Frame 500 is ready for composition" by simply reaching value <code>500</code> on a single timeline.</p>
+</li>
+<li>
+<p><strong>Late Latching</strong>: We can tell the GPU to "Wait until value 501 is signaled by the CPU" before starting the final matrix update.</p>
+</li>
+<li>
+<p><strong>Cross-Process Synchronization</strong>: Because they can be exported to OS handles, timeline semaphores allow our engine and the XR runtime to stay perfectly in sync without expensive CPU read-backs.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_synchronization_2_mastering_queue_ownership"><a class="anchor" href="#_2_synchronization_2_mastering_queue_ownership"></a>2. Synchronization 2: Mastering Queue Ownership</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Synchronization 2</strong> (<code>VK_KHR_synchronization2</code>) simplifies synchronization by combining pipeline stages and access masks into a more unified structure. In XR, this is critical for handling <strong>Queue Ownership Transfers</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Because the XR runtime owns the swapchain images, we must perform a "Release" operation on our queue when we’re done rendering, and the runtime performs an "Acquire" on its side. Using Synchronization 2, the runtime performs these high-performance hand-offs explicitly, ensuring that the engine and compositor never access the same memory simultaneously.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_3_dynamic_rendering_ultimate_flexibility"><a class="anchor" href="#_3_dynamic_rendering_ultimate_flexibility"></a>3. Dynamic Rendering: Ultimate Flexibility</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By using <code>vkCmdBeginRendering</code> directly on our XR swapchain images, we avoid the heavy overhead and rigid state of legacy <code>VkRenderPass</code> objects.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Asymmetric Views</strong>: Most headsets use "Canted Displays" where the left and right eye frustums are not parallel. This often requires different viewport and scissor settings for each eye.</p>
+</li>
+<li>
+<p><strong>Dynamic Resolution</strong>: To maintain a steady 90Hz, the engine might need to drop the resolution of peripheral views instantly.</p>
+</li>
+<li>
+<p><strong>Runtime Viewport Management</strong>: The runtime relies on the flexibility of <strong>Dynamic Rendering</strong> to handle varied headset architectures without needing to re-create expensive framebuffer state for every eye.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enabling_vulkan_1_3_features_in_raii"><a class="anchor" href="#_enabling_vulkan_1_3_features_in_raii"></a>Enabling Vulkan 1.3 Features in RAII</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan 1.3 simplifies feature enablement. Instead of deep, nested <code>pNext</code> chains, we can use the unified <code>VkPhysicalDeviceVulkan13Features</code> (and its predecessors) to toggle the core requirements using designated initializers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Enabling mandatory features for our spatial pipeline using designated initializers</span>
+vk::PhysicalDeviceVulkan12Features features12{
+    .timelineSemaphore = VK_TRUE
+};
+
+vk::PhysicalDeviceVulkan13Features features13{
+    .pNext = &amp;features12,
+    .synchronization2 = VK_TRUE,
+    .dynamicRendering = VK_TRUE
+};
+
+vk::DeviceCreateInfo createInfo{
+    .pNext = &amp;features13,
+    .queueCreateInfoCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(queueCreateInfos.size()),
+    .pQueueCreateInfos = queueCreateInfos.data(),
+    .enabledExtensionCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(deviceExtensions.size()),
+    .ppEnabledExtensionNames = deviceExtensions.data()
+};
+
+vk::<span class="hljs-function">raii::Device <span class="hljs-title">device</span><span class="hljs-params">(physicalDevice, createInfo)</span></span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_beyond_the_openxr_mandatory_set"><a class="anchor" href="#_advanced_beyond_the_openxr_mandatory_set"></a>Advanced: Beyond the OpenXR Mandatory Set</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While the handshake ensures a baseline, Vulkan 1.3 allows you to enable "Next-Gen" features that the OpenXR specification does not yet mandate:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Mesh Shading and Ray Tracing</strong>: You can use Vulkan’s feature discovery to enable these powerful pipelines for high-fidelity spatial effects, such as real-time spatial reflections or complex geometry processing, without waiting for the OpenXR standard to catch up.</p>
+</li>
+<li>
+<p><strong>Custom Pipeline Caches</strong>: By managing your own <strong>VkPipelineCache</strong>, you can ensure that your spatial shaders load instantly across different headset configurations, bypassing the runtime’s generic shader management.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on Vulkan 1.3 and core features, check out the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary_of_the_handshake"><a class="anchor" href="#_summary_of_the_handshake"></a>Summary of the Handshake</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We have now successfully:
+1.  Extended our <code>VulkanContext</code> to negotiate extensions with OpenXR.
+2.  Aligned our <code>VkPhysicalDevice</code> selection with the device the OpenXR runtime requires.
+3.  Enabled the modern Vulkan 1.3 features required for low-latency spatial rendering.</p>
+</div>
+<div class="paragraph">
+<p>With the handshake complete, we are ready to tackle the most significant architectural change in an XR engine: moving from engine-owned swapchains to <strong>Runtime-Owned Swapchains</strong>.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_hardware_alignment_luid.html" class="xref page">Previous</a> | <a href="05_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

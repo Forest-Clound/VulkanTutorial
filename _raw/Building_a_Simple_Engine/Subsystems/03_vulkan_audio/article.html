@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subsystems: Vulkan for Audio Processing :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subsystems: Vulkan for Audio Processing</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_enhancing_audio_with_vulkan">Enhancing Audio with Vulkan</a><ul><li data-level="2"><a href="#_understanding_hrtf">Understanding HRTF</a></li><li data-level="2"><a href="#audio-vulkan-why">Why Use Vulkan for Audio Processing?</a></li><li data-level="2"><a href="#_implementing_hrtf_processing_with_vulkan">Implementing HRTF Processing with Vulkan</a></li><li data-level="2"><a href="#_hrtf_compute_shader">HRTF Compute Shader</a></li><li data-level="2"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="2"><a href="#_integration_with_the_audio_system">Integration with the Audio System</a></li><li data-level="2"><a href="#_advantages_of_vulkan_based_hrtf">Advantages of Vulkan-Based HRTF</a></li><li data-level="2"><a href="#_limitations_and_considerations">Limitations and Considerations</a></li><li data-level="2"><a href="#_real_world_applications">Real-World Applications</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_enhancing_audio_with_vulkan"><a class="anchor" href="#_enhancing_audio_with_vulkan"></a>Enhancing Audio with Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous section, we implemented a basic audio system for our engine. Now, we’ll explore how Vulkan’s compute capabilities can enhance audio processing, particularly for implementing realistic 3D spatial audio using Head-Related Transfer Functions (HRTF).</p>
+</div>
+<div class="sect2">
+<h3 id="_understanding_hrtf"><a class="anchor" href="#_understanding_hrtf"></a>Understanding HRTF</h3>
+<div class="paragraph">
+<p>Head-Related Transfer Functions (HRTF) are a set of acoustic filters that model how sound is altered by the head, outer ear, and torso before reaching the eardrums. These filters vary based on the direction of the sound source relative to the listener.</p>
+</div>
+<div class="paragraph">
+<p>HRTF processing allows us to create convincing 3D audio by applying the appropriate filters to sound sources based on their position. This creates a more immersive experience than simple stereo panning and distance attenuation.</p>
+</div>
+<div class="paragraph">
+<p>The challenge with HRTF processing is that it’s computationally expensive:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Each sound source requires a unique set of filters based on its position</p>
+</li>
+<li>
+<p>These filters must be applied to the audio stream in real-time</p>
+</li>
+<li>
+<p>The process involves complex convolutions (multiplying audio samples with filter coefficients)</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This is where Vulkan compute shaders can help by offloading these calculations to the GPU.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="audio-vulkan-why"><a class="anchor" href="#audio-vulkan-why"></a>Why Use Vulkan for Audio Processing?</h3>
+<div class="paragraph">
+<p>Traditional audio processing is done on the CPU, but there are several advantages to using Vulkan compute shaders for certain audio tasks:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Parallelism</strong>: Audio processing, especially HRTF convolution, can be highly parallelized, making it well-suited for GPU computation.</p>
+</li>
+<li>
+<p><strong>Reduced CPU Load</strong>: Offloading audio processing to the GPU frees up CPU resources for game logic, AI, and other tasks.</p>
+</li>
+<li>
+<p><strong>Scalability</strong>: GPU-based processing can more easily scale to handle hundreds or thousands of simultaneous sound sources.</p>
+</li>
+<li>
+<p><strong>Unified Memory</strong>: With Vulkan, we can share memory between graphics and audio processing, reducing data transfer overhead.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_hrtf_processing_with_vulkan"><a class="anchor" href="#_implementing_hrtf_processing_with_vulkan"></a>Implementing HRTF Processing with Vulkan</h3>
+<div class="paragraph">
+<p>Let’s extend our audio system to include HRTF processing using Vulkan compute shaders.</p>
+</div>
+<div class="paragraph">
+<p>First, we’ll add HRTF-related structures to our audio system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Audio.h (additions)</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vulkan/vulkan_raii.hpp&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;array&gt;</span></span>
+
+<span class="hljs-keyword">namespace</span> Engine {
+<span class="hljs-keyword">namespace</span> Audio {
+
+<span class="hljs-comment">// HRTF data for a specific direction</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">HRTFData</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, 256&gt; leftEarImpulseResponse;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, 256&gt; rightEarImpulseResponse;
+};
+
+<span class="hljs-comment">// HRTF database containing filters for different directions</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">HRTFDatabase</span> {</span>
+<span class="hljs-keyword">public</span>:
+    HRTFDatabase(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filename);
+
+    <span class="hljs-comment">// Get HRTF data for a specific direction</span>
+    <span class="hljs-function"><span class="hljs-keyword">const</span> HRTFData&amp; <span class="hljs-title">GetHRTFData</span><span class="hljs-params">(<span class="hljs-keyword">float</span> azimuth, <span class="hljs-keyword">float</span> elevation)</span> <span class="hljs-keyword">const</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// In a real implementation, this would be a more sophisticated data structure</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;HRTFData&gt; m_Data;
+    <span class="hljs-comment">// Mapping from direction to data index</span>
+    <span class="hljs-comment">// ...</span>
+};
+
+<span class="hljs-comment">// Extended AudioSystem with Vulkan-based HRTF processing</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">AudioSystem</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// ... existing methods ...</span>
+
+    <span class="hljs-comment">// Enable/disable HRTF processing</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetHRTFEnabled</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enabled)</span> </span>{ m_HRTFEnabled = enabled; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsHRTFEnabled</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_HRTFEnabled; }
+
+    <span class="hljs-comment">// Set the HRTF database to use</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetHRTFDatabase</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;HRTFDatabase&gt; database)</span> </span>{ m_HRTFDatabase = database; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// ... existing members ...</span>
+
+    <span class="hljs-comment">// HRTF processing</span>
+    <span class="hljs-keyword">bool</span> m_HRTFEnabled = <span class="hljs-literal">false</span>;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;HRTFDatabase&gt; m_HRTFDatabase;
+
+    <span class="hljs-comment">// Vulkan resources for HRTF processing</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">VulkanResources</span> {</span>
+        vk::raii::ShaderModule computeShaderModule = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DescriptorSetLayout descriptorSetLayout = <span class="hljs-literal">nullptr</span>;
+        vk::raii::PipelineLayout pipelineLayout = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Pipeline computePipeline = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DescriptorPool descriptorPool = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Buffers for audio data</span>
+        vk::raii::Buffer inputBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory inputBufferMemory = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Buffer outputBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory outputBufferMemory = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Buffer hrtfBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory hrtfBufferMemory = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Descriptor sets</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DescriptorSet&gt; descriptorSets;
+
+        <span class="hljs-comment">// Command buffer for compute operations</span>
+        vk::raii::CommandPool commandPool = <span class="hljs-literal">nullptr</span>;
+        vk::raii::CommandBuffer commandBuffer = <span class="hljs-literal">nullptr</span>;
+    };
+
+    VulkanResources m_VulkanResources;
+
+    <span class="hljs-comment">// Initialize Vulkan resources for HRTF processing</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">InitializeVulkanResources</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CleanupVulkanResources</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Process audio with HRTF using Vulkan</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ProcessAudioWithVulkan</span><span class="hljs-params">(<span class="hljs-keyword">float</span>* inputBuffer, <span class="hljs-keyword">float</span>* outputBuffer, <span class="hljs-keyword">size_t</span> frameCount,
+                                <span class="hljs-keyword">float</span> azimuth, <span class="hljs-keyword">float</span> elevation)</span></span>;
+};
+
+} <span class="hljs-comment">// namespace Audio</span>
+} <span class="hljs-comment">// namespace Engine</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now, let’s implement the Vulkan-based HRTF processing:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Audio.cpp (implementation)</span>
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AudioSystem::InitializeVulkanResources</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Get Vulkan device from the engine</span>
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+
+    <span class="hljs-comment">// Create compute shader module</span>
+    <span class="hljs-keyword">auto</span> shaderCode = LoadShaderFile(<span class="hljs-string">"shaders/hrtf_processing.comp.spv"</span>);
+    <span class="hljs-function">vk::ShaderModuleCreateInfo <span class="hljs-title">shaderModuleCreateInfo</span><span class="hljs-params">({}, shaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+                                                     <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(shaderCode.data()))</span></span>;
+    m_VulkanResources.computeShaderModule = vk::raii::ShaderModule(device, shaderModuleCreateInfo);
+
+    <span class="hljs-comment">// Create descriptor set layout</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorSetLayoutBinding, 3&gt; bindings = {
+        <span class="hljs-comment">// Input audio buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">0</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute),
+        <span class="hljs-comment">// Output audio buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">1</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute),
+        <span class="hljs-comment">// HRTF data buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">2</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute)
+    };
+
+    <span class="hljs-function">vk::DescriptorSetLayoutCreateInfo <span class="hljs-title">descriptorSetLayoutCreateInfo</span><span class="hljs-params">({}, bindings)</span></span>;
+    m_VulkanResources.descriptorSetLayout = vk::raii::DescriptorSetLayout(device, descriptorSetLayoutCreateInfo);
+
+    <span class="hljs-comment">// Create pipeline layout</span>
+    <span class="hljs-function">vk::PipelineLayoutCreateInfo <span class="hljs-title">pipelineLayoutCreateInfo</span><span class="hljs-params">({}, *m_VulkanResources.descriptorSetLayout)</span></span>;
+    m_VulkanResources.pipelineLayout = vk::raii::PipelineLayout(device, pipelineLayoutCreateInfo);
+
+    <span class="hljs-comment">// Create compute pipeline</span>
+    <span class="hljs-function">vk::PipelineShaderStageCreateInfo <span class="hljs-title">shaderStageCreateInfo</span><span class="hljs-params">({}, vk::ShaderStageFlagBits::eCompute,
+                                                           *m_VulkanResources.computeShaderModule, <span class="hljs-string">"main"</span>)</span></span>;
+    <span class="hljs-function">vk::ComputePipelineCreateInfo <span class="hljs-title">computePipelineCreateInfo</span><span class="hljs-params">({}, shaderStageCreateInfo,
+                                                           *m_VulkanResources.pipelineLayout)</span></span>;
+    m_VulkanResources.computePipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, computePipelineCreateInfo);
+
+    <span class="hljs-comment">// Create descriptor pool</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorPoolSize, 1&gt; poolSizes = {
+        vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, <span class="hljs-number">3</span>)
+    };
+    <span class="hljs-function">vk::DescriptorPoolCreateInfo <span class="hljs-title">descriptorPoolCreateInfo</span><span class="hljs-params">({}, <span class="hljs-number">1</span>, poolSizes)</span></span>;
+    m_VulkanResources.descriptorPool = vk::raii::DescriptorPool(device, descriptorPoolCreateInfo);
+
+    <span class="hljs-comment">// Allocate descriptor sets</span>
+    <span class="hljs-function">vk::DescriptorSetAllocateInfo <span class="hljs-title">descriptorSetAllocateInfo</span><span class="hljs-params">(*m_VulkanResources.descriptorPool,
+                                                           <span class="hljs-number">1</span>, &amp;*m_VulkanResources.descriptorSetLayout)</span></span>;
+    m_VulkanResources.descriptorSets = vk::raii::DescriptorSets(device, descriptorSetAllocateInfo);
+
+    <span class="hljs-comment">// Create buffers for audio data</span>
+    <span class="hljs-comment">// In a real implementation, you would size these appropriately and handle multiple frames</span>
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">1024</span>, vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.inputBuffer, m_VulkanResources.inputBufferMemory);
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">2048</span>, vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.outputBuffer, m_VulkanResources.outputBufferMemory);
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">512</span>, vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.hrtfBuffer, m_VulkanResources.hrtfBufferMemory);
+
+    <span class="hljs-comment">// Update descriptor sets</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorBufferInfo, 3&gt; bufferInfos = {
+        vk::DescriptorBufferInfo(*m_VulkanResources.inputBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE),
+        vk::DescriptorBufferInfo(*m_VulkanResources.outputBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE),
+        vk::DescriptorBufferInfo(*m_VulkanResources.hrtfBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE)
+    };
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::WriteDescriptorSet, 3&gt; descriptorWrites = {
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">0</span>]),
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">1</span>]),
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">2</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">2</span>])
+    };
+
+    device.updateDescriptorSets(descriptorWrites, {});
+
+    <span class="hljs-comment">// Create command pool and command buffer</span>
+    <span class="hljs-function">vk::CommandPoolCreateInfo <span class="hljs-title">commandPoolCreateInfo</span><span class="hljs-params">({}, m_Engine.GetVulkanQueueFamilyIndex())</span></span>;
+    m_VulkanResources.commandPool = vk::raii::CommandPool(device, commandPoolCreateInfo);
+
+    <span class="hljs-function">vk::CommandBufferAllocateInfo <span class="hljs-title">commandBufferAllocateInfo</span><span class="hljs-params">(*m_VulkanResources.commandPool,
+                                                           vk::CommandBufferLevel::ePrimary, <span class="hljs-number">1</span>)</span></span>;
+    <span class="hljs-keyword">auto</span> commandBuffers = vk::raii::CommandBuffers(device, commandBufferAllocateInfo);
+    m_VulkanResources.commandBuffer = <span class="hljs-built_in">std</span>::move(commandBuffers[<span class="hljs-number">0</span>]);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AudioSystem::ProcessAudioWithVulkan</span><span class="hljs-params">(<span class="hljs-keyword">float</span>* inputBuffer, <span class="hljs-keyword">float</span>* outputBuffer, <span class="hljs-keyword">size_t</span> frameCount,
+                                         <span class="hljs-keyword">float</span> azimuth, <span class="hljs-keyword">float</span> elevation)</span> </span>{
+    <span class="hljs-keyword">if</span> (!m_HRTFEnabled || !m_HRTFDatabase) {
+        <span class="hljs-comment">// If HRTF is disabled, just copy input to output (or do simple stereo panning)</span>
+        <span class="hljs-built_in">memcpy</span>(outputBuffer, inputBuffer, frameCount * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>));
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+    <span class="hljs-keyword">auto</span>&amp; <span class="hljs-built_in">queue</span> = m_Engine.GetVulkanComputeQueue();
+
+    <span class="hljs-comment">// Copy input audio data to the input buffer</span>
+    <span class="hljs-keyword">void</span>* data;
+    vkMapMemory(device, *m_VulkanResources.inputBufferMemory, <span class="hljs-number">0</span>, frameCount * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>), <span class="hljs-number">0</span>, &amp;data);
+    <span class="hljs-built_in">memcpy</span>(data, inputBuffer, frameCount * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>));
+    vkUnmapMemory(device, *m_VulkanResources.inputBufferMemory);
+
+    <span class="hljs-comment">// Select the HRTF filter for this source's direction relative to the listener.</span>
+    <span class="hljs-comment">// Each source is processed separately, so the filter is updated per call.</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; hrtfData = m_HRTFDatabase-&gt;GetHRTFData(azimuth, elevation);
+    vkMapMemory(device, *m_VulkanResources.hrtfBufferMemory, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(HRTFData), <span class="hljs-number">0</span>, &amp;data);
+    <span class="hljs-built_in">memcpy</span>(data, &amp;hrtfData, <span class="hljs-keyword">sizeof</span>(HRTFData));
+    vkUnmapMemory(device, *m_VulkanResources.hrtfBufferMemory);
+
+    <span class="hljs-comment">// Record command buffer</span>
+    <span class="hljs-function">vk::CommandBufferBeginInfo <span class="hljs-title">beginInfo</span><span class="hljs-params">(vk::CommandBufferUsageFlagBits::eOneTimeSubmit)</span></span>;
+    m_VulkanResources.commandBuffer.begin(beginInfo);
+
+    m_VulkanResources.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *m_VulkanResources.computePipeline);
+    m_VulkanResources.commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                                     *m_VulkanResources.pipelineLayout, <span class="hljs-number">0</span>,
+                                                     *m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], {});
+
+    <span class="hljs-comment">// Dispatch compute shader</span>
+    <span class="hljs-comment">// The workgroup size should match what's defined in the shader</span>
+    m_VulkanResources.commandBuffer.dispatch(frameCount / <span class="hljs-number">64</span> + <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    m_VulkanResources.commandBuffer.end();
+
+    <span class="hljs-comment">// Submit command buffer</span>
+    <span class="hljs-function">vk::SubmitInfo <span class="hljs-title">submitInfo</span><span class="hljs-params">({}, {}, *m_VulkanResources.commandBuffer)</span></span>;
+    <span class="hljs-built_in">queue</span>.submit(submitInfo, <span class="hljs-literal">nullptr</span>);
+    <span class="hljs-built_in">queue</span>.waitIdle();
+
+    <span class="hljs-comment">// Copy output audio data from the output buffer</span>
+    vkMapMemory(device, *m_VulkanResources.outputBufferMemory, <span class="hljs-number">0</span>, frameCount * <span class="hljs-number">2</span> * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>), <span class="hljs-number">0</span>, &amp;data);
+    <span class="hljs-built_in">memcpy</span>(outputBuffer, data, frameCount * <span class="hljs-number">2</span> * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>));
+    vkUnmapMemory(device, *m_VulkanResources.outputBufferMemory);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AudioSystem::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-comment">// Process all active audio sources</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; source : m_Sources) {
+        <span class="hljs-keyword">if</span> (source-&gt;IsPlaying()) {
+            <span class="hljs-comment">// Get audio data from the source</span>
+            <span class="hljs-keyword">auto</span> clip = source-&gt;GetClip();
+            <span class="hljs-keyword">if</span> (!clip) <span class="hljs-keyword">continue</span>;
+
+            <span class="hljs-comment">// Calculate spatial position relative to listener</span>
+            glm::vec3 relativePosition = source-&gt;GetPosition() - m_Listener.GetPosition();
+
+            <span class="hljs-comment">// Rotate relative position into the listener's frame (+X right, +Y up, +Z ahead).</span>
+            <span class="hljs-comment">// The columns form the listener-to-world basis, so its transpose maps world to listener space.</span>
+            glm::vec3 forward = glm::normalize(m_Listener.GetForward());
+            glm::vec3 right = glm::normalize(glm::cross(forward, m_Listener.GetUp()));
+            glm::vec3 up = glm::cross(right, forward);
+            <span class="hljs-function">glm::mat3 <span class="hljs-title">listenerToWorld</span><span class="hljs-params">(right, up, forward)</span></span>;
+            relativePosition = glm::transpose(listenerToWorld) * relativePosition;
+
+            <span class="hljs-comment">// Calculate azimuth and elevation</span>
+            <span class="hljs-keyword">float</span> distance = glm::length(relativePosition);
+            <span class="hljs-keyword">float</span> azimuth = <span class="hljs-built_in">atan2</span>(relativePosition.x, relativePosition.z);
+            <span class="hljs-keyword">float</span> elevation = <span class="hljs-built_in">atan2</span>(relativePosition.y, <span class="hljs-built_in">sqrt</span>(relativePosition.x * relativePosition.x + relativePosition.z * relativePosition.z));
+
+            <span class="hljs-comment">// Get audio data from the clip</span>
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span>* audioData = clip-&gt;GetData() + source-&gt;GetCurrentSample();
+            <span class="hljs-keyword">size_t</span> remainingSamples = clip-&gt;GetSampleCount() - source-&gt;GetCurrentSample();
+            <span class="hljs-keyword">size_t</span> framesToProcess = <span class="hljs-built_in">std</span>::min(remainingSamples, <span class="hljs-keyword">size_t</span>(<span class="hljs-number">1024</span>));
+
+            <span class="hljs-comment">// Process audio with HRTF using Vulkan</span>
+            <span class="hljs-keyword">float</span> processedAudio[<span class="hljs-number">2048</span>]; <span class="hljs-comment">// Stereo output (2 channels)</span>
+            ProcessAudioWithVulkan(<span class="hljs-keyword">const_cast</span>&lt;<span class="hljs-keyword">float</span>*&gt;(audioData), processedAudio, framesToProcess,
+                                   azimuth, elevation);
+
+            <span class="hljs-comment">// Send processed audio to the audio backend</span>
+            <span class="hljs-comment">// ...</span>
+
+            <span class="hljs-comment">// Update source state</span>
+            source-&gt;IncrementSample(framesToProcess);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_hrtf_compute_shader"><a class="anchor" href="#_hrtf_compute_shader"></a>HRTF Compute Shader</h3>
+<div class="paragraph">
+<p>Here’s the compute shader that performs the HRTF convolution:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// hrtf_processing.comp</span>
+<span class="hljs-meta">#version 450</span>
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">64</span>, <span class="hljs-keyword">local_size_y</span> = <span class="hljs-number">1</span>, <span class="hljs-keyword">local_size_z</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span>;
+
+<span class="hljs-comment">// Input mono audio buffer</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">buffer</span> InputBuffer {
+    <span class="hljs-type">float</span> samples[];
+} inputBuffer;
+
+<span class="hljs-comment">// Output stereo audio buffer</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">buffer</span> OutputBuffer {
+    <span class="hljs-type">float</span> leftSamples[];
+    <span class="hljs-type">float</span> rightSamples[];
+} outputBuffer;
+
+<span class="hljs-comment">// HRTF data</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">2</span>) <span class="hljs-keyword">buffer</span> HRTFBuffer {
+    <span class="hljs-type">float</span> leftImpulseResponse[<span class="hljs-number">256</span>];
+    <span class="hljs-type">float</span> rightImpulseResponse[<span class="hljs-number">256</span>];
+} hrtfBuffer;
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> gID = <span class="hljs-built_in">gl_GlobalInvocationID</span>.x;
+
+    <span class="hljs-comment">// Check if this invocation is within the audio buffer</span>
+    <span class="hljs-keyword">if</span> (gID &gt;= inputBuffer.samples.<span class="hljs-built_in">length</span>()) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Perform convolution with HRTF impulse responses</span>
+    <span class="hljs-type">float</span> leftSample = <span class="hljs-number">0.0</span>;
+    <span class="hljs-type">float</span> rightSample = <span class="hljs-number">0.0</span>;
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">256</span>; i++) {
+        <span class="hljs-type">int</span> sampleIndex = <span class="hljs-type">int</span>(gID) - i;
+        <span class="hljs-keyword">if</span> (sampleIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; sampleIndex &lt; inputBuffer.samples.<span class="hljs-built_in">length</span>()) {
+            leftSample += inputBuffer.samples[sampleIndex] * hrtfBuffer.leftImpulseResponse[i];
+            rightSample += inputBuffer.samples[sampleIndex] * hrtfBuffer.rightImpulseResponse[i];
+        }
+    }
+
+    <span class="hljs-comment">// Write to output buffer</span>
+    outputBuffer.leftSamples[gID] = leftSample;
+    outputBuffer.rightSamples[gID] = rightSample;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h3>
+<div class="paragraph">
+<p>When implementing HRTF processing with Vulkan, consider these performance optimizations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Batch Processing</strong>: Process multiple audio frames in a single dispatch to amortize the overhead of command submission.</p>
+</li>
+<li>
+<p><strong>Memory Transfers</strong>: Minimize transfers between CPU and GPU memory by processing larger chunks of audio at once.</p>
+</li>
+<li>
+<p><strong>Multiple Sources</strong>: Process multiple sound sources in a single shader invocation to maximize GPU utilization.</p>
+</li>
+<li>
+<p><strong>Dynamic HRTF Selection</strong>: Only update HRTF filters when sound source positions change significantly.</p>
+</li>
+<li>
+<p><strong>Workgroup Size</strong>: Tune the workgroup size based on your target hardware for optimal performance.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integration_with_the_audio_system"><a class="anchor" href="#_integration_with_the_audio_system"></a>Integration with the Audio System</h3>
+<div class="paragraph">
+<p>To integrate the Vulkan-based HRTF processing into our audio system, we need to modify the <code>AudioSystem::Initialize</code> method:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AudioSystem::Initialize</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Initialize audio backend</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// Initialize Vulkan resources for HRTF processing</span>
+    <span class="hljs-keyword">if</span> (m_Engine.IsVulkanInitialized()) {
+        InitializeVulkanResources();
+    }
+
+    <span class="hljs-comment">// Load default HRTF database</span>
+    m_HRTFDatabase = <span class="hljs-built_in">std</span>::make_shared&lt;HRTFDatabase&gt;(<span class="hljs-string">"data/hrtf/default.hrtf"</span>);
+    m_HRTFEnabled = <span class="hljs-literal">true</span>;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">AudioSystem::Shutdown</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Cleanup Vulkan resources</span>
+    <span class="hljs-keyword">if</span> (m_Engine.IsVulkanInitialized()) {
+        CleanupVulkanResources();
+    }
+
+    <span class="hljs-comment">// Shutdown audio backend</span>
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advantages_of_vulkan_based_hrtf"><a class="anchor" href="#_advantages_of_vulkan_based_hrtf"></a>Advantages of Vulkan-Based HRTF</h3>
+<div class="paragraph">
+<p>See the core benefits listed in <a href="#audio-vulkan-why">Why Use Vulkan for Audio Processing?</a> for a summary of why compute shaders are a good fit. In the context of HRTF specifically, two practical advantages are worth highlighting:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Quality</strong>: You can afford higher-order HRTF filters without significant performance impact, improving spatial realism.</p>
+</li>
+<li>
+<p><strong>Advanced Effects</strong>: The GPU’s compute power enables more sophisticated effects (e.g., room acoustics simulation) alongside HRTF.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_limitations_and_considerations"><a class="anchor" href="#_limitations_and_considerations"></a>Limitations and Considerations</h3>
+<div class="paragraph">
+<p>While Vulkan-based audio processing offers many advantages, there are some limitations to consider:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Latency</strong>: GPU processing introduces additional latency, which may be problematic for real-time audio.</p>
+</li>
+<li>
+<p><strong>Complexity</strong>: Implementing and debugging GPU-based audio processing is more complex than CPU-based solutions.</p>
+</li>
+<li>
+<p><strong>Platform Support</strong>: Not all platforms support Vulkan, so you may need fallback CPU implementations.</p>
+</li>
+<li>
+<p><strong>Power Consumption</strong>: GPU processing may increase power consumption, which is a consideration for mobile devices.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_real_world_applications"><a class="anchor" href="#_real_world_applications"></a>Real-World Applications</h3>
+<div class="paragraph">
+<p>Several modern game engines and audio middleware solutions are beginning to leverage GPU acceleration for audio processing:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Steam Audio</strong>: Valve’s audio SDK supports GPU acceleration for its spatial audio processing.</p>
+</li>
+<li>
+<p><strong>Wwise</strong>: Audiokinetic’s Wwise can offload certain DSP effects to the GPU.</p>
+</li>
+<li>
+<p><strong>Custom Solutions</strong>: AAA game studios often implement custom GPU-accelerated audio processing for their titles.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By implementing Vulkan-based HRTF processing in our engine, we’re following industry best practices for high-performance audio in modern games.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll shift our focus to the physics subsystem and explore how Vulkan compute shaders can accelerate physics simulations.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_audio_basics.html" class="xref page">Previous: Audio Basics</a> | <a href="04_physics_basics.html" class="xref page">Next: Physics Basics</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

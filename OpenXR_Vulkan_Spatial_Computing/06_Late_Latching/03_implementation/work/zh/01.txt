@@ -1,0 +1,70 @@
+# OpenXR 与 Vulkan 1.3 空间计算 06/03
+
+@@ b001
+延迟锁定的实现
+
+@@ b002
+延迟锁定（late latching）的效率取决于 CPU 向 GPU 发出信号之前的最后时刻。在我们的引擎里，我们使用持久映射的内存（persistently mapped memory）和时间线信号量（timeline semaphore）来保证尽可能低的延迟。
+
+@@ b003
+生态视角
+
+@@ b004
+本章所属类别：**超越 OpenXR 标准（Beyond the OpenXR Standard）**。
+
+@@ b005
+OpenXR 提供的是位姿（pose），而“延迟锁定”这种具体的低延迟同步技术要用 Vulkan 的核心同步特性来实现。这是一项强大的优化：你用 Vulkan 来实现它，就能获得比标准集成更好的效果。
+
+@@ b006
+“最后一刻”的视图预测
+
+@@ b007
+延迟锁定的奇妙之处发生在 CPU 给 GPU“放行”之前的最后时刻。在我们引擎的主循环里，我们用 `predictedDisplayTime` 调用 `xrLocateSpace`，拿到绝对最新的头部位姿（head pose）。
+
+@@ b009
+持久映射：效率上的要求
+
+@@ b010
+要让延迟锁定奏效，我们承受不起每帧都调用 `vkMapMemory` 和 `vkUnmapMemory` 的开销。我们在初始化时把 Vulkan 缓冲区映射一次，然后在应用程序的整个生命周期内都保留这个 CPU 侧的指针。这样，在时间敏感的关键更新窗口里，我们就能用上直接 `memcpy` 的原生性能。
+
+@@ b011
+在你更新内存的同时，运行时（runtime）也在刷新它内部的传感器融合模型（以 1000 Hz 或更高的频率采样惯性测量单元（inertial measurement unit，IMU）），以便为预测显示时间（predicted display time）给出最准确的外推结果。
+
+@@ b012
+一致性问题：`vkFlushMappedMemoryRanges`
+
+@@ b013
+在某些硬件上（尤其是独立的桌面 GPU），CPU 和 GPU 各有各的缓存。即使我们用 `memcpy` 写好了数据，GPU 仍可能看到它缓存里的“陈旧”版本。
+
+@@ b014
+如果我们分配内存的堆没有 `VK_MEMORY_PROPERTY_HOST_COHERENT_BIT` 标志，就必须调用 `vkFlushMappedMemoryRanges`。它会强制 CPU 缓存把数据写出到物理显存（VRAM）里，让 GPU 看得见。
+
+@@ b015
+进阶：投机渲染与传输队列
+
+@@ b016
+Vulkan 让我们能够突破后期更新的极限：
+
+@@ b017
+**投机渲染（speculative rendering）**：你可以用 Vulkan 为不同的预测位姿录制多个小型的“候补”命令缓冲区，再用时间线信号量在最后一刻选出正确的那一个——即使 CPU 的更新稍微延迟了一点，也能保证零延迟的对齐。
+
+@@ b018
+**异步传输队列（asynchronous transfer queue）**：延迟锁定严格限定用于变换矩阵这类很小的数据。如果你需要更新更大的数据集（比如动画骨骼的变换），可以用 Vulkan 的**异步传输队列**把这些数据与渲染工作并行地流式传入，绕开 OpenXR 主循环单线程的瓶颈。
+
+@@ b019
+延迟锁定的局限
+
+@@ b020
+这项技术对“快速变化”的数据最有效，比如头部位姿或手部追踪（hand tracking）数据。
+
+@@ b021
+**数据大小**：让延迟锁定的更新保持得很小（通常只是几个矩阵）。
+
+@@ b022
+**时机**：如果更新耗时太长，GPU 会在等待信号量时空转，这会拉低你的整体帧率。
+
+@@ b023
+想进一步了解内存映射和持久缓冲区，可以查阅官方的 [Vulkan 规范](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#memory-device-hostaccess)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)，以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/00_introduction.adoc)。
+
+@@ b024
+[上一页：最后一刻更新](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/02_last_second_update.html) \| [下一页：接入引擎](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/04_incorporating_into_the_engine.html)

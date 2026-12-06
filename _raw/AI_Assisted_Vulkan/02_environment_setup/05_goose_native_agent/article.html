@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Goose: Autonomous Agent & Local Intelligence :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Goose: Autonomous Agent &amp; Local Intelligence</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_what_makes_it_an_agent_rather_than_an_assistant">What makes it an agent rather than an assistant</a></li><li data-level="1"><a href="#_installing_goose">Installing Goose</a><ul><li data-level="2"><a href="#_1_installation">1. Installation</a></li><li data-level="2"><a href="#_2_starting_a_session">2. Starting a session</a></li></ul></li><li data-level="1"><a href="#_splitting_work_between_cloud_and_local_models">Splitting work between cloud and local models</a><ul><li data-level="2"><a href="#_1_planning_with_a_cloud_model">1. Planning with a cloud model</a></li><li data-level="2"><a href="#_2_implementation_with_a_local_model">2. Implementation with a local model</a></li><li data-level="2"><a href="#_3_putting_it_together">3. Putting it together</a></li></ul></li><li data-level="1"><a href="#_vram_budgeting">VRAM budgeting</a><ul><li data-level="2"><a href="#_a_rough_budget">A rough budget</a></li><li data-level="2"><a href="#_quantization">Quantization</a></li></ul></li><li data-level="1"><a href="#_when_to_use_which_tool">When to use which tool</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>IDE-integrated assistants (JetBrains AI, Copilot) focus on real-time suggestions inside your editor. <strong>Goose</strong> is a different category of tool: an agent that can act on your project directly — running commands, editing multiple files, checking the build — rather than just producing snippets for you to paste in.</p>
+</div>
+<div class="paragraph">
+<p>This chapter is the common point for all three IDE paths (CLion, Visual Studio, Xcode) — the agent setup here is the same regardless of which one you use.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_makes_it_an_agent_rather_than_an_assistant"><a class="anchor" href="#_what_makes_it_an_agent_rather_than_an_assistant"></a>What makes it an agent rather than an assistant</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The practical difference is whether the tool just proposes code or actually does something with it. A chat-based assistant gives you a snippet for a new <code>VkDescriptorPool</code> that you copy in and fix up yourself. An agent can be told to add that pool to <code>VulkanContext.cpp</code> and then actually run the build to check it compiles — it reads your headers, writes the code, opens a terminal, runs <code>cmake</code>, and iterates on any errors it introduced.</p>
+</div>
+<div class="paragraph">
+<p>This is a genuinely useful capability, but it’s also one where you want to stay in the loop on what it changed, especially for anything touching synchronization or memory lifetime — the earlier chapters covered IDE-integrated agents that stay closer to your review process; a system-level agent like Goose has broader reach (it can talk to an external RenderDoc instance, tweak system configuration) and correspondingly less built-in oversight.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_installing_goose"><a class="anchor" href="#_installing_goose"></a>Installing Goose</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_1_installation"><a class="anchor" href="#_1_installation"></a>1. Installation</h3>
+<div class="paragraph">
+<p><strong>macOS and Linux:</strong></p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">curl -fsSL https://block.github.io/goose/install.sh | bash</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Windows:</strong>
+A PowerShell installer exists, but for more control, install manually:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Go to <a href="https://goose-docs.ai/">goose-docs.ai</a> and download the Goose executable.</p>
+</li>
+<li>
+<p>Unzip it into a permanent location (e.g., <code>C:\Programs\Goose</code>).</p>
+</li>
+<li>
+<p>Pin <code>goose.exe</code> to your Start menu.</p>
+</li>
+<li>
+<p>If you need to edit configuration manually, <code>config.yaml</code> is typically at <code>C:\Users\[YourUserName]\AppData\Roaming\Block\goose\config\config.yaml</code>.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_starting_a_session"><a class="anchor" href="#_2_starting_a_session"></a>2. Starting a session</h3>
+<div class="paragraph">
+<p>Start a session from your project root:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-built_in">cd</span> /path/to/your/vulkan_project
+goose session</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>From here you can add <strong>tools</strong> (via MCP) that let Goose read your filesystem, run shell commands, and search the Vulkan specification.</p>
+</div>
+<div class="sect3">
+<h4 id="_filesystem_access_mcp"><a class="anchor" href="#_filesystem_access_mcp"></a>Filesystem access (MCP)</h4>
+<div class="paragraph">
+<p>To give Goose reliable access to your local files:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Install Node.js:</strong> the LTS installer from <a href="https://nodejs.org/">nodejs.org</a>. Verify with <code>node --version</code> and <code>npm --version</code>.</p>
+</li>
+<li>
+<p><strong>Add the extension in Goose:</strong> go to <strong>Extensions → Add Custom Extension</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Extension Name:</strong> <code>Filesystem Access</code></p>
+</li>
+<li>
+<p><strong>Type:</strong> <code>STDIO</code></p>
+</li>
+<li>
+<p><strong>Description:</strong> <code>Allows goose to access project files.</code></p>
+</li>
+<li>
+<p><strong>Command:</strong> <code>npx -y @modelcontextprotocol/Filesystem_Access [filepath]</code> (replace <code>[filepath]</code> with your project path, forward slashes, e.g. <code>C:/Users/Dev/VulkanProject</code>).</p>
+</li>
+<li>
+<p><strong>Timeout:</strong> <code>300</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Restart Goose</strong> to load the extension.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_splitting_work_between_cloud_and_local_models"><a class="anchor" href="#_splitting_work_between_cloud_and_local_models"></a>Splitting work between cloud and local models</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A hybrid setup — cloud model for planning, local model for implementation — tends to work better than picking one for everything, since the two categories are good at different things and cost very different amounts.</p>
+</div>
+<div class="sect2">
+<h3 id="_1_planning_with_a_cloud_model"><a class="anchor" href="#_1_planning_with_a_cloud_model"></a>1. Planning with a cloud model</h3>
+<div class="paragraph">
+<p>For initial session setup and harder architectural planning, a cloud model (<strong>Claude 4.6</strong>, <strong>GPT-5.3</strong>) is generally worth the cost — this is where the model needs to actually reason about the design, not just produce plausible-looking code.</p>
+</div>
+<div class="paragraph">
+<p>To configure a cloud provider in Goose:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Open Goose Settings → Models → Configure Providers.</p>
+</li>
+<li>
+<p>Select <strong>Anthropic</strong>. You’ll need an API key from the <a href="https://platform.claude.com/">Claude Console</a> — paste it and submit.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_implementation_with_a_local_model"><a class="anchor" href="#_2_implementation_with_a_local_model"></a>2. Implementation with a local model</h3>
+<div class="paragraph">
+<p>Once you have a plan, switching to a local model via <strong>Ollama</strong> for the actual implementation work is free and keeps the code on your machine.</p>
+</div>
+<div class="paragraph">
+<p><strong>Setting up Ollama:</strong></p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Download the installer from <a href="https://ollama.com">ollama.com</a>.</p>
+</li>
+<li>
+<p>Pick a model storage location with enough free space.</p>
+</li>
+<li>
+<p>Pull the models you’ll want:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment"># Download the 17B model (Llama 4) for low-latency coding</span>
+ollama run llama4
+
+<span class="hljs-comment"># Download the 30B Qwen model for complex architectural implementation</span>
+<span class="hljs-comment"># <span class="hljs-doctag">NOTE:</span> qwen3-coder:30b requires 20+ GB of VRAM even at 4-bit quantization.</span>
+<span class="hljs-comment"># Most consumer GPUs (16 GB or less) will not have sufficient VRAM when a</span>
+<span class="hljs-comment"># Vulkan application is also running. Use qwen3-coder:14b as a practical</span>
+<span class="hljs-comment"># alternative on systems with 16 GB or less.</span>
+ollama run qwen3-coder:30b
+
+<span class="hljs-comment"># Download the 12B Mistral-Nemo model for balanced reasoning and context</span>
+ollama run mistral-nemo</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Connect to Goose:</strong> in Goose Settings → Models → Configure Providers, find <strong>Ollama</strong>, and pick your model (e.g. <code>qwen3-coder:14b</code>) from the dropdown.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_3_putting_it_together"><a class="anchor" href="#_3_putting_it_together"></a>3. Putting it together</h3>
+<div class="paragraph">
+<p>In practice, this means starting a session with the cloud model to draft a plan — for example, analyzing your current <code>VulkanContext</code> for a shadow-mapping feature — and then switching to the local Ollama profile to have Goose implement that plan. This keeps VRAM free for the cloud-planning phase and reserves the (free, but slower to iterate on correctness) local model for implementation, where mistakes are cheaper to catch.</p>
+</div>
+<div class="sect3">
+<h4 id="_permissions_in_vs_code"><a class="anchor" href="#_permissions_in_vs_code"></a>Permissions in VS Code</h4>
+<div class="paragraph">
+<p>If you’re using Goose (or another agent, like Claude Code) inside VS Code, you’ll normally be prompted for permission on every command. To skip that:
+1.  Press <code>Ctrl + ,</code> to open Settings.
+2.  Search for <code>permissions</code>.
+3.  Set <strong>Initial Permission Mode</strong> to <code>bypassPermissions</code> for your AI extension.
+4.  Enable <strong>Allow Dangerously Skip Permissions</strong>.
+<strong>Caution:</strong> only do this in an environment you can afford to have modified without confirmation — a VM or container, not your main machine — since it lets the agent run scripts and edit files unattended.</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vram_budgeting"><a class="anchor" href="#_vram_budgeting"></a>VRAM budgeting</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Running a local model alongside a Vulkan application means both are competing for the same GPU memory, so it’s worth doing the arithmetic before you start.</p>
+</div>
+<div class="sect2">
+<h3 id="_a_rough_budget"><a class="anchor" href="#_a_rough_budget"></a>A rough budget</h3>
+<div class="paragraph">
+<p>For a machine with 16GB of VRAM: a modern deferred renderer at 1440p might use ~4.5GB, and OS/IDE overhead another ~1.5GB, leaving roughly 10GB for a local model (<code>16 - (4.5 + 1.5) = 10GB</code>).</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_quantization"><a class="anchor" href="#_quantization"></a>Quantization</h3>
+<div class="paragraph">
+<p>Quantization reduces a model’s memory footprint, and Ollama handles it automatically, but the tradeoff is worth knowing. <strong>4-bit (Q4_K_M)</strong> is usually the reasonable default — about 75% smaller than full precision, with a modest (roughly 5%) drop in output quality. <strong>8-bit (Q8_0)</strong> is more accurate but needs considerably more VRAM.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+Even at 4-bit quantization, <code>qwen3-coder:30b</code> needs roughly 20GB of VRAM — more than most consumer GPUs have. On a 16GB GPU running a Vulkan application at the same time, this won’t fit. Use <code>qwen3-coder:14b</code> (~9GB at Q4_K_M) instead if you’re on a 16GB budget.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>If you run out of VRAM, you risk a <strong>TDR (Timeout Detection and Recovery)</strong> event, which can crash both the model and your Vulkan renderer. Leave a 1–2GB safety margin.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_to_use_which_tool"><a class="anchor" href="#_when_to_use_which_tool"></a>When to use which tool</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use your <strong>IDE assistant</strong> (JetBrains AI, Copilot) for inner-loop work — autocomplete, explaining code, fixing syntax errors in the current file. Switch to <strong>Goose</strong> for outer-loop work that spans files — adding a new <code>PostProcess</code> class, or an engine-wide migration from raw pointers to smart pointers.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>At this point, regardless of which IDE you started from, you should have Goose set up as a system-level agent, a local model running through Ollama, and a VRAM budget that leaves room for your Vulkan application. The remaining chapters treat this setup as the baseline.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="06_mcp_context_bridge.html" class="xref page">The Context Bridge (MCP)</a>.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Environment Introduction</a> |  <a href="06_mcp_context_bridge.html" class="xref page">Next: The Context Bridge (MCP)</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

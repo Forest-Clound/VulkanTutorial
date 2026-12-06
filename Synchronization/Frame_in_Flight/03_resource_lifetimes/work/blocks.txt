@@ -1,0 +1,19 @@
+b001 h1       L10    | Resource Lifetimes: Safe Reuse Without deviceWaitIdle()
+b002 h2       L12    | Tagging and Reclamation
+b003 p        L14    | One of the biggest challenges in Vulkan is knowing when it’s safe to reuse or destroy a resource. With timeline semaphores, we treat destruction and reuse as a function of the global counter: a resource becomes eligible for reclamation when the counter exceeds the value at which it was last used.
+b004 p        L16    | We maintain a small allocator or freelist for transient resources (command buffers, staging buffers, descriptor sets). Each allocation is tagged with a `retireValue`.
+b005 code cpp      L19    (17 lines, kept as is)
+b006 h2       L38    | Integrating With Submissions
+b007 p        L40    | Whenever you submit work that references a resource, tag it with the same value you signal on the timeline for that submission.
+b008 code cpp      L43    (5 lines, kept as is)
+b009 p        L50    | This pattern scales to complex graphs. You can attach \`retireValue\`s to entire resource sets created for a frame, or to individual allocations in sub-systems like upload managers.
+b010 h2       L52    | Simple Engine: Garbage Collection
+b011 p        L54    | In `Simple Engine`, we currently handle deferred resource destruction using a simple "frames since destroy" counter in our `pendingASDeletions` queue (found in `renderer_rendering.cpp`). This system waits for a fixed number of frames (`MAX_FRAMES_IN_FLIGHT + 1`) before deleting an acceleration structure. While safe, it is imprecise and can lead to resources staying in memory longer than necessary if the GPU is running fast.
+b012 p        L56    | By moving to a timeline-based **Garbage Collection (GC)** system, we can be much more efficient. We will tag each `pendingASDeletion` (and any other transient resource, like our staging buffers) with the exact `frameTimelineValue` at which it was last used. Our `Renderer::ProcessDeferredDeletions` function will then query the current `frameTimeline` value. If the GPU has already reached or passed the tagged value, we can delete the resource immediately. This ensures that memory is reclaimed as soon as the GPU is done with it, regardless of the current frame rate or CPU/GPU load.
+b013 h2       L58    | Pitfalls and Best Practices
+b014 li       L60    | Don’t leak values: keep `nextSubmitValue` monotonic but bounded in meaning (e.g., encode frame and pass indices) to aid debugging.
+b015 li       L61    | Batch deletions in `gc()` to avoid per-frame spikes.
+b016 li       L62    | Avoid mixing fences and timeline for the same lifetime decision to prevent contradictory states.
+b017 li       L63    | For external queues/devices (e.g., interop), convert their completion signals into your timeline domain where possible.
+b018 h2       L65    | Navigation
+b019 p        L67    | Previous: [Managing Concurrent Frames](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/02_managing_concurrent_frames.html) \| Next: [Asynchronous Compute & Execution Overlap - Introduction](https://docs.vulkan.org/tutorial/latest/Synchronization/Async_Compute_Overlap/01_introduction.html)

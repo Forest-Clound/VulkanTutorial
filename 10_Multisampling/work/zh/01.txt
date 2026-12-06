@@ -1,0 +1,127 @@
+# 10_Multisampling 译文 1/1（b001–b059）
+
+@@ b001
+多重采样
+
+@@ b002
+简介
+
+@@ b003
+我们的程序现在可以加载纹理的多个细节层级，从而解决渲染远离观察者的物体时的伪影问题。不过，画面虽然平滑了很多，凑近细看的话，你会注意到绘制的几何体边缘有锯齿状的粗糙纹路。在我们早期渲染一个四边形（quad）的程序里，这一点尤其明显：
+
+@@ b004
+纹理坐标可视化
+
+@@ b005
+这种不理想的效果叫做“走样”（aliasing），它是可用于渲染的像素数量有限造成的结果。由于世上并不存在分辨率无限的显示器，走样在一定程度上总是可见的。解决它的方法有很多，本章我们聚焦其中比较流行的一种：[多重采样抗锯齿](https://en.wikipedia.org/wiki/Multisample_anti-aliasing)（Multisample antialiasing，MSAA）。
+
+@@ b006
+在普通渲染中，像素的颜色由单个样本点决定，这个样本点在大多数情况下就是屏幕上目标像素的中心。如果绘制的线条有一部分穿过某个像素、却没有盖住样本点，这个像素就会留空，从而产生锯齿状的“楼梯”效果。
+
+@@ b008
+MSAA 的做法是：每个像素使用多个样本点（这正是它名字的由来）来确定最终颜色。可以想见，样本越多效果越好，但计算开销也更大。
+
+@@ b010
+在我们的实现里，我们会专注于使用可用的最大样本数。具体到你的应用程序，这未必总是最佳做法——如果最终结果已经满足你的质量要求，为了更高的性能而使用更少的样本可能更好。
+
+@@ b011
+获取可用的样本数
+
+@@ b012
+我们先来确定我们的硬件能使用多少个样本。大多数现代 GPU 至少支持 8 个样本，但这个数字并不保证处处相同。我们添加一个新的类成员来记录它：
+
+@@ b014
+默认情况下，我们每个像素只使用一个样本，这等同于不做多重采样，此时最终图像保持不变。确切的样本数上限可以从与所选物理设备关联的 `vk::PhysicalDeviceProperties` 中取得。我们同时还使用深度缓冲区，所以必须把颜色和深度两者的样本数都考虑进来。两者共同支持的最高样本数，才是我们能支持的最大值。添加一个函数来为我们获取这个信息：
+
+@@ b016
+现在我们使用这个函数，在物理设备选择过程中设置 `msaaSamples` 变量。为此，我们稍微扩展一下 `pickPhysicalDevice` 函数：
+
+@@ b018
+设置渲染目标
+
+@@ b019
+在 MSAA 中，每个像素都在一个离屏缓冲区中被采样，随后这个缓冲区再被渲染到屏幕上。这个新缓冲区与我们一直在渲染的普通图像稍有不同——它必须能在每个像素中存储多于一个的样本。多重采样缓冲区创建出来之后，还必须被解析（resolve）到默认帧缓冲区（后者每个像素只存储一个样本）。这就是我们必须创建一个额外的渲染目标、并修改当前绘制流程的原因。我们只需要一个渲染目标，因为同一时间只有一个绘制操作在进行，和深度缓冲区一样。添加下面这些类成员：
+
+@@ b021
+这个新图像必须存储所需的每像素样本数，所以我们需要在图像创建过程中把这个数字传给 `vk::ImageCreateInfo`。修改 `createImage` 函数，添加一个 `numSamples` 参数：
+
+@@ b023
+眼下先把对这个函数的所有调用都改成传入 `vk::SampleCountFlagBits::e1`——随着实现的推进，我们会再把它换成正确的值：
+
+@@ b025
+现在我们来创建多重采样的颜色缓冲区。添加一个 `createColorResources` 函数，注意这里我们把 `msaaSamples` 作为函数参数传给了 `createImage`。我们还只使用一个 mip 级别——对于每像素样本数多于一个的图像，这是 Vulkan 规范的强制要求。另外，这个颜色缓冲区不需要 Mipmap，因为它不会被当作纹理使用：
+
+@@ b027
+为了保持一致，在 `createDepthResources` 之前调用这个函数：
+
+@@ b029
+现在多重采样的颜色缓冲区已经就位，接下来该处理深度了。修改 `createDepthResources`，更新深度缓冲区使用的样本数：
+
+@@ b031
+再更新 `recreateSwapChain`，让新的颜色图像在窗口大小改变时能以正确的分辨率重新创建：
+
+@@ b033
+我们已经完成了 MSAA 的初始设置，现在需要开始在图形管线中使用这个新资源，看看效果了！
+
+@@ b034
+使用新附件
+
+@@ b035
+首先，修改 `createGraphicsPipeline`，告诉图形管线使用多于一个的样本：
+
+@@ b037
+接着我们需要扩展 `recordCommandBuffer`。除了把 `swapChainImages[imageIndex]` 和 `depthImage` 分别从 `vk::ImageLayout::eUndefined` 转换到 `vk::ImageLayout::eColorAttachmentOptimal` 和 `vk::ImageLayout::eDepthAttachmentOptimal` 之外，我们还需要把新的多重采样 `colorImage` 从 `vk::ImageLayout::eUndefined` 转换到 `vk::ImageLayout::eColorAttachmentOptimal`：
+
+@@ b039
+然后，在通过 `vk::CommandBuffer::beginRendering` 传入的 `vk::RenderingInfo` 中，我们不再把 `swapChainImageViews[imageIndex]` 用作颜色附件，而是改用 `colorImageView`，并把 `swapChainImageViews[imageIndex]` 作为解析图像视图（resolve image view），解析模式则使用 `vk::ResolveModeFlagBits::eAverage`：
+
+@@ b041
+现在运行你的程序，应该会看到如下画面：
+
+@@ b043
+和 Mipmap 一样，差别可能不会立刻显现出来。仔细看的话，你会注意到边缘不再那么锯齿化，整个画面看起来也比原来平滑了一点。
+
+@@ b044
+多重采样对比
+
+@@ b045
+凑近观察其中一条边缘时，差别更加明显：
+
+@@ b046
+多重采样对比 2
+
+@@ b047
+质量改进
+
+@@ b048
+我们当前的 MSAA 实现存在一些局限，在细节更丰富的场景中可能影响输出图像的质量。例如，我们目前没有解决着色器走样（shader aliasing）可能带来的问题，也就是说，MSAA 只平滑几何体的边缘，而不处理内部的填充。这可能导致这样一种情况：屏幕上渲染出的多边形很平滑，但如果所应用的纹理包含对比强烈的颜色，它看起来仍然有走样。解决这个问题的方法之一是启用[样本着色](https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html#primsrast-sampleshading)（Sample Shading），它能进一步提升图像质量，不过会带来额外的性能开销：
+
+@@ b050
+在本教程的示例中，我们会保持样本着色为禁用状态，但在某些场景下，它带来的质量提升可能相当明显：
+
+@@ b051
+样本着色
+
+@@ b052
+下一步
+
+@@ b053
+走到这一步花费了大量功夫，但现在你终于拥有了一个 Vulkan 程序的良好基础。不过，本教程系列还没有到此结束——你现在掌握的 Vulkan 基本原理知识，应该足以让你开始探索更多的特性，例如：
+
+@@ b054
+推送常量与实例化渲染，在[渲染多个物体](https://docs.vulkan.org/tutorial/latest/16_Multiple_Objects.html)中有涉及
+
+@@ b055
+[多线程命令缓冲区录制](https://docs.vulkan.org/tutorial/latest/17_Multithreading.html)
+
+@@ b056
+[计算着色器](https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html)
+
+@@ b057
+动态 uniform（dynamic uniforms）、分离的图像与采样器描述符、管线缓存以及多个子通道——这些内容本系列没有讲到，但在 Khronos 维护的 [Vulkan-Samples](https://github.com/KhronosGroup/Vulkan-Samples) 仓库里有演示
+
+@@ b058
+当前程序可以在很多方面继续扩展，比如添加 Blinn-Phong 光照、后处理效果和阴影贴图（shadow mapping）。这些效果的原理你应该能从其他 API 的教程中学到，因为尽管 Vulkan 非常显式，许多概念的运作方式仍然是相同的。
+
+@@ b059
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/30_multisampling.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

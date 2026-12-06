@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Android & iOS Deployment :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Android &amp; iOS Deployment</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_glue_code_problem">The glue code problem</a></li><li data-level="1"><a href="#_tutorial_building_the_mobile_entry_point">Tutorial: Building the Mobile Entry Point</a><ul><li data-level="2"><a href="#_step_1_the_jni_bridge_android">Step 1: The JNI Bridge (Android)</a></li><li data-level="2"><a href="#_step_2_the_ios_swiftui_bridge">Step 2: The iOS SwiftUI Bridge</a></li></ul></li><li data-level="1"><a href="#_tutorial_optimizing_for_tile_memory_tbdr">Tutorial: Optimizing for Tile Memory (TBDR)</a><ul><li data-level="2"><a href="#_step_1_the_subpass_refactor">Step 1: The Subpass Refactor</a></li><li data-level="2"><a href="#_step_2_the_dependency_logic">Step 2: The Dependency Logic</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile Vulkan development means balancing high-performance rendering against battery limits, thermally throttled GPUs, and a fair amount of platform glue code. This chapter covers using AI to draft that glue code and to help optimize your rendering pipeline for Tile-Based Deferred Renderers (TBDR).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_glue_code_problem"><a class="anchor" href="#_the_glue_code_problem"></a>The glue code problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before you reach your first <code>vkCreateInstance</code> call on mobile, you need platform-specific setup: lifecycle handling and the bridge code between the platform’s native language and your C++ core. It’s mechanical, well-documented, and exactly the kind of code an AI assistant can draft quickly — you still need to read through what it generates, since a wrong assumption about surface lifetime or threading here can be hard to debug later.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tutorial_building_the_mobile_entry_point"><a class="anchor" href="#_tutorial_building_the_mobile_entry_point"></a>Tutorial: Building the Mobile Entry Point</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_step_1_the_jni_bridge_android"><a class="anchor" href="#_step_1_the_jni_bridge_android"></a>Step 1: The JNI Bridge (Android)</h3>
+<div class="paragraph">
+<p>Create a new file <code>VulkanEntry.cpp</code> and ask your assistant (Goose or your IDE’s chat) to generate the JNI boilerplate.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Example JNI bridge for surface management</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;jni.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;android/native_window_jni.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"VulkanRenderer.hpp"</span></span>
+
+<span class="hljs-keyword">extern</span> <span class="hljs-string">"C"</span> <span class="hljs-function">JNIEXPORT <span class="hljs-keyword">void</span> JNICALL
+<span class="hljs-title">Java_com_example_vulkan_MainActivity_onSurfaceCreated</span><span class="hljs-params">(JNIEnv* env, jobject thiz, jobject surface)</span> </span>{
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    VulkanRenderer::getInstance().initSurface(window);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Example prompt:</strong> <strong>"Generate the full <code>VulkanEntry.cpp</code> JNI bridge. We need to handle <code>onSurfaceCreated</code>, <code>onSurfaceChanged</code>, and <code>onSurfaceDestroyed</code>. Use <code>ANativeWindow_fromSurface</code> and pass it to our renderer’s <code>initSurface</code> method."</strong></p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_the_ios_swiftui_bridge"><a class="anchor" href="#_step_2_the_ios_swiftui_bridge"></a>Step 2: The iOS SwiftUI Bridge</h3>
+<div class="paragraph">
+<p>On iOS, you need to wrap your Vulkan surface in a SwiftUI-compatible view. Ask the assistant to generate the <code>UIViewRepresentable</code> bridge.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-swift hljs" data-lang="swift"><span class="hljs-comment">// Example SwiftUI wrapper for a Vulkan-ready CAMetalLayer</span>
+<span class="hljs-keyword">import</span> SwiftUI
+<span class="hljs-keyword">import</span> MetalKit
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">VulkanView</span>: <span class="hljs-title">UIViewRepresentable</span> </span>{
+    <span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">makeUIView</span><span class="hljs-params">(context: Context)</span></span> -&gt; <span class="hljs-type">UIView</span> {
+        <span class="hljs-keyword">let</span> view = <span class="hljs-type">UIView</span>()
+        <span class="hljs-keyword">let</span> metalLayer = <span class="hljs-type">CAMetalLayer</span>()
+        view.layer.addSublayer(metalLayer)
+        <span class="hljs-comment">// Logic to pass this layer to C++ goes here</span>
+        <span class="hljs-keyword">return</span> view
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">func</span> <span class="hljs-title">updateUIView</span><span class="hljs-params">(<span class="hljs-number">_</span> uiView: UIView, context: Context)</span></span> {}
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">swift</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SWIFT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><strong>Example prompt:</strong> <strong>"Generate a SwiftUI <code>UIViewRepresentable</code> that provides a <code>CAMetalLayer</code> for our Vulkan engine. We need to support both MoltenVK and KosmicKrisp, so the bridge should handle different native handle types."</strong></p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tutorial_optimizing_for_tile_memory_tbdr"><a class="anchor" href="#_tutorial_optimizing_for_tile_memory_tbdr"></a>Tutorial: Optimizing for Tile Memory (TBDR)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Unlike desktop GPUs, mobile GPUs (Adreno, Mali, Apple) are tile-based. To get good performance, you generally want to use subpasses to keep G-Buffer data on-chip rather than round-tripping it through VRAM.</p>
+</div>
+<div class="sect2">
+<h3 id="_step_1_the_subpass_refactor"><a class="anchor" href="#_step_1_the_subpass_refactor"></a>Step 1: The Subpass Refactor</h3>
+<div class="paragraph">
+<p>If your engine currently uses separate render passes for G-Buffer and lighting, ask the assistant to combine them into a single pass with subpasses.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Refactor our 'DeferredRenderer::createRenderPass' method.
+Combine the G-Buffer and Lighting passes into a single
+'VkRenderPass' with two subpasses. Use 'subpassLoad'
+in the fragment shader to read the G-Buffer data directly
+from tile memory.</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_the_dependency_logic"><a class="anchor" href="#_step_2_the_dependency_logic"></a>Step 2: The Dependency Logic</h3>
+<div class="paragraph">
+<p>Have it generate the <code>VkSubpassDependency</code> structures needed so the GPU doesn’t write tile data out to VRAM prematurely.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Subpass dependency for on-chip data flow</span>
+VkSubpassDependency dependency = {};
+dependency.srcSubpass = <span class="hljs-number">0</span>; <span class="hljs-comment">// G-Buffer</span>
+dependency.dstSubpass = <span class="hljs-number">1</span>; <span class="hljs-comment">// Lighting</span>
+dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+dependency.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+dependency.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+dependency.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Keeping this data on-chip instead of round-tripping through VRAM can meaningfully cut memory bandwidth, which matters for both frame rate and battery life on mobile.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile Vulkan work is largely about managing bandwidth and platform glue. Using AI to draft the JNI/Objective-C++ bridge code and to help restructure render passes around tile memory can save real time — but the review step matters more here than in most other parts of the engine, since platform-specific bugs are often invisible until you’re running on the actual device.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="03_embedded_safety_critical.html" class="xref page">Embedded &amp; Safety Critical Systems</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

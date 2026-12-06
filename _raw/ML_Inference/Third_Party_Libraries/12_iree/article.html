@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IREE (OpenXLA): Ahead‑of‑Time and JIT Compilation for ML :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">IREE (OpenXLA): Ahead‑of‑Time and JIT Compilation for ML</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_overview">Overview</a><ul><li data-level="2"><a href="#_if_mlirstablehloxla_are_new_to_you_60second_primer">If MLIR/StableHLO/XLA are new to you (60‑second primer)</a></li></ul></li><li data-level="1"><a href="#_what_youll_build_in_this_chapter">What You’ll Build in This Chapter</a></li><li data-level="1"><a href="#_when_to_use_iree">When to Use IREE</a></li><li data-level="1"><a href="#_endtoend_workflow_practical">End‑to‑End Workflow (Practical)</a><ul><li data-level="2"><a href="#_0_tools_youll_need">0) Tools You’ll Need</a></li></ul></li><li data-level="1"><a href="#_the_idea_before_the_commands">The idea before the commands</a></li><li data-level="1"><a href="#_what_youll_build_in_this_chapter_2">What you’ll build in this chapter</a></li><li data-level="1"><a href="#_when_to_use_iree_2">When to use IREE</a></li><li data-level="1"><a href="#_endtoend_workflow">End‑to‑end workflow</a><ul><li data-level="2"><a href="#_1_export_or_prepare_the_model">1) Export or prepare the model</a></li><li data-level="2"><a href="#_2_compile_for_vulkan">2) Compile for Vulkan</a></li><li data-level="2"><a href="#_3_minimal_runtime_load_and_invoke">3) Minimal Runtime: Load and Invoke</a></li><li data-level="2"><a href="#_4_integrate_with_your_vulkan_app">4) Integrate With Your Vulkan App</a></li></ul></li><li data-level="1"><a href="#_build_packaging_notes_cmake">Build &amp; Packaging Notes (CMake)</a></li><li data-level="1"><a href="#_prepostprocessing">Pre/Post‑Processing</a></li><li data-level="1"><a href="#_validating_your_pipeline">Validating Your Pipeline</a></li><li data-level="1"><a href="#_numerics_and_performance_tips">Numerics and Performance Tips</a></li><li data-level="1"><a href="#_android_and_embedded_notes">Android and Embedded Notes</a></li><li data-level="1"><a href="#_nnef_interop">NNEF Interop</a></li><li data-level="1"><a href="#_troubleshooting">Troubleshooting</a></li><li data-level="1"><a href="#_shipping_checklist">Shipping Checklist</a></li></ul></div></aside><div class="sect1">
+<h2 id="_overview"><a class="anchor" href="#_overview"></a>Overview</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>IREE is an ML compiler and runtime that lowers models to highly efficient executables for multiple backends—Vulkan, Metal, CUDA, and CPU—with a strong focus on portability and small runtime footprint. Conceptually, IREE takes a high‑level model (commonly in StableHLO or other MLIR dialects), applies graph‑level and kernel‑level optimizations, and emits backend‑specific code (SPIR‑V for Vulkan). You ship the compiled artifact alongside a tiny runtime and call functions like regular library APIs.</p>
+</div>
+<div class="paragraph">
+<p>If you want “hand‑written shader” performance without actually writing shaders, this is the path. It fits perfectly as the third path in this tutorial: compiler‑driven ML on Vulkan.</p>
+</div>
+<div class="sect2">
+<h3 id="_if_mlirstablehloxla_are_new_to_you_60second_primer"><a class="anchor" href="#_if_mlirstablehloxla_are_new_to_you_60second_primer"></a>If MLIR/StableHLO/XLA are new to you (60‑second primer)</h3>
+<div class="paragraph">
+<p>You’ll see the terms MLIR, StableHLO, XLA, and OpenXLA in this chapter. Quick definitions so you’re not lost:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>MLIR: a compiler infrastructure for building intermediate representations (IRs) and transformations. MLIR organizes concepts into “dialects” (collections of ops and types) that represent different stages or domains. IREE uses MLIR internally to lower ML graphs toward targets like Vulkan (via SPIR‑V). StableHLO itself is an MLIR dialect. See <a href="../glossary.html" class="xref page">Glossary</a>.</p>
+</li>
+<li>
+<p>StableHLO: a standardized intermediate representation (IR) for ML graphs. Think of it as a portable “assembly language” for neural nets after export from frameworks. Many tools can produce/consume it.</p>
+</li>
+<li>
+<p>XLA: a mature compiler (from the OpenXLA project) used primarily by TensorFlow/JAX to lower StableHLO/HLO to CPU/GPU backends.</p>
+</li>
+<li>
+<p>IREE: another OpenXLA project focused on producing deployable artifacts for targets like Vulkan (via SPIR‑V), Metal, CUDA, and CPU—with a small runtime.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For Vulkan, the typical path is: StableHLO → IREE → SPIR‑V (runs on Vulkan). If your model isn’t in StableHLO yet, don’t worry—you can start from ONNX or TFLite and convert. We cover the background in <a href="15_openxla.html" class="xref page">OpenXLA: XLA and StableHLO</a>, and concise definitions (including MLIR) live in the <a href="../glossary.html" class="xref page">Glossary</a>.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_youll_build_in_this_chapter"><a class="anchor" href="#_what_youll_build_in_this_chapter"></a>What You’ll Build in This Chapter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By the end, you’ll have a repeatable pipeline and application code that:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Converts/export a trained model into StableHLO/MLIR that IREE understands</p>
+</li>
+<li>
+<p>Compiles that model to a <code>.vmfb</code> artifact targeting Vulkan</p>
+</li>
+<li>
+<p>Loads the module from C++ and executes it repeatedly with new inputs</p>
+</li>
+<li>
+<p>Packages the artifact with your app (desktop and Android/embedded)</p>
+</li>
+<li>
+<p>Knows where to look when something goes wrong (unsupported ops, shapes, device)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_to_use_iree"><a class="anchor" href="#_when_to_use_iree"></a>When to Use IREE</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For most games and apps, ONNX Runtime or TensorFlow Lite will get you to production faster. Choose IREE when:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>You want a small runtime with AOT compilation for tight deployments (embedded/mobile/desktop tools).</p>
+</li>
+<li>
+<p>You need Vulkan as a first‑class target (ship SPIR‑V and run on any vendor that supports Vulkan compute).</p>
+</li>
+<li>
+<p>You want portable performance across vendors without vendor SDK dependencies.</p>
+</li>
+<li>
+<p>You’re comfortable running a compile step in your build/CI and shipping the compiled module.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_endtoend_workflow_practical"><a class="anchor" href="#_endtoend_workflow_practical"></a>End‑to‑End Workflow (Practical)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The simplest path today is: export to StableHLO (or import via upstream tools), compile with <code>iree-compile</code> targeting Vulkan, then load and invoke the compiled module from C/C++.</p>
+</div>
+<div class="sect2">
+<h3 id="_0_tools_youll_need"><a class="anchor" href="#_0_tools_youll_need"></a>0) Tools You’ll Need</h3>
+<div class="paragraph">
+<p>Before we talk concepts or show commands, let’s make sure you can actually run them. You’ll use two pieces: the IREE command‑line tools (the compiler and a few helpers) and the IREE runtime that your C/C++ application links against. For day‑to‑day desktop development the quickest path is to install the CLI with Python wheels, then verify things are on your PATH.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">python -m pip install --upgrade iree-compiler iree-runtime
+
+<span class="hljs-comment"># Sanity check: these should print help/version text</span>
+iree-compile --version
+iree-run-module --<span class="hljs-built_in">help</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For your application, you’ll link to IREE’s small C runtime. On some platforms you can consume prebuilt packages; on others you’ll build from source and install CMake packages/headers into a known prefix that your project can find. We’ll show CMake notes later in this chapter when we wire up a minimal C++ program.</p>
+</div>
+<div class="paragraph">
+<p>That’s the whole toolbox for getting started: a compiler you’ll run in your build or CI, and a lightweight runtime you’ll link into your app.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_idea_before_the_commands"><a class="anchor" href="#_the_idea_before_the_commands"></a>The idea before the commands</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Here’s the mental model. You start with a trained model in a compiler‑friendly form (most commonly StableHLO, which is an MLIR dialect). IREE takes that model, optimizes it, and lowers it to target code—SPIR‑V for Vulkan—then packages it into a single file (<code>.vmfb</code>). At runtime, your app loads that file, points IREE at your Vulkan device, and invokes functions by name. No shader authoring, no driver‑specific SDKs—just a tiny runtime recording Vulkan compute work on your behalf.</p>
+</div>
+<div class="paragraph">
+<p>If MLIR or StableHLO are new terms, treat MLIR as the compiler framework and StableHLO as “portable ML assembly.” XLA and IREE are both part of OpenXLA: XLA is commonly used by TensorFlow/JAX; IREE is the deploy‑focused path we use to reach Vulkan. You’ll find crisp definitions in the <a href="../glossary.html" class="xref page">Glossary</a> and a short explainer in <a href="15_openxla.html" class="xref page">OpenXLA</a>. The only thing you need to remember for this chapter is the flow: StableHLO → IREE → SPIR‑V (runs on Vulkan).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_youll_build_in_this_chapter_2"><a class="anchor" href="#_what_youll_build_in_this_chapter_2"></a>What you’ll build in this chapter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ll build a repeatable pipeline you can drop into any project: export a trained model to a form IREE understands, compile it to a <code>.vmfb</code> that targets Vulkan, load it from C++, and call it in a loop with new inputs. Along the way we’ll talk about packaging the artifact next to your app and how to diagnose the common “first run” problems (wrong function name, unsupported ops, shape mismatches, device issues).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_to_use_iree_2"><a class="anchor" href="#_when_to_use_iree_2"></a>When to use IREE</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For many applications, ONNX Runtime or TensorFlow Lite is the quickest path to production. Reach for IREE when you want a small runtime and ahead‑of‑time compilation, you need Vulkan as a first‑class target across vendors, and you’re happy to run a compile step in your build or CI and ship the compiled module as part of your app.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_endtoend_workflow"><a class="anchor" href="#_endtoend_workflow"></a>End‑to‑end workflow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The normal day‑to‑day flow is: export to StableHLO (or convert from your framework), compile with <code>iree-compile</code> for Vulkan, then load and call the compiled module from C/C++.</p>
+</div>
+<div class="sect2">
+<h3 id="_1_export_or_prepare_the_model"><a class="anchor" href="#_1_export_or_prepare_the_model"></a>1) Export or prepare the model</h3>
+<div class="paragraph">
+<p>Start by exporting your trained model to something the compiler can understand. StableHLO is the most direct route. If you’re starting from ONNX or TFLite, convert to StableHLO using the current tools in your framework’s ecosystem—the exact command evolves, but the path is well‑worn. We’ll keep Python to a minimum here; the goal is simply to produce StableHLO (or MLIR) that <code>iree-compile</code> can consume.</p>
+</div>
+<div class="paragraph">
+<p>While you’re here, lock down shapes and layouts. If your function has dynamic dimensions, decide what you’ll actually use at runtime and be consistent between export and invocation. And pick a tensor layout (NCHW or NHWC) that matches your Vulkan preprocessing so you’re not shuffling data later.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_compile_for_vulkan"><a class="anchor" href="#_2_compile_for_vulkan"></a>2) Compile for Vulkan</h3>
+<div class="paragraph">
+<p>Now compile to a deployable module (<code>.vmfb</code>):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">iree-compile model.stablehlo \
+  --iree-hal-target-backends=vulkan \
+  --o=model_vulkan.vmfb</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>That <code>--iree-hal-target-backends=vulkan</code> flag selects the Vulkan backend (IREE will emit SPIR‑V under the hood). You can add flags for numerics and layouts—fp16 is often a good step once you’ve verified correctness—but start simple and measure first.</p>
+</div>
+<div class="paragraph">
+<p>Verifying the compiled module without writing any code:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment"># List exported functions and inputs/outputs</span>
+iree-run-module --module=model_vulkan.vmfb --list-functions
+
+<span class="hljs-comment"># Run a function with randomly generated inputs (useful smoke test)</span>
+iree-run-module \
+  --module=model_vulkan.vmfb \
+  --<span class="hljs-keyword">function</span>=main \
+  --input=1x3x224x224xf32=0  <span class="hljs-comment"># shape and dtype; values auto-filled</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If your function name isn’t <code>main</code>, use whatever your export produced.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_3_minimal_runtime_load_and_invoke"><a class="anchor" href="#_3_minimal_runtime_load_and_invoke"></a>3) Minimal Runtime: Load and Invoke</h3>
+<div class="paragraph">
+<p>IREE’s runtime is a small C API. Here’s a minimal, self‑contained skeleton that loads a compiled module, creates a Vulkan device, and runs an entry function. It’s written in C++ for brevity but uses the C API types.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;iree/base/api.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;iree/hal/api.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;iree/hal/drivers/vulkan/api.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;iree/vm/api.h&gt;</span></span>
+
+<span class="hljs-comment">// Utility that checks an iree_status_t and aborts on failure.</span>
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-keyword">void</span> <span class="hljs-title">IREE_CHECK_OK</span><span class="hljs-params">(<span class="hljs-keyword">iree_status_t</span> status)</span> </span>{
+  <span class="hljs-keyword">if</span> (IREE_UNLIKELY(!iree_status_is_ok(status))) {
+    iree_status_fprint(<span class="hljs-built_in">stderr</span>, status);
+    <span class="hljs-built_in">abort</span>();
+  }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">main</span><span class="hljs-params">(<span class="hljs-keyword">int</span> argc, <span class="hljs-keyword">char</span>** argv)</span> </span>{
+  <span class="hljs-keyword">iree_allocator_t</span> host_allocator = iree_allocator_system();
+
+  <span class="hljs-comment">// 1) VM instance</span>
+  <span class="hljs-keyword">iree_vm_instance_t</span>* instance = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_vm_instance_create(IREE_VM_TYPE_CAPACITY_DEFAULT, host_allocator, &amp;instance));
+
+  <span class="hljs-comment">// 2) Create Vulkan HAL driver and device</span>
+  <span class="hljs-keyword">iree_hal_driver_t</span>* driver = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_hal_vulkan_driver_create(IREE_SV(<span class="hljs-string">"vulkan"</span>), host_allocator, &amp;driver));
+
+  <span class="hljs-keyword">iree_hal_device_t</span>* device = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_hal_driver_create_default_device(driver, host_allocator, &amp;device));
+
+  <span class="hljs-comment">// 3) Load compiled module (.vmfb)</span>
+  <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* vmfb_path = (argc &gt; <span class="hljs-number">1</span>) ? argv[<span class="hljs-number">1</span>] : <span class="hljs-string">"model_vulkan.vmfb"</span>;
+  <span class="hljs-keyword">iree_vm_module_t</span>* bytecode_module = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_vm_bytecode_module_load_from_file(
+      iree_make_cstring_view(vmfb_path), IREE_VM_BYTECODE_MODULE_FLAG_NONE,
+      host_allocator, host_allocator, &amp;bytecode_module));
+
+  <span class="hljs-comment">// 4) HAL module gives programs access to the device</span>
+  <span class="hljs-keyword">iree_vm_module_t</span>* hal_module = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_hal_module_create(device, host_allocator, &amp;hal_module));
+
+  <span class="hljs-comment">// 5) Create a context with HAL + your module</span>
+  <span class="hljs-keyword">iree_vm_module_t</span>* modules[] = {hal_module, bytecode_module};
+  <span class="hljs-keyword">iree_vm_context_t</span>* context = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_vm_context_create_with_modules(instance, IREE_ARRAYSIZE(modules),
+                                                    modules, host_allocator, &amp;context));
+
+  <span class="hljs-comment">// 6) Look up the exported function</span>
+  <span class="hljs-comment">// Replace "main" with your model’s exported entry (e.g., module.function)</span>
+  <span class="hljs-keyword">iree_string_view_t</span> entry_name = iree_make_cstring_view(<span class="hljs-string">"main"</span>);
+  <span class="hljs-keyword">iree_vm_function_t</span> function;
+  IREE_CHECK_OK(iree_vm_context_resolve_function(context, entry_name, &amp;function));
+
+  <span class="hljs-comment">// 7) Prepare inputs (simple example: one 1D float tensor)</span>
+  <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> input_data[<span class="hljs-number">4</span>] = {<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>};
+  <span class="hljs-keyword">iree_hal_buffer_params_t</span> params = {
+      .type = IREE_HAL_MEMORY_TYPE_DEVICE_VISIBLE,
+      .usage = IREE_HAL_BUFFER_USAGE_DEFAULT | IREE_HAL_BUFFER_USAGE_TRANSFER,
+  };
+  <span class="hljs-keyword">iree_hal_buffer_view_t</span>* input = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_hal_buffer_view_allocate_and_assign(
+      device, <span class="hljs-comment">/*shape_rank=*/</span><span class="hljs-number">1</span>, (<span class="hljs-keyword">iree_hal_dim_t</span>[]){<span class="hljs-number">4</span>}, IREE_HAL_ELEMENT_TYPE_FLOAT_32,
+      IREE_HAL_ENCODING_TYPE_DENSE_ROW_MAJOR, params, <span class="hljs-keyword">sizeof</span>(input_data),
+      (<span class="hljs-keyword">const</span> <span class="hljs-keyword">void</span>*)input_data, &amp;input));
+
+  <span class="hljs-keyword">iree_vm_list_t</span>* inputs = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_vm_list_create(<span class="hljs-comment">/*element_type=*/</span><span class="hljs-literal">NULL</span>, <span class="hljs-number">1</span>, host_allocator, &amp;inputs));
+  <span class="hljs-keyword">iree_vm_ref_t</span> input_ref = iree_hal_buffer_view_move_ref(input);
+  IREE_CHECK_OK(iree_vm_list_push_ref_move(inputs, &amp;input_ref));
+
+  <span class="hljs-comment">// 8) Invoke</span>
+  <span class="hljs-keyword">iree_vm_list_t</span>* outputs = <span class="hljs-literal">NULL</span>;
+  IREE_CHECK_OK(iree_vm_invoke(context, function, IREE_VM_INVOCATION_FLAG_NONE,
+                               <span class="hljs-comment">/*policy=*/</span><span class="hljs-literal">NULL</span>, inputs, &amp;outputs, host_allocator));
+
+  <span class="hljs-comment">// 9) Read back the first output as a buffer view</span>
+  <span class="hljs-keyword">iree_hal_buffer_view_t</span>* out_view = <span class="hljs-literal">NULL</span>;
+  <span class="hljs-keyword">iree_vm_ref_t</span> out_ref = iree_vm_list_get_ref_deref(outputs, <span class="hljs-number">0</span>);
+  out_view = (<span class="hljs-keyword">iree_hal_buffer_view_t</span>*)out_ref.ptr;
+
+  <span class="hljs-comment">// (Optional) Map or copy to host to inspect results</span>
+  <span class="hljs-keyword">iree_host_size_t</span> out_element_count = <span class="hljs-number">0</span>;
+  IREE_CHECK_OK(iree_hal_buffer_view_compute_num_elements(out_view, &amp;out_element_count));
+  <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt; <span class="hljs-title">host_out</span><span class="hljs-params">(out_element_count)</span></span>;
+
+  <span class="hljs-keyword">iree_hal_buffer_t</span>* out_buffer = iree_hal_buffer_view_buffer(out_view);
+  IREE_CHECK_OK(iree_hal_device_transfer_d2h(
+      device, out_buffer, <span class="hljs-comment">/*source_offset=*/</span><span class="hljs-number">0</span>,
+      host_out.data(), host_out.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>), IREE_HAL_TRANSFER_BUFFER_FLAG_DEFAULT,
+      host_allocator));
+
+  <span class="hljs-comment">// Print first few values (for sanity)</span>
+  <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">std</span>::min&lt;<span class="hljs-keyword">size_t</span>&gt;(host_out.size(), <span class="hljs-number">4</span>); ++i) {
+    <span class="hljs-built_in">fprintf</span>(<span class="hljs-built_in">stdout</span>, <span class="hljs-string">"out[%d]=%f\n"</span>, i, host_out[i]);
+  }
+
+  <span class="hljs-comment">// Cleanup (omitted for brevity)</span>
+  <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is intentionally minimal. Real apps pool devices/queues, reuse lists, and pre‑allocate buffers. The HAL module bridges the compiled program with your Vulkan device so dispatches are recorded and executed on Vulkan under the hood.</p>
+</div>
+<div class="sect3">
+<h4 id="_reusing_inputsoutputs_efficiently"><a class="anchor" href="#_reusing_inputsoutputs_efficiently"></a>Reusing Inputs/Outputs Efficiently</h4>
+<div class="paragraph">
+<p>For real-time apps, you’ll call the same function many times. Reuse your <code>iree_vm_context_t</code>, keep a pre-allocated input <code>iree_hal_buffer_view_t</code> that you update in place each frame, and keep the <code>iree_vm_list_t</code> containers around. Avoid recreating the VM, driver, device, and context per call.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_function_names_and_signatures"><a class="anchor" href="#_function_names_and_signatures"></a>Function Names and Signatures</h4>
+<div class="paragraph">
+<p>Exported functions are identified by name (e.g., <code>module.my_inference</code>). List them with <code>--list-functions</code> as shown above. If your model has multiple inputs or dynamic shapes, prepare a <code>iree_vm_list_t</code> with items in the expected order and shapes. Mismatched ranks/dtypes will return a descriptive <code>iree_status_t</code> at invocation.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_4_integrate_with_your_vulkan_app"><a class="anchor" href="#_4_integrate_with_your_vulkan_app"></a>4) Integrate With Your Vulkan App</h3>
+<div class="paragraph">
+<p>The easiest integration is to let IREE own its Vulkan device and run on a dedicated compute queue. If you need tighter control (sharing an existing <code>VkInstance/VkDevice</code>), IREE’s Vulkan HAL supports wrapping externally‑created Vulkan handles. Start with the simple path; move to shared devices when you need explicit interop or synchronization with your renderer.</p>
+</div>
+<div class="paragraph">
+<p>Two practical patterns you can ship today:</p>
+</div>
+<div class="paragraph">
+<p>1) Simple host copies at the boundary (recommended first):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Preprocess in Vulkan → copy results to a host-visible buffer → upload into IREE input buffer</p>
+</li>
+<li>
+<p>Run IREE → copy output back to host if needed → upload/consume in Vulkan
+This is easy to validate and isolates concerns while you’re proving correctness.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>2) Single-owner device (advanced):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Allow IREE to create the Vulkan device and run inference; keep your own Vulkan work on separate queues (or time-sliced) and pass data via transfers. When you’re bounded by copies, explore sharing/wrapping your device so IREE records into the same VkDevice you use for rendering. This requires careful synchronization and version-matching with IREE’s HAL—do this after you have a working app.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>We keep preprocessing/postprocessing in Vulkan for consistency with the rest of this tutorial: your graphics/compute code handles images and visualization; IREE handles the model math.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_build_packaging_notes_cmake"><a class="anchor" href="#_build_packaging_notes_cmake"></a>Build &amp; Packaging Notes (CMake)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>How you link the runtime depends on how you obtained IREE:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>If you installed IREE with CMake packages: use <code>find_package</code> and link the runtime and Vulkan HAL targets provided by your installation.</p>
+</li>
+<li>
+<p>If you built from source and have headers/libs locally: add include paths and libraries directly.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Sketch (adjust target names to your installation):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">cmake_minimum_required(VERSION 3.22)
+project(iree_demo LANGUAGES CXX)
+
+find_package(Threads REQUIRED)
+# If available in your environment:
+# find_package(iree_runtime CONFIG REQUIRED)
+
+add_executable(app main.cpp)
+# target_link_libraries(app PRIVATE iree::runtime iree::hal::vulkan Threads::Threads)
+
+# Fallback: manually add include dirs and libs from your IREE build/install
+# target_include_directories(app PRIVATE ${IREE_INCLUDE_DIRS})
+# target_link_libraries(app PRIVATE ${IREE_LIBS})</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Package the <code>.vmfb</code> next to your executable or inside your game/app assets folder. Load it by relative path or your engine’s virtual file system.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_prepostprocessing"><a class="anchor" href="#_prepostprocessing"></a>Pre/Post‑Processing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>IREE focuses on the model itself. Keep your image preprocessing and postprocessing in Vulkan (or CPU) as described elsewhere in this tutorial. A common pattern is:</p>
+</div>
+<div class="paragraph">
+<p>1) Vulkan compute pass to resize/normalize into a tensor buffer
+2) IREE invocation on that tensor
+3) Vulkan pass (or CPU) for post‑processing/visualization</p>
+</div>
+<div class="paragraph">
+<p>This keeps copies to a minimum and lets you overlap work with async compute.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_validating_your_pipeline"><a class="anchor" href="#_validating_your_pipeline"></a>Validating Your Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before integrating deeply, prove correctness quickly:</p>
+</div>
+<div class="paragraph">
+<p>1) Run the model with your actual input tensors via <code>iree-run-module</code> and capture outputs to disk.
+2) Run the same model via PyTorch/ONNX Runtime on CPU and save outputs.
+3) Compare numerically (MAE/MSE). If they differ significantly, fix export/normalization first.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_numerics_and_performance_tips"><a class="anchor" href="#_numerics_and_performance_tips"></a>Numerics and Performance Tips</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Prefer fp16 when your model allows it. Compile with flags enabling fp16 math and measure.</p>
+</li>
+<li>
+<p>Batch where it helps; IREE handles fused kernels well, but you still pay memory traffic costs.</p>
+</li>
+<li>
+<p>Profile with your GPU tools. Even compiler‑generated kernels are bound by memory patterns.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Other practical knobs that often matter:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Avoid gratuitous layout conversions. Keep preprocessing layout aligned with what your exported graph expects.</p>
+</li>
+<li>
+<p>Keep tensors device‑local and reuse allocations. Recreate as little as possible per frame.</p>
+</li>
+<li>
+<p>Measure end‑to‑end latency (including copies). A perfectly fast kernel can still lose to bad plumbing.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_android_and_embedded_notes"><a class="anchor" href="#_android_and_embedded_notes"></a>Android and Embedded Notes</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Cross‑compile IREE runtime for your target (Android NDK or your embedded toolchain) and ship <code>.vmfb</code> with your assets.</p>
+</li>
+<li>
+<p>Use the same <code>--iree-hal-target-backends=vulkan</code> module on desktop and mobile; Vulkan keeps it portable.</p>
+</li>
+<li>
+<p>Keep binaries small by only linking backends you need (e.g., Vulkan + VM bytecode).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Practical deployment steps on Android:</p>
+</div>
+<div class="paragraph">
+<p>1) Compile the <code>.vmfb</code> on your build machine and place it under <code>app/src/main/assets/</code>.
+2) Build IREE runtime for your ABIs (e.g., <code>arm64-v8a</code>) and link it via your NDK project.
+3) Load the asset at startup, create the VM/context/device once, and reuse them across frames.
+4) Use asynchronous compute and timeline semaphores to overlap transfers and inference with rendering.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_nnef_interop"><a class="anchor" href="#_nnef_interop"></a>NNEF Interop</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If your source format is NNEF, convert to ONNX or StableHLO first. From there, the pipeline is the same: <code>iree-compile</code> to Vulkan, load with the runtime, and invoke. We’ll show a concrete end‑to‑end example in the Embedded NNEF chapter.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_troubleshooting"><a class="anchor" href="#_troubleshooting"></a>Troubleshooting</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>“Function not found” at invoke: list functions with <code>--list-functions</code> and use the exported name. Ensure the module you ship is the one you compiled last.</p>
+</li>
+<li>
+<p>“Unsupported op” during compile: simplify the model or change the export path; verify the op set is supported by StableHLO/IREE on your version.</p>
+</li>
+<li>
+<p>Shape/dtype mismatch: check that your runtime tensor ranks and element types match the compiled signature exactly. Print shapes at the call site.</p>
+</li>
+<li>
+<p>Vulkan device/instance errors: try a simpler system first (desktop with one GPU), disable validation layers, and confirm a minimal Vulkan app works on the machine.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_shipping_checklist"><a class="anchor" href="#_shipping_checklist"></a>Shipping Checklist</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Model export is scripted and versioned (hash the <code>.vmfb</code> in CI)</p>
+</li>
+<li>
+<p><code>iree-run-module</code> parity check vs golden reference passes</p>
+</li>
+<li>
+<p>App creates VM/context/device once and reuses buffers</p>
+</li>
+<li>
+<p>Pre/post‑processing runs in Vulkan, copies minimized and overlapped</p>
+</li>
+<li>
+<p>Android/embedded build uses only required backends to minimize size</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><a href="11_ML_Compilers.html" class="xref page">Previous: ML Compilers Overview</a> | <a href="13_apache_tvm.html" class="xref page">Next: Apache TVM</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,74 @@
+@@ b001
+内核可移植性：面向 Vulkan 的 OpenCL C
+
+@@ b002
+为 Vulkan 调整 OpenCL C
+
+@@ b003
+虽然 `clspv` 能翻译大多数 OpenCL C 内核，但并非每个特性都开箱即用。要让你的内核在 Vulkan 上正确运行，你可能需要采用一种“带 Vulkan 风味”的 OpenCL C 写法。
+
+@@ b004
+这不是要你重写逻辑，而是要你留心 OpenCL 与 Vulkan 在内存和执行模型上的差异。
+
+@@ b005
+避免物理指针
+
+@@ b006
+OpenCL C 允许你把内存当成一个单一、平坦的地址空间来用。而 Vulkan 把内存分成不同的类型（存储缓冲区、统一缓冲区、LDS 等）。
+
+@@ b007
+为 `clspv` 流水线编写内核时：
+
+@@ b008
+**优先用缓冲区**：大数据数组用 `__global` 指针，并把它们映射到 Vulkan 存储缓冲区。
+
+@@ b009
+**明确**：清楚地标注你的指针类型（例如 `global`*，*`local`、`__constant`），这样 `clspv` 才能把它们映射到正确的 Vulkan 内存区域。
+
+@@ b010
+**避免指针运算**：虽然 `VK_KHR_variable_pointers` 让指针运算成为可能，但它在较老的硬件上可能很慢。只要可能，就用数组式的索引（`p[i]`），别用指针递增（`*(p + i)`）。
+
+@@ b011
+理解同步
+
+@@ b012
+OpenCL 的 `barrier()` 和 Vulkan 的 `control_barrier` 非常相似。不过，Vulkan 对**内存一致性（memory consistency）**的要求明确得多（正如我们在第 3 章讨论过的）。
+
+@@ b013
+移植一个内核时：
+
+@@ b014
+**检查你的作用域**：OpenCL 的 `CLK_LOCAL_MEM_FENCE` 和 `CLK_GLOBAL_MEM_FENCE` 对应 Vulkan 的 `Workgroup` 和 `Device` 内存作用域。
+
+@@ b015
+**域操作**：确保工作组之间共享的任何数据都通过原子操作或显式内存屏障来处理，并带上正确的内存可见性标志。
+
+@@ b016
+内建变量
+
+@@ b017
+在 OpenCL C 里，你用的是 `get_global_id()`、`get_local_id()` 这类函数。`clspv` 会自动把它们映射到等价的 Vulkan 内建（built-in）变量：
+
+@@ b018
+`get_global_id(0)` 映射到 `gl_GlobalInvocationID.x`（在 Slang 里是 `SV_DispatchThreadID.x`）
+
+@@ b019
+`get_local_id(0)` 映射到 `gl_LocalInvocationID.x`（在 Slang 里是 `SV_GroupThreadID.x`）
+
+@@ b020
+`get_group_id(0)` 映射到 `gl_WorkGroupID.x`（在 Slang 里是 `SV_GroupID.x`）
+
+@@ b021
+由于是这种直接映射，你内核里的索引逻辑应当保持原样不变。
+
+@@ b022
+移植数百万行代码
+
+@@ b023
+这条流水线真正的威力在于处理遗留代码的能力。许多生产级别的库（比如 OpenCV 或自研物理引擎）都包含数千个 OpenCL 内核。只要遵循这几条简单的可移植性准则，你就能以最小的代价把这些库带到 Vulkan 上。
+
+@@ b024
+下一节我们将探索 **clvk**，它更进一步，在 Vulkan 之上提供了完整的 OpenCL 3.0 API 实现。
+
+@@ b025
+[上一页：clspv 流水线](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/03_clspv_pipeline.html) \| [下一页：clvk 与分层](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/05_clvk_and_layering.html)

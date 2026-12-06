@@ -1,0 +1,160 @@
+b001 h1       L10    | DirectML
+b002 h2       L12    | Introduction
+b003 p        L14    | Windows has always been the dominant platform for PC gaming and graphics development. Yet for years, machine learning on Windows lagged behind Linux. CUDA worked best on Linux, TensorFlow was optimized for Linux, and Windows developers often felt like second-class citizens in the ML world.
+b004 p        L16    | DirectML changes this. It’s Microsoft’s solution for hardware-accelerated machine learning on Windows, designed to work with any GPU—NVIDIA, AMD, Intel, or Qualcomm. It’s built on DirectX 12, making it a natural fit for Windows graphics applications, and it integrates seamlessly with the Windows ecosystem.
+b005 p        L18    | This chapter explores DirectML: what makes it unique, how it compares to CUDA and other ML acceleration APIs, how to integrate it with Vulkan applications on Windows, and when it’s the right choice for your project.
+b006 h2       L20    | The Windows-First Philosophy
+b007 p        L22    | DirectML is unapologetically Windows-centric. While other ML frameworks aim for cross-platform compatibility, DirectML focuses on being the best solution for Windows. This focus brings significant advantages for Windows developers.
+b008 h3       L24    | Vendor-Agnostic GPU Acceleration
+b009 p        L26    | The PC gaming market is diverse. NVIDIA dominates the high end, but AMD has significant market share, and Intel’s Arc GPUs are gaining traction. Qualcomm is entering the Windows ARM market. If you’re building a Windows application, you can’t assume your users have NVIDIA GPUs.
+b010 p        L28    | CUDA only works on NVIDIA GPUs. If your application uses CUDA for ML acceleration, users with AMD or Intel GPUs get no acceleration. They’re stuck with slow CPU inference, leading to poor user experience and negative reviews.
+b011 p        L30    | DirectML solves this problem. It’s vendor-agnostic, working with any DirectX 12-capable GPU. Your application automatically leverages whatever GPU the user has—NVIDIA, AMD, Intel, or Qualcomm. One codebase, universal acceleration.
+b012 p        L32    | This vendor neutrality is DirectML’s killer feature for Windows applications. You write your ML code once, and it works well on all hardware. No vendor-specific code paths, no performance cliffs for users with "the wrong" GPU.
+b013 h3       L34    | DirectX 12 Integration
+b014 p        L36    | DirectML is built on DirectX 12, Microsoft’s modern graphics API. If you’re building a Windows graphics application, you’re likely already using DirectX 12 for rendering. DirectML integrates seamlessly with your existing DirectX 12 code.
+b015 p        L38    | You can share command queues between rendering and ML inference. You can share memory between graphics resources and ML tensors. You can synchronize operations using DirectX 12’s fence mechanism. This tight integration eliminates the overhead of bridging between separate graphics and ML contexts.
+b016 p        L40    | For Vulkan developers, this creates an interesting situation. DirectML is DirectX 12-based, but Vulkan and DirectX 12 can interoperate on Windows through shared resources. We’ll explore this integration later in the chapter.
+b017 h3       L42    | Windows Ecosystem Integration
+b018 p        L44    | DirectML integrates deeply with the Windows ecosystem:
+b019 p        L46    | **Windows ML**: A high-level API built on DirectML that provides easy model loading and inference. It’s designed for application developers who want ML features without deep ML expertise.
+b020 p        L48    | **ONNX Runtime**: Has a DirectML execution provider, allowing ONNX models to leverage DirectML acceleration automatically.
+b021 p        L50    | **Visual Studio**: Full debugging and profiling support for DirectML applications.
+b022 p        L52    | **PIX**: Microsoft’s GPU profiler works with DirectML, letting you analyze ML inference performance alongside graphics rendering.
+b023 p        L54    | This ecosystem integration makes DirectML a natural choice for Windows developers. The tools you already use for graphics development work for ML development too.
+b024 h3       L56    | The Cross-Platform Question
+b025 p        L58    | DirectML is Windows-only. If you need to deploy on Linux, macOS, Android, or iOS, DirectML isn’t an option. This is a significant limitation compared to the WebGPU execution provider, which works across all platforms.
+b026 p        L60    | For Windows-exclusive applications (many PC games, Windows-specific tools), targeting DirectML directly or via its specific ONNX Runtime provider is a great choice. For cross-platform applications, you should use **WebGPU**. WebGPU will automatically use DirectML behind the scenes on Windows, giving you the same hardware acceleration while maintaining a single codebase that also runs on Linux and Android via Vulkan.
+b027 h2       L62    | Architecture: DirectX 12 for Machine Learning
+b028 p        L64    | DirectML’s architecture mirrors DirectX 12’s design philosophy: explicit control, low overhead, and close-to-metal performance.
+b029 h3       L66    | The Operator Model
+b030 p        L68    | DirectML provides a library of ML operators—convolution, pooling, activation functions, normalization, etc. Each operator is implemented as a highly optimized GPU kernel that works across all DirectX 12-capable hardware.
+b031 p        L70    | Unlike OpenCL, where you write custom kernels for each operation, DirectML provides pre-built operators. This is both a strength and a limitation. The strength: operators are highly optimized and work on all hardware. The limitation: you’re constrained to the operators DirectML provides.
+b032 p        L72    | The operator set is comprehensive, covering most common ML operations:
+b033 li       L74    | Convolutions (2D, 3D, depthwise, grouped, transposed)
+b034 li       L75    | Pooling (max, average, global, adaptive)
+b035 li       L76    | Activation functions (ReLU, Leaky ReLU, ELU, Sigmoid, Tanh, Softmax, etc.)
+b036 li       L77    | Normalization (batch, layer, instance, local response)
+b037 li       L78    | Element-wise operations (add, multiply, etc.)
+b038 li       L79    | Reduction operations (sum, mean, max, min)
+b039 li       L80    | Matrix operations (GEMM, matrix multiply)
+b040 li       L81    | And many more
+b041 p        L83    | For most models, these operators are sufficient. For cutting-edge research models with exotic operations, you might need to implement custom operators or use a different framework.
+b042 h3       L85    | The Execution Model
+b043 p        L87    | DirectML uses DirectX 12’s command list model. You build a graph of operators, compile it, then record commands to execute the graph. This is similar to how you record rendering commands in DirectX 12.
+b044 p        L89    | The workflow:
+b045 li       L91    | Create a DirectML device (tied to a DirectX 12 device)
+b046 li       L92    | Create operator descriptors for each operation in your model
+b047 li       L93    | Compile operators into an execution graph
+b048 li       L94    | Allocate GPU memory for inputs, outputs, and intermediate tensors
+b049 li       L95    | Record commands to execute the graph
+b050 li       L96    | Submit the command list to the GPU
+b051 li       L97    | Wait for completion or synchronize with other work
+b052 p        L99    | This explicit model gives you fine-grained control over execution and synchronization, at the cost of more complex code compared to high-level frameworks.
+b053 h3       L101   | Memory Management
+b054 p        L103   | DirectML uses DirectX 12’s resource model. Tensors are stored in DirectX 12 buffers or textures. You manage memory allocation, binding, and lifetime explicitly.
+b055 p        L105   | This explicit memory management is powerful but requires care. You’re responsible for:
+b056 li       L107   | Allocating buffers large enough for your tensors
+b057 li       L108   | Ensuring proper alignment (DirectML has specific alignment requirements)
+b058 li       L109   | Managing buffer lifetimes (buffers must remain valid during execution)
+b059 li       L110   | Handling memory reuse (to minimize allocation overhead)
+b060 p        L112   | The benefit is efficiency. You can reuse buffers across multiple inferences, share memory between rendering and ML, and optimize memory layout for your specific use case.
+b061 h3       L114   | Metacommands: Hardware-Specific Optimization
+b062 p        L116   | DirectML supports "metacommands"—hardware-specific implementations of common operations that can be significantly faster than the standard operators.
+b063 p        L118   | GPU vendors can provide metacommands for operations like convolution or matrix multiplication that leverage hardware-specific features. When available, DirectML automatically uses metacommands instead of standard operators, providing better performance without code changes.
+b064 p        L120   | This is how DirectML achieves competitive performance with OpenCL despite being vendor-agnostic. Vendors optimize metacommands for their hardware, and applications benefit automatically.
+b065 h2       L122   | Integration with Vulkan Applications
+b066 p        L124   | Integrating DirectML with Vulkan applications on Windows requires bridging between two different graphics APIs. This is possible but requires careful handling.
+b067 h3       L126   | The Challenge: Two Graphics APIs
+b068 p        L128   | Your Vulkan application uses Vulkan for rendering. DirectML uses DirectX 12 for ML inference. These are separate APIs with separate device contexts, separate command queues, and separate memory pools.
+b069 p        L130   | The naive approach—treating them as completely separate—works but is inefficient. You’d copy data from Vulkan memory to CPU memory, then to DirectX 12 memory for inference, then back through CPU memory to Vulkan memory. These copies are expensive and hurt performance.
+b070 p        L132   | The better approach is to share resources between Vulkan and DirectX 12, eliminating unnecessary copies.
+b071 h3       L134   | Shared Resources: The Bridge
+b072 p        L136   | Windows provides mechanisms for sharing resources between Vulkan and DirectX 12:
+b073 p        L138   | **Shared Handles**: Both Vulkan and DirectX 12 support exporting and importing memory using Windows handles. You can allocate memory in Vulkan, export a handle, and import it into DirectX 12 (or vice versa).
+b074 p        L140   | **Shared Fences**: Similarly, you can share synchronization primitives (fences/semaphores) between Vulkan and DirectX 12, allowing proper synchronization without CPU involvement.
+b075 p        L142   | The workflow for shared memory:
+b076 li       L144   | Allocate memory in Vulkan using `VK_KHR_external_memory_win32`
+b077 li       L145   | Export a Windows handle to the memory
+b078 li       L146   | Import the handle into DirectX 12 using `ID3D12Device::OpenSharedHandle`
+b079 li       L147   | Both APIs can now access the same physical memory
+b080 li       L148   | Use shared fences to synchronize access
+b081 p        L150   | This eliminates data copies. Your Vulkan rendering writes to a texture, DirectML reads from the same memory for inference, and writes results back to shared memory that Vulkan can read.
+b082 h3       L152   | Practical Integration Pattern
+b083 p        L154   | Here’s a practical pattern for integrating DirectML with Vulkan:
+b084 p        L156   | **Setup Phase**:
+b085 li       L158   | Create Vulkan device and DirectX 12 device (on the same physical GPU)
+b086 li       L159   | Allocate shared memory for input and output tensors
+b087 li       L160   | Create DirectML operators and compile the inference graph
+b088 li       L161   | Create shared fences for synchronization
+b089 p        L163   | **Per-Frame Execution**:
+b090 li       L165   | Vulkan renders to a shared texture
+b091 li       L166   | Signal a shared fence from Vulkan
+b092 li       L167   | DirectX 12 waits on the fence
+b093 li       L168   | DirectML executes inference, reading from the shared texture
+b094 li       L169   | DirectML writes results to shared memory
+b095 li       L170   | Signal another shared fence from DirectX 12
+b096 li       L171   | Vulkan waits on the fence
+b097 li       L172   | Vulkan reads inference results and continues rendering
+b098 p        L174   | This pattern minimizes overhead while maintaining correct synchronization.
+b099 h3       L176   | Code Example: Shared Memory Setup
+b100 p        L178   | Here’s how you set up shared memory between Vulkan and DirectX 12:
+b101 code cpp      L181   (43 lines, kept as is)
+b102 p        L226   | This is complex, but it’s a one-time setup cost. Once established, the shared memory can be used for many inference operations with no copying overhead.
+b103 h3       L228   | Performance Considerations
+b104 p        L230   | Shared resource integration has overhead:
+b105 p        L232   | **Synchronization Cost**: Waiting on fences has some CPU overhead. Minimize the number of synchronization points.
+b106 p        L234   | **Memory Layout**: Vulkan and DirectX 12 might have different optimal memory layouts for the same data. You might need to choose a layout that’s acceptable for both, even if it’s not optimal for either.
+b107 p        L236   | **Driver Overhead**: Sharing resources between APIs involves driver coordination, which has some overhead. This is usually small but can add up if you’re sharing many resources.
+b108 p        L238   | For most applications, these costs are outweighed by eliminating data copies. But for very high-frequency inference (every frame at 120+ FPS), you might need to carefully profile and optimize.
+b109 h2       L240   | Using DirectML Through ONNX Runtime
+b110 p        L242   | While you can use DirectML directly, most applications use it through ONNX Runtime’s DirectML execution provider. This provides a higher-level API while still leveraging DirectML’s performance.
+b111 h3       L244   | Why Use ONNX Runtime?
+b112 p        L246   | ONNX Runtime provides several advantages over direct DirectML usage:
+b113 p        L248   | **Simpler API**: ONNX Runtime handles operator creation, graph compilation, and memory management. You just load a model and run inference.
+b114 p        L250   | **Model Format Support**: ONNX Runtime loads ONNX models directly. With direct DirectML, you’d need to parse the model format yourself and create operators manually.
+b115 p        L252   | **Cross-Platform**: ONNX Runtime works on all platforms. You select which execution provider to use. You may use WebGPU on all platforms as a default for GPU acceleration as this translates to being backed by DirectML in Windows and Vulkan in Linux/Android. However, there’s some capabilites that might occur in more specific execution providers so adjust to your needs. It is reasonable to target CPU as a standard on all platforms, then expect WebGPU, and then use CUDA or similar on NVIDIA or Metal on Apple as an example.
+b116 p        L254   | **Optimization**: ONNX Runtime applies graph optimizations automatically—operator fusion, constant folding, memory planning, etc.
+b117 p        L256   | For most applications, ONNX Runtime with DirectML execution provider is the right choice. Use direct DirectML only if you need fine-grained control or have specific requirements that ONNX Runtime doesn’t meet.
+b118 h3       L258   | Using the DirectML Execution Provider
+b119 p        L260   | Enabling DirectML in ONNX Runtime is simple:
+b120 code cpp      L263   (14 lines, kept as is)
+b121 p        L279   | That’s it. ONNX Runtime handles all DirectML setup, operator creation, and execution. Your inference automatically uses DirectML acceleration on Windows.
+b122 h3       L281   | Integration with Vulkan via ONNX Runtime
+b123 p        L283   | When using ONNX Runtime with DirectML, integration with Vulkan follows the same pattern as direct DirectML usage:
+b124 li       L285   | Create shared memory between Vulkan and DirectX 12
+b125 li       L286   | Copy input data to shared memory (or render directly to it)
+b126 li       L287   | Run ONNX Runtime inference (which uses DirectML internally)
+b127 li       L288   | Read results from shared memory
+b128 p        L290   | The difference is that ONNX Runtime handles the DirectML details. You don’t need to create operators or compile graphs—ONNX Runtime does that for you.
+b129 h2       L292   | Performance: How DirectML Compares
+b130 p        L294   | How does DirectML performance compare to CUDA, TensorFlow Lite, and other options?
+b131 h3       L296   | DirectML vs CUDA
+b132 p        L298   | On NVIDIA GPUs, CUDA is typically faster than DirectML. CUDA has more mature optimization, better compiler technology, and direct hardware access. For NVIDIA-specific applications, CUDA is the performance king.
+b133 p        L300   | But the gap is narrowing. DirectML’s metacommands allow vendors to provide highly optimized implementations. On recent NVIDIA GPUs with good DirectML metacommand support, the performance difference is often 10-20%, not 2-3x.
+b134 p        L302   | On AMD and Intel GPUs, DirectML is the only option for GPU acceleration since CUDA doesn’t work on non-NVIDIA hardware. DirectML is optimized for these GPUs and provides excellent performance.
+b135 p        L304   | For cross-vendor Windows applications, DirectML’s universal acceleration usually outweighs CUDA’s peak performance on NVIDIA hardware.
+b136 h3       L306   | DirectML vs TensorFlow Lite
+b137 p        L308   | TensorFlow Lite is mobile-focused and not optimized for desktop GPUs. On Windows desktop, DirectML is significantly faster than TensorFlow Lite for most models.
+b138 p        L310   | TensorFlow Lite’s strength is mobile deployment, where its aggressive optimization and small size matter. On Windows desktop, these advantages are less relevant, and DirectML’s better desktop GPU utilization wins.
+b139 h3       L312   | DirectML vs ONNX Runtime (Generic Backends)
+b140 p        L314   | ONNX Runtime with the **WebGPU** execution provider is the generic way to run everywhere. On Windows platforms, WebGPU will use DirectML behind the scenes to achieve its acceleration.
+b141 p        L316   | DirectML provides a 5-50x speedup compared to CPU-only inference. While targeting DirectML explicitly provides the best possible integration for Windows-only software, the performance gain from using the generic WebGPU provider is virtually identical on Windows, making WebGPU the better choice for most cross-platform developers.
+b142 h2       L318   | When DirectML Makes Sense
+b143 p        L320   | DirectML isn’t always the right choice. Here’s when it shines and when to consider alternatives.
+b144 h3       L322   | Ideal Use Cases
+b145 p        L324   | **Windows-Exclusive Applications**: If you’re building for Windows only (many PC games, Windows-specific tools), DirectML is the natural choice.
+b146 p        L326   | **Cross-Vendor GPU Support**: If your users have diverse GPUs (NVIDIA, AMD, Intel), DirectML ensures everyone gets acceleration.
+b147 p        L328   | **DirectX 12 Applications**: If you’re already using DirectX 12 for rendering, DirectML integrates seamlessly.
+b148 p        L330   | **Vulkan on Windows**: If you’re using Vulkan on Windows and want GPU-accelerated ML, DirectML is a strong option (with shared resource integration).
+b149 p        L332   | **ONNX Runtime Users**: If you’re using ONNX Runtime for cross-platform deployment, enabling DirectML on Windows is trivial and provides significant speedup.
+b150 h3       L334   | When to Consider Alternatives
+b151 p        L336   | **Cross-Platform Deployment**: If you need to deploy on Linux, macOS, or mobile, DirectML doesn’t help. Use ONNX Runtime with the **WebGPU** backend for generic cross-platform acceleration.
+b152 p        L338   | **NVIDIA-Only Applications**: If you know all your users have NVIDIA GPUs, using the specific **CUDA** or **TensorRT** providers might provide better performance for your specific hardware target.
+b153 p        L340   | **Mobile Deployment**: DirectML is desktop-only. For mobile, use TensorFlow Lite, PyTorch Mobile, or platform-specific solutions.
+b154 p        L342   | **Linux Development**: DirectML is Windows-only. On Linux, use the **WebGPU** backend for generic cross-vendor acceleration, as it will automatically leverage **Vulkan** for performance.
+b155 h2       L344   | Summary
+b156 p        L346   | DirectML is Microsoft’s solution for hardware-accelerated machine learning on Windows, built on DirectX 12 and designed to work with any GPU. Its vendor-agnostic approach ensures universal acceleration across NVIDIA, AMD, Intel, and Qualcomm hardware, making it ideal for Windows applications with diverse user hardware.
+b157 p        L348   | The architecture mirrors DirectX 12’s explicit control model, providing a comprehensive operator library, command list-based execution, and explicit memory management. Metacommands enable hardware-specific optimization while maintaining vendor neutrality.
+b158 p        L350   | Integration with Vulkan applications is possible through shared resources (memory and fences), eliminating data copies while maintaining proper synchronization. Most applications use DirectML through ONNX Runtime’s DirectML execution provider, which provides a simpler API while retaining DirectML’s performance benefits.
+b159 p        L352   | DirectML excels for Windows-exclusive applications, cross-vendor GPU support, and DirectX 12 or Vulkan applications on Windows. For cross-platform deployment or mobile applications, consider ONNX Runtime with platform-appropriate backends or TensorFlow Lite.
+b160 p        L354   | [Previous: PyTorch Mobile](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/04_pytorch_mobile.html) \| [Next: Integration Patterns](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/06_integration_patterns.html)

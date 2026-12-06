@@ -1,0 +1,68 @@
+b001 h1       L10    | Hardcoded Forward Propagation
+b002 p        L12    | The best way to understand how inference works is to build the simplest possible version first. No abstractions, no flexibility, no parsing complex file formats. Just hardcode a specific network and execute it.
+b003 p        L14    | This is our starting point. It won’t scale to different models, but it will work. And more importantly, it will make crystal clear what’s actually happening during inference.
+b004 h2       L16    | The Network: MNIST Digit Recognition
+b005 p        L18    | We’re implementing a simple neural network for MNIST—handwritten digit recognition. The network has this architecture:
+b006 li       L20    | **Input**: 28×28 grayscale image (784 pixels)
+b007 li       L21    | **First dense layer**: 784 inputs → 128 outputs, ReLU activation
+b008 li       L22    | **Second dense layer**: 128 inputs → 64 outputs, ReLU activation
+b009 li       L23    | **Output dense layer**: 64 inputs → 10 outputs (one per digit 0-9)
+b010 p        L25    | Three layers, all fully connected (dense). No convolutions yet—we’re keeping it simple.
+b011 h2       L27    | The Binary Weight Format
+b012 p        L29    | Instead of parsing ONNX or TensorFlow Lite, we use a dead-simple binary format. The Python training script exports weights like this:
+b013 code python   L32    (15 lines, kept as is)
+b014 p        L49    | The C++ code to read this is straightforward. You open the file, verify the magic number, read counts, read float arrays. See [weight_loader.hpp](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/weight_loader.hpp) for the complete implementation—it’s about 50 lines total.
+b015 p        L51    | The key insight: we know exactly what’s in this file because we control the format. No schema negotiation, no version compatibility issues. Just raw data.
+b016 h2       L53    | One Layer, Step by Step
+b017 p        L55    | Let’s walk through executing a single dense layer. This is the core operation we’ll repeat three times.
+b018 p        L57    | Recall from the [ML Inference Pipeline section](https://docs.vulkan.org/tutorial/latest/ML_Inference/ML_Inference_Pipeline/04_inference_explained.html) that a dense (fully connected) layer performs matrix multiplication—connecting every input to every output through learned weights. It’s one of the fundamental building blocks of neural networks.
+b019 p        L59    | A dense layer computes: **output = input × weights + bias**
+b020 p        L61    | Where input is a vector (N elements), weights is a matrix (M×N), bias is a vector (M elements), and output is a vector (M elements). This is matrix-vector multiplication followed by vector addition.
+b021 h3       L63    | Buffers
+b022 p        L65    | We need four Vulkan buffers:
+b023 code cpp      L68    (4 lines, kept as is)
+b024 p        L74    | Each buffer needs device memory bound to it. We use host-visible memory because we’re uploading from CPU and this is educational code. Production code would use staging buffers and device-local memory for better performance.
+b025 h3       L76    | The Compute Shader
+b026 p        L78    | The dense layer shader is simple:
+b027 code glsl     L81    (26 lines, kept as is)
+b028 p        L109   | Each thread computes one output element. It reads the entire input vector, multiplies by the corresponding row of the weight matrix, adds the bias, and applies ReLU activation. ReLU (Rectified Linear Unit, covered in [Neural Networks Fundamentals](https://docs.vulkan.org/tutorial/latest/ML_Inference/ML_Inference_Pipeline/03_neural_networks_fundamentals.html)) is just `max(0, x)`—it passes positive values unchanged and zeros out negative values, introducing the non-linearity that makes deep networks powerful.
+b029 p        L111   | The key line is `weights.data[outIdx * params.inputSize + i]`. The weight matrix is stored in row-major order. Thread computing output\[j\] reads row j of the weights.
+b030 h3       L113   | Dispatch
+b031 p        L115   | To execute this shader, we dispatch enough workgroups to cover all output elements:
+b032 code cpp      L118   (3 lines, kept as is)
+b033 p        L123   | With local_size_x = 64, each workgroup handles 64 outputs. For 128 outputs, we need 2 workgroups.
+b034 h3       L125   | Synchronization
+b035 p        L127   | After the first layer executes, its output buffer becomes the input to the second layer. We need a pipeline barrier to ensure the write completes before the read begins.
+b036 p        L129   | Vulkan compute operations execute asynchronously on the GPU. Without explicit synchronization, the second layer’s shader might start reading from the output buffer before the first layer’s shader finishes writing to it—causing incorrect results. Pipeline barriers (covered in detail in [Vulkan Compute: Synchronization](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/06_synchronization.html)) tell the GPU to wait until previous operations complete before starting new ones.
+b037 code cpp      L132   (13 lines, kept as is)
+b038 p        L147   | This tells Vulkan: "wait for all compute shader writes to finish, then make them visible to subsequent compute shader reads."
+b039 h2       L149   | The Complete Forward Pass
+b040 p        L151   | Now we chain three layers together:
+b041 li       L153   | Load weights from binary file into CPU memory
+b042 li       L154   | Create Vulkan buffers, upload weights
+b043 li       L155   | Dispatch layer 1 (784 → 128)
+b044 li       L156   | Barrier
+b045 li       L157   | Dispatch layer 2 (128 → 64)
+b046 li       L158   | Barrier
+b047 li       L159   | Dispatch layer 3 (64 → 10)
+b048 li       L160   | Download output from GPU
+b049 p        L162   | The code is repetitive—three times we set up descriptors, push constants, and dispatch. But that repetition is the point. Once you see it working, you’ll notice what’s the same and what’s different between layers. That understanding drives the abstractions we build next.
+b050 p        L164   | See [vulkan_mnist_inference.cpp](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/vulkan_mnist_inference.cpp) for the complete implementation. The core inference loop is about 150 lines, most of it Vulkan boilerplate.
+b051 h2       L166   | What This Teaches Us
+b052 p        L168   | This hardcoded approach reveals several insights:
+b053 p        L170   | **Inference is sequential**. Each layer depends on the previous layer’s output. You can’t dispatch all three layers simultaneously—they have a dependency chain.
+b054 p        L172   | **Most code is setup**. Creating buffers, setting up descriptor sets, configuring pipelines—this dominates the code. The actual compute dispatch is one line.
+b055 p        L174   | **Data lives on GPU**. The intermediate results (layer outputs) never touch CPU. They’re written by one shader, read by the next. This is critical for performance.
+b056 p        L176   | **Pattern repetition**. Every layer follows the same pattern: bind descriptors, push constants, dispatch, barrier. The specifics (which buffers, what dimensions) change, but the structure is identical.
+b057 p        L178   | That last point is key. The repetition means we can abstract. Instead of hardcoding three layers, we can define a Layer interface and instantiate it three times with different parameters.
+b058 p        L180   | But before we build those abstractions, we need to understand one more thing: where do the weights actually come from?
+b059 h2       L182   | Training and Exporting
+b060 p        L184   | The hardcoded approach assumes you have `mnist_weights.bin`. Where does that come from?
+b061 p        L186   | You train a model in PyTorch or TensorFlow, then export the weights. The training script is in [train_mnist.py](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/train_mnist.py). It:
+b062 li       L188   | Defines the network architecture (matching what we hardcoded)
+b063 li       L189   | Trains on MNIST dataset for a few epochs
+b064 li       L190   | Exports learned weights to binary format
+b065 p        L192   | Training takes about 5 minutes on a CPU, achieving \~98% accuracy. Good enough for demonstration.
+b066 p        L194   | The export code is the struct.pack snippet we showed earlier. Nothing fancy—just write floats to a file in a known order.
+b067 p        L196   | Next chapter: we identify the patterns and build our first abstractions.
+b068 p        L198   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/01_introduction.html) \| [Next: From Hardcoded to Flexible](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/03_from_hardcoded_to_flexible.html)

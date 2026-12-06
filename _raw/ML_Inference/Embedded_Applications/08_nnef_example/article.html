@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NNEF on Embedded: A Small Example :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">NNEF on Embedded: A Small Example</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_youll_accomplish">What you’ll accomplish</a></li><li data-level="1"><a href="#_the_mental_model_one_more_time">The mental model, one more time</a></li><li data-level="1"><a href="#_1_start_with_a_tiny_nnef_model">1) Start with a tiny NNEF model</a></li><li data-level="1"><a href="#_2_convert_nnef_onnx">2) Convert NNEF → ONNX</a></li><li data-level="1"><a href="#_3_establish_a_golden_reference">3) Establish a golden reference</a></li><li data-level="1"><a href="#_4_compile_onnx_vulkan_with_tvm">4) Compile ONNX → Vulkan with TVM</a></li><li data-level="1"><a href="#_5_repeat_the_check_on_the_device">5) Repeat the check on the device</a></li><li data-level="1"><a href="#_if_you_prefer_iree">If you prefer IREE</a></li><li data-level="1"><a href="#_troubleshooting_youre_likely_to_meet">Troubleshooting you’re likely to meet</a></li><li data-level="1"><a href="#_what_done_looks_like">What “done” looks like</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_youll_accomplish"><a class="anchor" href="#_what_youll_accomplish"></a>What you’ll accomplish</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By the end of this page you’ll have taken a tiny NNEF model, converted it to a compiler‑friendly IR, compiled it for a Vulkan‑capable embedded GPU, and verified that the numbers match a golden reference. We’ll keep the flow teachable and concrete without burying you in tool flags.</p>
+</div>
+<div class="paragraph">
+<p>We’ll use the ONNX→TVM→Vulkan route for specificity (TVM’s ONNX import path is stable), and point to the IREE chapter for the StableHLO route if that’s a better fit for your stack.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_mental_model_one_more_time"><a class="anchor" href="#_the_mental_model_one_more_time"></a>The mental model, one more time</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>NNEF is how the model is described. TVM or IREE turns that description into a program your device can run. Your job is to: 1) normalize the model into a format the compiler likes, 2) compile for Vulkan, 3) run the artifact via the compiler’s runtime, 4) compare against a reference you trust.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_start_with_a_tiny_nnef_model"><a class="anchor" href="#_1_start_with_a_tiny_nnef_model"></a>1) Start with a tiny NNEF model</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Pick something with Conv→ReLU→Pool or a small classifier—simple enough that you can reason about shapes and spot errors. You’ll have a text graph (e.g., <code>graph.nnef</code>) and binary weight files. If you haven’t read an NNEF package before, skim the <a href="../Building_the_Inference_Engine/06_nnef_introduction.html" class="xref page">NNEF introduction</a>—it explains what’s on disk and how to think about layout and quantization.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_convert_nnef_onnx"><a class="anchor" href="#_2_convert_nnef_onnx"></a>2) Convert NNEF → ONNX</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use a converter in your toolchain to translate the NNEF graph and weights into ONNX. The converter’s job is mechanical: map op kinds and attributes, preserve shapes and dtypes, and carry any quantization metadata. You don’t need to memorize a specific binary name—the point is to land in ONNX because TVM’s importer is robust there.</p>
+</div>
+<div class="paragraph">
+<p>After conversion, open the ONNX file in a viewer or print the graph nodes. Sanity‑check three things: the first input’s shape, the output’s shape, and that your conv/pool attributes look right (kernel, stride, padding).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_3_establish_a_golden_reference"><a class="anchor" href="#_3_establish_a_golden_reference"></a>3) Establish a golden reference</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before you involve Vulkan, generate expected outputs on CPU. ONNX Runtime makes that short and sweet. Keep this alongside your compiled path; you’ll use it again later on the device.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">import</span> onnxruntime <span class="hljs-keyword">as</span> ort
+<span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+sess = ort.InferenceSession(<span class="hljs-string">"model.onnx"</span>, providers=[<span class="hljs-string">"CPUExecutionProvider"</span>])
+inp  = np.random.randn(<span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">64</span>, <span class="hljs-number">64</span>).astype(<span class="hljs-string">"float32"</span>)  <span class="hljs-comment"># adjust to your model</span>
+ref  = sess.run(<span class="hljs-literal">None</span>, {sess.get_inputs()[<span class="hljs-number">0</span>].name: inp})[<span class="hljs-number">0</span>]</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_4_compile_onnx_vulkan_with_tvm"><a class="anchor" href="#_4_compile_onnx_vulkan_with_tvm"></a>4) Compile ONNX → Vulkan with TVM</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In TVM, you import the ONNX model into Relay, build for <code>target="vulkan"</code>, and get back a module plus a small runtime wrapper that knows how to execute it. The full example is in <a href="../Third_Party_Libraries/13_apache_tvm.html" class="xref page">the TVM chapter</a>; here’s the essential shape to anchor the idea:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">from</span> tvm <span class="hljs-keyword">import</span> relay, target, transform
+<span class="hljs-keyword">import</span> tvm, onnx
+<span class="hljs-keyword">from</span> tvm.contrib <span class="hljs-keyword">import</span> graph_executor
+
+onnx_model = onnx.load(<span class="hljs-string">"model.onnx"</span>)
+mod, params = relay.frontend.from_onnx(onnx_model, {<span class="hljs-string">"input"</span>: inp.shape}, freeze_params=<span class="hljs-literal">True</span>)
+
+<span class="hljs-keyword">with</span> transform.PassContext(opt_level=<span class="hljs-number">3</span>):
+    lib = relay.build(mod, target=tvm.target.Target(<span class="hljs-string">"vulkan"</span>), params=params)
+
+dev    = tvm.vulkan(<span class="hljs-number">0</span>)
+rt_mod = graph_executor.GraphModule(lib[<span class="hljs-string">"default"</span>](dev))
+rt_mod.set_input(<span class="hljs-string">"input"</span>, tvm.nd.array(inp, device=dev))
+rt_mod.run()
+out = rt_mod.get_output(<span class="hljs-number">0</span>).numpy()</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>At this point you can compare <code>out</code> to <code>ref</code> and compute a simple error metric. If you’re quantized, expect small but bounded differences; otherwise they should match closely.</p>
+</div>
+<div class="paragraph">
+<p>To deploy, export a shared library and load it the same way on your device:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python">lib.export_library(<span class="hljs-string">"model_vulkan.so"</span>)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>On‑device you’ll link TVM’s runtime for your ABI, load <code>model_vulkan.so</code>, set inputs, run, and fetch outputs. That call cadence is shown in the TVM page’s minimal C++ sketch.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_5_repeat_the_check_on_the_device"><a class="anchor" href="#_5_repeat_the_check_on_the_device"></a>5) Repeat the check on the device</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Run the compiled module on your board, feed the same fixed input, and compute the same error metric against your saved <code>ref</code>. This is where you catch layout mix‑ups, dtype promotions, or precision decisions that differ across builds. Only after this passes should you change anything performance‑related.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_if_you_prefer_iree"><a class="anchor" href="#_if_you_prefer_iree"></a>If you prefer IREE</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The IREE path looks similar conceptually: convert NNEF→StableHLO, compile with the Vulkan backend, deploy the <code>.vmfb</code> artifact, and invoke functions via IREE’s runtime. The detailed switches and the minimal embedding live in <a href="../Third_Party_Libraries/12_iree.html" class="xref page">IREE</a>. The same golden‑reference harness applies unchanged.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_troubleshooting_youre_likely_to_meet"><a class="anchor" href="#_troubleshooting_youre_likely_to_meet"></a>Troubleshooting you’re likely to meet</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mismatched layouts are the number one cause of “it runs but looks wrong.” Decide on NCHW vs NHWC early and be consistent across preprocessing, the model, and post‑processing. If TVM import fails, try simplifying the ONNX graph (remove training ops, fold constants) and make sure all input shapes are specified. If numerics drift, bisect layer‑by‑layer to find the first tensor that disagrees and fix that, not the last layer’s output.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_done_looks_like"><a class="anchor" href="#_what_done_looks_like"></a>What “done” looks like</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You can run the compiled artifact on the embedded device, the outputs match your CPU reference within an agreed tolerance, and you can measure steady‑state latency without thermal collapse. From here, you can iterate on precision (fp16/INT8), auto‑tune with TVM if needed, and optimize data movement at the boundary with Vulkan once—and only once—correctness is boring.</p>
+</div>
+<div class="paragraph">
+<p><a href="07_ml_compiler.html" class="xref page">Previous: ML Compilers on Embedded Devices</a> | <a href="09_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

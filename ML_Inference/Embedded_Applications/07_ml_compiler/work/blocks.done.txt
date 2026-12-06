@@ -1,0 +1,46 @@
+b001 h1       L10    | ML Compilers on Embedded Devices
+b002 h2       L12    | Why compilers change the game on small devices
+b003 p        L14    | On embedded platforms, every milliwatt and every megabyte matters. You’re balancing three constraints at once: tight memory, variable GPU/CPU clocks (often throttled by thermals), and drivers that don’t always look like their desktop cousins. A general‑purpose interpreter can carry overhead you can’t afford. A compiler takes your trained model and specializes it for the exact device you’ll ship on, producing a compact artifact and a tiny runtime that knows how to drive the GPU well.
+b004 p        L16    | The mental shift is important: you’re no longer “loading a model and interpreting ops.” You’re shipping a program generated from that model. That program contains SPIR‑V kernels (for Vulkan targets) and the host‑side logic to bind buffers and dispatch them in the right order. Your job moves from “author kernels” to “choose the right compiler path, integrate its runtime cleanly, and validate numerics.”
+b005 h2       L18    | The boundary contract: who owns what
+b006 p        L20    | Think of your app and the compiler runtime meeting at a narrow boundary.
+b007 li       L22    | Your app owns product concerns: camera I/O, pre/post‑processing shaders, UI, storage, power policy, logging, crash handling.
+b008 li       L23    | The compiler’s runtime owns the model execution: device selection, SPIR‑V modules, descriptor layouts, dispatch scheduling, synchronization within the model.
+b009 p        L25    | Keep the boundary boring. Exchange data in a couple of well‑defined buffers or images. Start with simple host‑visible copies at the boundary; once correctness is locked in, consider zero‑copy or handle‑level interop only if the runtime exposes stable hooks for it.
+b010 h2       L27    | Picking a path: IREE or TVM
+b011 p        L29    | Both IREE and Apache TVM can target Vulkan on embedded GPUs. They take different approaches, and that affects how you work day‑to‑day.
+b012 li       L31    | IREE: feed StableHLO/MLIR, compile with the Vulkan backend, and link a small C/C++ runtime. Strengths: slim footprint, Vulkan‑first design, good embedded story. You’ll typically convert sources (ONNX/TFLite/NNEF) into StableHLO as a staging IR before compiling. See [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html) for the exact switches and a minimal embedding.
+b013 li       L32    | TVM: import to Relay (commonly from ONNX), build for `target="vulkan"`, and load the produced module via TVM’s runtime (graph executor or AOT/CRT). Strengths: broad import support, auto‑scheduling to tune for a specific device, flexibility. See [TVM](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/13_apache_tvm.html) for the concrete Python and C++ shapes.
+b014 p        L34    | You don’t have to pick forever—prototype both, measure latency/variance/power, and ship the one that meets your constraints with the least complexity.
+b015 h2       L36    | Shape the model for the device you have
+b016 p        L38    | Compilers do more with models that are easy to reason about. You can help them by making a few principled choices during export:
+b017 li       L40    | Prefer static shapes on the hot path. Dynamic shapes expand code size and can limit aggressive scheduling. If inputs vary (e.g., camera resolution), normalize at the boundary to a small set of fixed sizes.
+b018 li       L41    | Decide on precision up front. If you can validate INT8 safely for your task, enable quantization before compiling; it reduces bandwidth and can cut latency significantly on mobile iGPUs. If you stay in fp16/fp32, be explicit about where conversions happen so you don’t pay hidden costs.
+b019 li       L42    | Keep layouts consistent. Channels‑last vs channels‑first can flip memory access patterns on their head. Match your pre/post‑processing to whatever the compiler chooses or locks in.
+b020 h2       L44    | The first working build (concept, not a shopping list)
+b021 p        L46    | Here’s the arc that reliably gets you to “runs correctly on the device” without drowning in options:
+b022 li       L48    | Export a single, fixed‑shape variant of your model. If your source of truth is NNEF, convert to ONNX or StableHLO first ([NNEF introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html) explains why this is a clean staging step).
+b023 li       L49    | Compile for Vulkan with your chosen toolchain. In IREE, that means using the Vulkan HAL backend; in TVM, setting `target="vulkan"` when you build Relay.
+b024 li       L50    | Run the artifact on your dev machine first. Use a headless Vulkan ICD if needed ([Headless Vulkan](https://docs.vulkan.org/tutorial/latest/ML_Inference/Desktop_Applications/04_ci_render_validation.html)) to eliminate device‑bring‑up variables.
+b025 li       L51    | Only then deploy to the board and repeat the same correctness check on‑device.
+b026 p        L53    | One tiny command block to anchor the idea (details live in the dedicated chapters):
+b027 code none     L56    (7 lines, kept as is)
+b028 p        L65    | Notice what is not here: we’re not editing SPIR‑V or juggling descriptor sets ourselves. The runtime generated by the compiler owns that.
+b029 h2       L67    | Integrating the runtime into a Vulkan app
+b030 p        L69    | Treat the compiler runtime like you would treat ONNX Runtime or TFLite: initialize it once, prepare input/output buffers, call into it each frame or request, and then hand the results back to your app.
+b031 p        L71    | In practice this feels like:
+b032 li       L73    | Initialize the runtime with a Vulkan backend (IREE) or create a Vulkan device target (TVM).
+b033 li       L74    | Create or wrap input/output tensors. Start with host‑visible allocations and memcpy; evolve to device‑local with explicit copies once you have correctness.
+b034 li       L75    | Invoke the compiled function by name.
+b035 li       L76    | Read back outputs and proceed with your pipeline.
+b036 code none     L79    (9 lines, kept as is)
+b037 p        L90    | If you later need tighter interop (sharing a VkDevice or memory), look for the supported hooks in the runtime. Re‑implementing the host‑side scheduler inside your own Vulkan codebase is not a stable path today.
+b038 h2       L92    | Proving you’re correct (before you tune anything)
+b039 p        L94    | Build a golden path you trust and keep it next to your compiled path. ONNX Runtime on CPU is the usual choice. Feed identical inputs, compute an error metric like mean absolute error, and stop at the first mismatch. With quantized models, set realistic tolerances and decompose differences layer‑by‑layer until you find the first divergence.
+b040 p        L96    | This discipline is what lets you change quantization settings, switch compilers, or refactor pre/post‑processing without fear.
+b041 h2       L98    | Measuring what matters on embedded
+b042 p        L100   | Latency distributions beat single numbers—measure p50/p90/p99 over a realistic window, not just a warm cache run. Watch clocks and thermals; many SoCs down‑clock after 10–30 seconds. Separate time spent inside the compiler runtime from the time you spend copying at the boundary; optimize the bigger bar first. When INT8 wins, it usually wins by reducing memory traffic, not by making ALU magically faster.
+b043 h2       L102   | A short deployment checklist (framed as decisions)
+b044 p        L104   | Decide where artifacts live (on disk, in your APK, in firmware) and how you version them. Decide which ABIs you support and set up cross‑compilation of the runtime in CI. Decide your fallback: if the Vulkan path isn’t available, do you run a CPU version, or disable the feature? Decide how you’ll validate on every commit (headless Vulkan in CI plus a couple of fixed test vectors is often enough).
+b045 p        L106   | If you pause to make those decisions explicitly, the rest of the bring‑up tends to be smooth.
+b046 p        L108   | [Previous: Scene Understanding with OpenXR](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/06_scene_understanding_openxr.html) \| [Next: NNEF on Embedded: A Small Example](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/08_nnef_example.html)

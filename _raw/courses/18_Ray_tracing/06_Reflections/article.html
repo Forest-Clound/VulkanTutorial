@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ray Query Reflections :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Ray Query Reflections</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_task_11_implement_ray_query_reflections">Task 11: Implement ray query reflections</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Objective</strong>: We will cast a ray in the mirror-reflection direction from the fragment to see what it hits, simulating reflective materials (like a mirror or shiny surface).</p>
+</div>
+<div class="paragraph">
+<p>Reflections are implemented similarly to shadow rays, but we cast a ray from the shaded point along the mirror direction and sample the hit surface color.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_11_implement_ray_query_reflections"><a class="anchor" href="#_task_11_implement_ray_query_reflections"></a>Task 11: Implement ray query reflections</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>First, we will use push constants to pass the reflective material flag to the fragment shader. This will allow us to determine if the current material is reflective or not.</p>
+</div>
+<div class="paragraph">
+<p>Let’s pretend that it is been a rainy day, and the table is covered in water, so it reflects the environment.</p>
+</div>
+<div class="paragraph">
+<p>We need to update the <code>PushConstant</code> struct to include a <code>reflective</code> flag, both in the renderer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PushConstant</span> {</span>
+    <span class="hljs-keyword">uint32_t</span> materialIndex;
+    <span class="hljs-keyword">uint32_t</span> reflective;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And in the shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-keyword">struct</span> PushConstant {
+    <span class="hljs-type">uint</span> materialIndex;
+    <span class="hljs-type">uint</span> reflective;
+};
+<span class="hljs-meta">[push_constant]</span>
+PushConstant pc;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And update the values that we assign to it before issuing the draw call:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">PushConstant pushConstant = {
+    .materialIndex = sub.materialID &lt; <span class="hljs-number">0</span> ? <span class="hljs-number">0u</span> : <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(sub.materialID),
+    .reflective = sub.reflective
+};
+commandBuffers[frameIndex].pushConstants&lt;PushConstant&gt;(pipelineLayout, vk::ShaderStageFlagBits::eFragment, <span class="hljs-number">0</span>, pushConstant);
+
+commandBuffers[frameIndex].drawIndexed(sub.indexCount, <span class="hljs-number">1</span>, sub.indexOffset, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We will then retrieve this in the fragment shader, before we apply the shadow effect, to call a helper function that will modify the fragment color in-place, based on the reflection ray query:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">   <span class="hljs-type">float3</span> P = vertIn.worldPos;
+   <span class="hljs-type">float3</span> N = vertIn.fragNormal;
+
+   <span class="hljs-keyword">if</span> (pc.reflective &gt; <span class="hljs-number">0</span>) {
+       apply_reflection(P, N, baseColor);
+   }
+
+   <span class="hljs-type">bool</span> inShadow = in_shadow(P);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The implementation of the <code>apply_reflection()</code> function will be similar to the <code>in_shadow()</code> function. The <code>Proceed()</code> loops is no longer optional, as we do not only need to check for any intersection, we need the full color of the closest hit triangle to apply the reflection effect.</p>
+</div>
+<div class="paragraph">
+<p>Note how it requires the normal direction (<code>N</code>). This is because reflections are a function of the surface normal and the view direction <code>V</code>. The reflection direction <code>R</code> is calculated easily with the built-in <code>reflect()</code> function:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK11_concept_reflections.png" alt="38 TASK11 concept reflections">
+</div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-keyword">void</span> apply_reflection(<span class="hljs-type">float3</span> P, <span class="hljs-type">float3</span> N, <span class="hljs-keyword">inout</span> <span class="hljs-type">float4</span> baseColor) {
+    <span class="hljs-comment">// Build the reflections ray</span>
+    <span class="hljs-type">float3</span> V = <span class="hljs-built_in">normalize</span>(ubo.cameraPos - P);
+    <span class="hljs-type">float3</span> R = <span class="hljs-built_in">reflect</span>(-V, N);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We then define the ray description, similar to how we did for shadows:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">    RayDesc reflectionRayDesc;
+    reflectionRayDesc.Origin = P;
+    reflectionRayDesc.Direction = R;
+    reflectionRayDesc.TMin = EPSILON;
+    reflectionRayDesc.TMax = <span class="hljs-number">1e4</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And initialize the <code>RayQuery</code> object. In this case however, we cannot use the <code>RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH</code> flag, because we need to retrieve the full color of the closest triangle, not just any triangle:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">    <span class="hljs-comment">// Initialize a ray query for reflections</span>
+    RayQuery&lt;RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES&gt; rq;
+    <span class="hljs-keyword">let</span> rayFlags = RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We can now launch our reflection ray:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">    rq.TraceRayInline(accelerationStructure, rayFlags, <span class="hljs-number">0xFF</span>, reflectionRayDesc);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>Proceed()</code> loop is exactly the same:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">    <span class="hljs-keyword">while</span> (rq.Proceed())
+    {
+        <span class="hljs-type">uint</span> instanceID = rq.CandidateRayInstanceCustomIndex();
+        <span class="hljs-type">uint</span> primIndex = rq.CandidatePrimitiveIndex();
+
+        <span class="hljs-type">float2</span> uv = intersection_uv(instanceID, primIndex, rq.CandidateTriangleBarycentrics());
+
+        <span class="hljs-type">uint</span> materialID = instanceLUTBuffer<span class="hljs-meta">[NonUniformResourceIndex(instanceID)]</span>.materialID;
+        <span class="hljs-type">float4</span> intersection_color = textures<span class="hljs-meta">[NonUniformResourceIndex(materialID)]</span>.SampleLevel(textureSampler, uv, <span class="hljs-number">0</span>);
+
+        <span class="hljs-keyword">if</span> (intersection_color.a &lt; <span class="hljs-number">0.5</span>) {
+            <span class="hljs-comment">// If the triangle is transparent, we continue to trace</span>
+            <span class="hljs-comment">// to find the next opaque triangle.</span>
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// If we hit an opaque triangle, we stop tracing.</span>
+            rq.CommitNonOpaqueTriangleHit();
+        }
+    }
+
+    <span class="hljs-type">bool</span> hit = (rq.CommittedStatus() == COMMITTED_TRIANGLE_HIT);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The only additional logic we need is to retrieve the color of the hit triangle and apply it to the base color of the fragment. Note how the logic is almost the same as in the loop, but this time we use the <code>Committed</code> version of the functions, rather than <code>Candidate</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">    <span class="hljs-keyword">if</span> (hit)
+    {
+        <span class="hljs-type">uint</span> instanceID = rq.CommittedRayInstanceCustomIndex();
+        <span class="hljs-type">uint</span> primIndex = rq.CommittedPrimitiveIndex();
+
+        <span class="hljs-type">float2</span> uv = intersection_uv(instanceID, primIndex, rq.CommittedTriangleBarycentrics());
+
+        <span class="hljs-type">uint</span> materialID = instanceLUTBuffer<span class="hljs-meta">[NonUniformResourceIndex(instanceID)]</span>.materialID;
+        <span class="hljs-type">float4</span> intersectionColor = textures<span class="hljs-meta">[NonUniformResourceIndex(materialID)]</span>.SampleLevel(textureSampler, uv, <span class="hljs-number">0</span>);
+
+        baseColor.rgb = <span class="hljs-built_in">lerp</span>(baseColor.rgb, intersectionColor.rgb, <span class="hljs-number">0.7</span>);
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+As an exercise, you could extend this function to sample a skybox if the ray misses all the geometry in the scene and there is no committed triangle hit.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>Re-build and run using:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 11</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With all this in place, you should now see some shiny reflections on the table:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK11_alphacut_reflections.png" alt="38 TASK11 alphacut reflections">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Previous: <a href="05_Shadow_transparency.html" class="xref page">Shadow transparency</a></p>
+</li>
+<li>
+<p>Next: <a href="07_Conclusion.html" class="xref page">Conclusion</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

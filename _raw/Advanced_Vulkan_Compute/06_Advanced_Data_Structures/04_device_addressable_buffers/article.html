@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Device-Addressable Buffers: Pointer-like Flexibility :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Device-Addressable Buffers: Pointer-like Flexibility</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_end_of_descriptor_set_hell">The End of Descriptor Set Hell</a></li><li data-level="1"><a href="#_what_is_bda">What is BDA?</a></li><li data-level="1"><a href="#_bda_in_shaders">BDA in Shaders</a><ul><li data-level="2"><a href="#_glsl_buffer_reference">GLSL: buffer_reference</a></li></ul></li><li data-level="1"><a href="#_why_bda_is_a_game_changer">Why BDA is a Game-Changer</a><ul><li data-level="2"><a href="#_the_cost_of_freedom_safety_and_performance">The Cost of Freedom: Safety and Performance</a></li></ul></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_end_of_descriptor_set_hell"><a class="anchor" href="#_the_end_of_descriptor_set_hell"></a>The End of Descriptor Set Hell</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you’ve spent any time with Vulkan, you know the pain of <strong>Descriptor Sets</strong>. Managing layouts, updating pools, and binding sets before every draw or dispatch call is one of the most boilerplate-heavy parts of the API.</p>
+</div>
+<div class="paragraph">
+<p>But what if you didn’t have to bind anything? What if you could just pass a raw 64-bit address to your shader and have it access the memory directly, just like a pointer in C++? This is what <strong>Buffer Device Address (BDA)</strong> allows.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_is_bda"><a class="anchor" href="#_what_is_bda"></a>What is BDA?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Buffer Device Address</strong> (available via <code>VK_KHR_buffer_device_address</code> with Vulkan 1.1, core since Vulkan 1.2, and mandatory since Vulkan 1.3) allows you to query a 64-bit GPU address for any <code>VkBuffer</code>. This address is a raw pointer that can be stored in other buffers, passed to shaders via push constants, or even used to build complex, linked data structures across different memory regions.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+BDA applies to buffers only. Images still require descriptor bindings (or bindless descriptor indexing) — there is no equivalent raw-address path for <code>VkImage</code> objects.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>To use BDA, you must enable the <code>bufferDeviceAddress</code> feature and create your buffers with the <code>VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// C++ side: Obtaining a device address</span>
+vk::BufferDeviceAddressInfo info {
+    .buffer = *myBuffer <span class="hljs-comment">// Extracting the handle from a vk::raii::Buffer</span>
+};
+<span class="hljs-keyword">uint64_t</span> myGPUAddress = device.getBufferAddress(info);
+
+<span class="hljs-comment">// Pass myGPUAddress to a shader via a push constant!</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_bda_in_shaders"><a class="anchor" href="#_bda_in_shaders"></a>BDA in Shaders</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Slang or GLSL, you can treat this 64-bit address as a raw pointer. This completely bypasses the need for descriptor sets for many use cases.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Slang example of using BDA</span>
+<span class="hljs-keyword">struct</span> MyData {
+    <span class="hljs-type">float4</span> value;
+    MyData* next; <span class="hljs-comment">// A raw BDA pointer!</span>
+};
+
+<span class="hljs-comment">// We receive the starting address as a 64-bit integer (uint64_t)</span>
+<span class="hljs-keyword">void</span> process(<span class="hljs-type">uint64_t</span> startAddress) {
+    MyData* p = (MyData*)startAddress;
+
+    <span class="hljs-comment">// We can traverse the structure just like in C++!</span>
+    <span class="hljs-keyword">while</span> (p != nullptr) {
+        doSomething(p-&gt;value);
+        p = p-&gt;next;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_glsl_buffer_reference"><a class="anchor" href="#_glsl_buffer_reference"></a>GLSL: buffer_reference</h3>
+<div class="paragraph">
+<p>In GLSL, this requires the <code>GL_EXT_buffer_reference</code> and <code>GL_EXT_shader_explicit_arithmetic_types_int64</code> extensions. Instead of raw C++ pointers, you use the <code>buffer_reference</code> keyword to define "pointers" to buffer blocks.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-meta">#extension GL_EXT_buffer_reference : enable</span>
+<span class="hljs-meta">#extension GL_EXT_shader_explicit_arithmetic_types_int64 : enable</span>
+
+<span class="hljs-comment">// Define a buffer block as a reference type</span>
+<span class="hljs-keyword">layout</span>(buffer_reference, <span class="hljs-keyword">std430</span>) <span class="hljs-keyword">buffer</span> MyData {
+    <span class="hljs-type">vec4</span> value;
+    MyData next; <span class="hljs-comment">// Pointer-like reference to another MyData</span>
+};
+
+<span class="hljs-keyword">layout</span>(push_constant) <span class="hljs-keyword">uniform</span> Constants {
+    MyData startPtr; <span class="hljs-comment">// We receive the 64-bit address as a reference</span>
+};
+
+<span class="hljs-type">void</span> main() {
+    MyData p = startPtr;
+
+    <span class="hljs-keyword">while</span> (uint64_t(p) != <span class="hljs-number">0</span>) {
+        doSomething(p.value);
+        p = p.next;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>While the Slang syntax is much closer to C++, both produce the same low-level <strong>SPIR-V</strong> instructions for 64-bit address calculation and memory access.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_bda_is_a_game_changer"><a class="anchor" href="#_why_bda_is_a_game_changer"></a>Why BDA is a Game-Changer</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Zero Binding Overhead</strong>: You can pass thousands of buffer addresses to a single shader via a single push constant or a "pointer buffer," completely bypassing the CPU cost of managing descriptor pools and sets.</p>
+</li>
+<li>
+<p><strong>Complex Data Structures</strong>: You can build real linked lists, trees, and graphs where nodes contain actual 64-bit pointers to other nodes, allowing for "pointer chasing" that was previously impossible.</p>
+</li>
+<li>
+<p><strong>Heterogeneous Programming</strong>: BDA enables pointer-based GPU memory models, bridging the gap between the pointer-based world of C++ and the explicit world of Vulkan — the same foundation that higher-level compute APIs use for unified pointer semantics.</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_the_cost_of_freedom_safety_and_performance"><a class="anchor" href="#_the_cost_of_freedom_safety_and_performance"></a>The Cost of Freedom: Safety and Performance</h3>
+<div class="paragraph">
+<p>With great power comes great responsibility. Unlike Descriptor Sets, where the Vulkan validation layers can often catch out-of-bounds access, <strong>BDA is raw and unchecked</strong>. If you access an invalid address or go out of bounds, you won’t get a helpful error message—you’ll likely trigger a <strong>GPU hang</strong> (where the screen freezes) or a "Device Lost" error.</p>
+</div>
+<div class="paragraph">
+<p>Performance-wise, BDA is generally as fast as standard buffer access. However, because the hardware doesn’t know the size of the buffer being accessed, it can’t always perform the same cache optimizations as it does with explicit descriptors. For most advanced compute tasks, the flexibility of raw pointers far outweighs these minor trade-offs.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By combining 64-bit atomics, subgroup operations, and raw buffer device addresses, we have all the tools we need to build complex, autonomous data structures on the GPU. We are no longer limited by the "flat array" model of traditional compute.</p>
+</div>
+<div class="paragraph">
+<p>In the next chapter, we’ll see how to take this a step further and use these structures to drive the entire rendering pipeline directly from the GPU: <strong>Indirect Dispatch and GPU-Driven Pipelines</strong>.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_global_atomic_management.html" class="xref page">Previous: Global Atomic Management</a> | <a href="../07_GPU_Driven_Pipelines/01_introduction.html" class="xref page">Next: Indirect Dispatch</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

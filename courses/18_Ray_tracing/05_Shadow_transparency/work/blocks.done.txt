@@ -1,0 +1,83 @@
+b001 h1       L10    | Implementing Transparency in Shadows
+b002 p        L12    | **Objective**: Add support for transparent objects in the scene. We will implement a simple alpha test to discard fragments with low alpha values, and replicate this in their corresponding ray traced shadows.
+b003 p        L14    | So far we have treated every geometry as opaque. Note however that the leaves are rendered with a texture that uses the alpha channel to define transparency, and currently that is not taken into account, so that we have some dark pixels around the edges of the leaves:
+b004 figure   L16    | 38 TASK08 alphacut before
+b005 h2       L18    | Task 7: Alpha-cut transparency
+b006 p        L20    | To implement alpha-cut transparency, we will discard fragments with low alpha values in the fragment shader. This is a common technique to handle transparent textures without needing complex blending or sorting:
+b007 code slang    L23    (4 lines, kept as is)
+b008 figure   L29    | 38 TASK08 alphacut after
+b009 p        L31    | Note that the shadows remain unchanged for now. The first thing we need to do is to only use the `eOpaque` flag if the BLAS has no alpha transparency, in `createAccelerationStructures()`:
+b010 code cpp      L34    (6 lines, kept as is)
+b011 p        L42    | Re-build and run using:
+b012 code cpp      L45    (1 lines, kept as is)
+b013 p        L48    | You will see that the shadows for the leaves are now completely missing! This is because out of all the intersection candidates, only opaque geometry triangles are automatically committed. We need to implement a way to handle transparency in the ray query shadows and conditionally commit the candidate intersection.
+b014 p        L50    | Before we do that, let’s first inspect the acceleration structures we have built so far, to understand how they are structured and what information is available for each triangle.
+b015 h2       L52    | Task 8: Inspect the acceleration structures with NVIDIA Nsight Graphics
+b016 p        L54    | RenderDoc does not yet support inspecting Vulkan acceleration structures, but we can use **Nsight Graphics** to verify that our BLAS/TLAS are built correctly. This helps catch mistakes (e.g. wrong geometry counts, offsets) before we rely on them in shaders.
+b017 p        L56    | To use Nsight:
+b018 li       L58    | Specify executable path: `C:\Users\nvidia\S2025_LABS\gensubcur_105\Vulkan-Tutorial\attachments\build\38_ray_tracing\Debug\38_ray_tracing.exe`.
+b019 li       L59    | Specify working directory: `C:\Users\nvidia\S2025_LABS\gensubcur_105\Vulkan-Tutorial\attachments\build\38_ray_tracing`.
+b020 li       L60    | Launch the application.
+b021 figure   L62    | 38 TASK04 nsight launch
+b022 p        L64    | Then capture a frame and click on "Start Graphics Debugger":
+b023 figure   L66    | 38 TASK04 nsight capture
+b024 p        L68    | Similar to RenderDoc, you can inspect the events and find the acceleration structure build commands, which will then take us to the acceleration structure visualization tool:
+b025 li       L70    | Use the search function in the Event browser to filter and find the `draw` calls.
+b026 li       L71    | Select any of the draw calls, which opens the API Inspector.
+b027 li       L72    | Select `FS` to find the resources bound to our fragment shader.
+b028 li       L73    | Click on the acceleration structure binding (this will be our TLAS), which opens the "Ray Tracing Inspector".
+b029 figure   L75    | 38 TASK04 nsight main
+b030 p        L77    | In the new window, you can see the TLAS and its instances:
+b031 li       L79    | You can expand each instance to see the BLAS it references, and inspect the geometry data.
+b032 li       L80    | You may find the 'Orbit Camera' more comfortable for navigating the scene.
+b033 li       L81    | You may need to set the "Up Direction" to "Z Axis" to match the coordinate system used in the model.
+b034 li       L82    | Use filters for 'Opaque' gemoetry (as expected, the leave models will be greyed out).
+b035 li       L83    | Play with different visualization options like "Color by".
+b036 li       L84    | Try "Show Mesh Wireframes" and "Show AABB Wireframes".
+b037 figure   L86    | 38 TASK04 nsight inspector
+b038 h2       L88    | Task 9: Bindless resources and instance look-up table
+b039 p        L90    | Until now, we did not need to know what triangle our ray intersected, we only cared about whether it hit something or not. But to implement transparency, we need to know the alpha value of the texture used to shade the point on the triangle we hit. This way we can determine if we hit a transparent pixel and we need to continue the traversal, in case we hit some other opaque triangle behind it on the way towards the light.
+b040 p        L92    | Before introducing the ray query logic needed for this, let’s first observe how the renderer binds everything we need in the shader, and implement a simple look-up table to map acceleration structure instances to their geometry and texturing data.
+b041 p        L94    | Note how the renderer does not bind separate material textures for each submesh. Instead, it binds a single array of textures and uses a material index to look up the texture for each submesh. We use push constants to pass the material index:
+b042 code cpp      L97    (9 lines, kept as is)
+b043 p        L108   | Then, in the shader, we use the material index to sample the texture array. They all share the same sampler:
+b044 code slang    L111   (15 lines, kept as is)
+b045 p        L128   | This is a common technique called "bindless resources", which allows us to reduce the number of descriptor sets and bindings needed, and makes it easier to manage materials in a scene with many objects. It requires the descriptor indexing extension, which is core to Vulkan since 1.2.
+b046 p        L130   | We cannot use push constants in our ray traversal, because our ray may hit any geometry in the scene, not the one we are shading now. We can however tag each acceleration structure instance with a custom index, and later use this index with a look-up table (LUT) to find the geometry and texture for the hit instance.
+b047 figure   L132   | 38 TASK09 instance lut
+b048 p        L134   | In `createAccelerationStructures()`, as we iterate over the model submeshes, we need to add a new field to our `AccelerationStructureInstanceKHR` struct, to hold an unique index for each submesh:
+b049 code cpp      L137   (9 lines, kept as is)
+b050 p        L148   | If you run the application now and capture it with Nsight Graphics, you will be able to color by "Instance Custom Index" to see the indices assigned to each instance, whereas before they were all the same:
+b051 figure   L150   | 38 TASK09 instance custom index
+b052 p        L152   | Then, populate a vector of LUT entries. Using the same submesh index, we need to store the material ID and the index buffer offset for each submesh:
+b053 code cpp      L155   (2 lines, kept as is)
+b054 p        L159   | The rest of the code related to creating the LUT buffer can be found in `createDescriptorSets()` and `createInstanceLUTBuffer()`. Note that the corresponding binding was already defined in the shader:
+b055 code slang    L162   (7 lines, kept as is)
+b056 p        L171   | Now we will see how we can use these resources with ray query to handle transparent intersections.
+b057 h2       L173   | Task 10: Ray query with alpha test
+b058 p        L175   | Remember how `Proceed()` advances the state of the `RayQuery` object to the next intersection candidate along the ray? This is where we will implement our alpha test logic. We will check the alpha value of the texture used for shading the triangle we hit, and if it is below a certain threshold, we will continue the traversal to find the next opaque triangle. Once we find it, we 'commit' it, and the traversal will end.
+b059 p        L177   | First, replace the call with a loop, and retrieve the necessary attributes from the candidate hit. We will then pass these over to a helper function, `intersection_uv`, which will retrieve the texture coordinates for the point we hit within the triangle:
+b060 code slang    L180   (7 lines, kept as is)
+b061 p        L189   | Here is the definition of this helper function:
+b062 code slang    L192   (17 lines, kept as is)
+b063 li       L211   | `instanceID` allows us to retrieve `indexBufferOffset` and `materialID` from the instance LUT.
+b064 li       L212   | `indexBufferOffset` is used to find the index buffer for the instance. Note that the index buffer contains the indices for all the models in the scene, so we need to narrow it down to the hit model (e.g. leaves).
+b065 li       L213   | `primIndex` is the index of the triangle within the instance’s portion of the index buffer.
+b066 li       L214   | `NonUniformResourceIndex()` indicates that a resource index may vary across different shader invocations within a single draw or dispatch call, preventing unwanted compiler optimizations.
+b067 p        L216   | Once we have narrowed the hit down to a specific triangle within the model, we can retrieve the texture coordinates for it in the `uvBuffer`, which contains the UV coordinates for all vertices in the scene.
+b068 p        L218   | Finally, it interpolates the texture coordinates for the hit triangle based on the barycentric coordinates of the intersection.
+b069 p        L220   | We can then use these UV coordinates to sample the texture and retrieve the alpha value:
+b070 code slang    L223   (2 lines, kept as is)
+b071 p        L227   | And based on the alpha value, we can decide whether to continue tracing or commit the hit:
+b072 code slang    L230   (7 lines, kept as is)
+b073 p        L239   | The full `Proceed()` loop should look like this:
+b074 code slang    L242   (18 lines, kept as is)
+b075 p        L262   | Note that opaque hits are committed automatically, and never enter the loop.
+b076 p        L264   | Re-build and run using:
+b077 code cpp      L267   (1 lines, kept as is)
+b078 p        L270   | At this point, you have robust shadows with transparency via ray queries! This is a significant feature, something that would be difficult with traditional shadow mapping for fine alpha details:
+b079 figure   L272   | 38 TASK10 alphacut shadows
+b080 p        L274   | With everything set in place to support transparency in shadows, implementing other effects like reflections is very straightforward!
+b081 h2       L276   | Navigation
+b082 li       L278   | Previous: [TLAS animation](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/04_TLAS_animation.html)
+b083 li       L279   | Next: [Reflections](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/06_Reflections.html)

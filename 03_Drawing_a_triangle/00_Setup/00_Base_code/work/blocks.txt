@@ -1,0 +1,61 @@
+b001 h1       L10    | Base code
+b002 h2       L12    | Vulkan-hpp and designated initializers
+b003 p*       L15    | We are going to use designated initializers introduced with C++ 20. By default, Vulkan-hpp uses a different way of initializing and we need to explicitly enable this by using the `VULKAN_HPP_NO_STRUCT_CONSTRUCTORS` define.
+b004 p        L18    | This provides a better meaning towards what each option relates to in the structures that we’re depending upon. For this tutorial, said define is declared in the [CMake build setup](https://docs.vulkan.org/tutorial/latest/02_Build_and_development_environment.html#_cmake).
+b005 p        L20    | If you use a different build setup or want to write code from scratch, you need to manually define this before including the Vulkan-hpp headers like this:
+b006 code cpp      L23    (4 lines, kept as is)
+b007 h2       L29    | General structure
+b008 p        L31    | In the previous chapter, you’ve created a Vulkan project with all the proper configurations and tested it with the sample code. In this chapter, we’re starting from scratch with the following code:
+b009 code cpp      L34    (12 lines, kept as is)
+b010 p        L48    | The `#if defined(__INTELLISENSE__) || !defined(USE_CPP20_MODULES)` block picks between two ways of pulling in the Vulkan-Hpp API, both of which provide the same functions, structures, and enumerations. By default we include the traditional `<vulkan/vulkan_raii.hpp>` header. If you enable C++20 modules (`-DENABLE_CPP20_MODULE=ON`), the `USE_CPP20_MODULES` define set by CMake makes the code `import vulkan_hpp;` instead. Either way, Visual Studio and VS Code’s IntelliSense engine doesn’t yet understand `import` for modules and will flag it as an error even though the code compiles fine, so we fall back to the header whenever `__INTELLISENSE__` is defined (which IntelliSense itself defines while analyzing the code) or when modules are turned off entirely.
+b011 code cpp      L51    (36 lines, kept as is)
+b012 p        L89    | The `stdexcept` and `iostream` headers are included for reporting and propagating errors. The `cstdlib` header provides the `EXIT_SUCCESS` and `EXIT_FAILURE` macros.
+b013 p        L91    | The program itself is wrapped into a class where we’ll store the Vulkan objects as private class members and add functions to initiate each of them, which will be called from the `initVulkan` function. Once everything has been prepared, we enter the main loop to start rendering frames. We’ll fill in the `mainLoop` function to include a loop that iterates until the window is closed in a moment. Once the window is closed and `mainLoop` returns, we’ll make sure to deallocate the resources we’ve used in the `cleanup` function.
+b014 p        L93    | If any kind of fatal error occurs during execution, then we’ll throw a `std::runtime_error` exception with a descriptive message, which will propagate back to the `main` function and be printed to the command prompt. To handle a variety of standard exception types, as well, we catch the more general `std::exception`. One example of an error that we will deal with soon is finding out that a certain required extension is not supported.
+b015 p        L95    | Roughly every chapter that follows after this one will add one new function that will be called from `initVulkan` and one or more new Vulkan objects to the private class members that need to be freed at the end in `cleanup`.
+b016 h2       L97    | Resource management
+b017 p        L99    | Just like each chunk of memory allocated with `malloc` requires a call to `free`, every Vulkan object that we create needs to be explicitly destroyed when we no longer need it. In c++ it is possible to perform automatic resource management using [RAII](https://en.wikipedia.org/wiki/Resource_Acquisition_Is_Initialization) or smart pointers provided in the `<memory>` header. This tutorial is an attempt to make Vulkan easier to work with, and demonstrate modern Vulkan programming. This tutorial will not only use RAII, it will endeavor to demonstrate the latest methods and extensions which should hopefully make Vulkan a joy to use. Just because we enjoy working with low level graphics APIs, we shouldn’t make the bar too high to learn how to do so. Where appropriate, we will discuss concerns for resource management for freeing resources. However, for this tutorial, we’ll demonstrate that we can get pretty far with a basic destructor to clean up after our work.
+b018 p        L101   | Vulkan objects are either created directly with functions like `vkCreateXXX`, or allocated through another object with functions like `vkAllocateXXX`. After making sure that an object is no longer used anywhere, you need to destroy it with the counterparts `vkDestroyXXX` and `vkFreeXXX`. The parameters for these functions generally vary for different types of objects, but there is one parameter that they all share: `pAllocator`. This is an optional parameter that allows you to specify callbacks for a custom memory allocator. We will ignore this parameter in the tutorial and always pass `nullptr` as argument.
+b019 p        L103   | Using the Vulkan_hpp RAII module, we can rely upon the library to take care of `vkCreateXXX` `vkAllocateXXX` `vkDestroyXXX` and `vkFreeXXX` so a block of code that looks like this:
+b020 code cpp      L106   (22 lines, kept as is)
+b021 p        L130   | can be directly replaced by this:
+b022 code cpp      L133   (11 lines, kept as is)
+b023 h2       L146   | Integrating GLFW
+b024 p        L148   | Vulkan works perfectly fine without creating a window if you want to use it for off-screen rendering, but it’s a lot more exciting to actually show something! First, let’s add GLFW: Note: we will continue to use the GLFW_INCLUDE_VULKAN as GLFW is designed to get a Vulkan Surface, but it uses the C surface directly. Other than that task, we can use GLFW_INCLUDE_NONE or not make that specification, and everything else works perfectly fine.
+b025 code cpp      L151   (2 lines, kept as is)
+b026 p        L155   | That way, GLFW will include its own definitions and automatically load the Vulkan C header with it. Add a `initWindow` function and add a call to it from the `run` function before the other calls. We’ll use that function to initialize GLFW and create a window.
+b027 code cpp      L158   (10 lines, kept as is)
+b028 p        L170   | Before we can open a window, the GLFW library has to be initialized with `glfwInit()`, and it has to be shut down again with `glfwTerminate()` once we are done with it. Instead of calling those by hand, we’ll let a small guard object own that lifetime, so GLFW is always shut down no matter how the program exits. Every chapter from here on uses the same guard, so it lives in its own header, [`glfw_guard.h`](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h), next to the chapter sources:
+b029 code cpp      L173   (15 lines, kept as is)
+b030 p        L190   | Include it right after GLFW itself. The header includes GLFW too, so including it first would pull GLFW in before `GLFW_INCLUDE_VULKAN` is defined:
+b031 code cpp      L193   (4 lines, kept as is)
+b032 p        L199   | Then add the guard as the **first** private member of the class:
+b033 code cpp      L202   (2 lines, kept as is)
+b034 p        L206   | Because it is a member, its constructor runs before `run` is ever called, so GLFW is ready by the time `initWindow` executes. It also gives us somewhere to check the result: `glfwInit` returns false if the library could not be initialized. Why it has to be declared **first** is something we’ll come back to when we get to `cleanup`.
+b035 p        L208   | Because GLFW was originally designed to create an OpenGL context, we need to tell it to not create an OpenGL context with a window hint:
+b036 code cpp      L211   (1 lines, kept as is)
+b037 p        L214   | Because handling resized windows takes special care that we’ll look into later, disable it for now with another window hint call:
+b038 code cpp      L217   (1 lines, kept as is)
+b039 p        L220   | All that’s left now is creating the actual window. Add a `GLFWwindow* window;` private class member to store a reference to it:
+b040 code cpp      L223   (2 lines, kept as is)
+b041 p        L227   | and initialize the window with:
+b042 code cpp      L230   (1 lines, kept as is)
+b043 p        L233   | The first three parameters specify the width, height and title of the window. The fourth parameter allows you to optionally specify a monitor to open the window on, and the last parameter is only relevant to OpenGL.
+b044 p        L235   | It’s a good idea to use constants instead of hardcoded width and height numbers because we’ll be referring to these values a couple of times in the future. I’ve added the following lines above the `HelloTriangleApplication` class definition:
+b045 code cpp      L238   (2 lines, kept as is)
+b046 p        L242   | and replaced the window creation call with
+b047 code cpp      L245   (1 lines, kept as is)
+b048 p        L248   | You should now have a `initWindow` function that looks like this:
+b049 code cpp      L251   (6 lines, kept as is)
+b050 p        L259   | To keep the application running until either an error occurs or the window is closed, we need to add an event loop to the `mainLoop` function as follows:
+b051 code cpp      L262   (5 lines, kept as is)
+b052 p        L269   | This code should be fairly self-explanatory. It loops and checks for events like pressing the X button until the user has closed the window. This is also the loop where we’ll later call a function to render a single frame.
+b053 p        L271   | Once the window is closed we have to release it and shut GLFW down again. That already happens on its own: `glfwGuard` is a member, so its destructor runs when the application object is destroyed, and `glfwTerminate` also destroys any windows that are still open. This is why we don’t need a separate `glfwDestroyWindow` call.
+b054 p        L273   | What matters is **when** that happens, and this is where the declaration order comes in. From the next chapter on, this class holds Vulkan objects, and those objects still talk to the window system while they are being destroyed. Members are destroyed in reverse declaration order, so declaring the guard **first** means it is destroyed **last** - after every Vulkan object we add later.
+b055 p        L275   | Terminating GLFW in `cleanup` instead would break exactly that. `run` calls `cleanup` before any member is destroyed, so the connection to the window system would be gone while the swap chain still pointed at it, and the program would crash on exit. So `cleanup` stays empty for now:
+b056 code cpp      L278   (2 lines, kept as is)
+b057 p        L282   | Note that in this tutorial, this is the last time we’ll have to think about tearing GLFW down. Because the guard is declared first, it keeps working no matter how many Vulkan objects the later chapters add.
+b058 p        L284   | When you run the program now, you should see a window titled `Vulkan` show up until the application is terminated by closing the window.
+b059 p*       L287   | On Wayland, the compositor won’t actually map (show) a window until its first buffer has been presented. Since we haven’t created a swapchain or drawn anything yet, don’t be surprised if no window appears at this point when running under Wayland - that’s expected, and it will show up once we get to presenting images later in the tutorial. This is a Wayland-specific behavior; X11 shows the window immediately, as described above.
+b060 p        L290   | Now that we have the skeleton for the Vulkan application, let’s [create the first Vulkan object](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/01_Instance.html)!
+b061 p        L292   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/00_base_code.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

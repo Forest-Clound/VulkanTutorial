@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Global vs. Local Barriers: Precision and Performance :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Global vs. Local Barriers: Precision and Performance</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_dilemma_of_choice">The Dilemma of Choice</a></li><li data-level="1"><a href="#_when_to_use_global_barriers">When to Use Global Barriers</a></li><li data-level="1"><a href="#_when_to_use_resource_barriers">When to Use Resource Barriers</a></li><li data-level="1"><a href="#_the_golden_rule_batching">The Golden Rule: Batching</a></li><li data-level="1"><a href="#_simple_engine_optimization">Simple Engine: Optimization</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_dilemma_of_choice"><a class="anchor" href="#_the_dilemma_of_choice"></a>The Dilemma of Choice</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan gives us two ways to synchronize memory: <strong>Global Memory Barriers</strong> and <strong>Specific Resource Barriers</strong> (Image and Buffer barriers). It’s often tempting to just use a global barrier for everything—it’s simpler to write, requires less bookkeeping, and covers all your bases. However, this convenience comes at a cost.</p>
+</div>
+<div class="paragraph">
+<p>A global barrier affects <strong>all</strong> memory accesses of the specified type across the entire GPU. If you only need to transition a single texture, but you use a global memory barrier, the GPU might end up flushing its entire L1 and L2 cache, potentially stalling other unrelated work that was running perfectly fine.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_to_use_global_barriers"><a class="anchor" href="#_when_to_use_global_barriers"></a>When to Use Global Barriers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Global barriers are not "evil"; they are simply a broad tool. They are excellent for scenarios where you are about to perform a major state change that affects many resources simultaneously.</p>
+</div>
+<div class="paragraph">
+<p>For example, if you are moving from a G-Buffer pass to a complex lighting pass that will read from multiple textures and buffers, a single global barrier might be more efficient than recording ten individual image and buffer barriers. Consolidating into a single global barrier reduces the driver overhead of processing the <code>vk::DependencyInfo</code> and can sometimes lead to better hardware utilization if many resources are transitioning between similar stages.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> globalBarrier = vk::MemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead
+};
+
+commandBuffer.pipelineBarrier2(vk::DependencyInfo{.memoryBarrierCount = <span class="hljs-number">1</span>, .pMemoryBarriers = &amp;globalBarrier});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_to_use_resource_barriers"><a class="anchor" href="#_when_to_use_resource_barriers"></a>When to Use Resource Barriers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Resource-specific barriers (<code>vk::ImageMemoryBarrier2</code> and <code>vk::BufferMemoryBarrier2</code>) are your "surgical" tools. You should use them whenever the dependency is limited to a specific resource, especially if that resource is being transitioned between layouts.</p>
+</div>
+<div class="paragraph">
+<p>The primary advantage of an image barrier is that it allows the driver to perform layout-specific optimizations. A global memory barrier <strong>cannot</strong> transition an image layout. If you need to change an image from <code>eColorAttachmentOptimal</code> to <code>eShaderReadOnlyOptimal</code>, you <strong>must</strong> use an image memory barrier.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_golden_rule_batching"><a class="anchor" href="#_the_golden_rule_batching"></a>The Golden Rule: Batching</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Whether you choose global or local barriers, the most important rule for Vulkan synchronization performance is <strong>Batching</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Avoid calling <code>pipelineBarrier2</code> multiple times in a row. Every call to <code>pipelineBarrier2</code> has a non-trivial overhead. Instead, collect all your barriers (global, image, and buffer) into a single <code>vk::DependencyInfo</code> and submit them in one go.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::ImageMemoryBarrier2&gt; imageBarriers = { <span class="hljs-comment">/* ... */</span> };
+vk::MemoryBarrier2 globalBarrier = { <span class="hljs-comment">/* ... */</span> };
+
+<span class="hljs-keyword">auto</span> dependencyInfo = vk::DependencyInfo{
+    .memoryBarrierCount = <span class="hljs-number">1</span>,
+    .pMemoryBarriers = &amp;globalBarrier,
+    .imageMemoryBarrierCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(imageBarriers.size()),
+    .pImageMemoryBarriers = imageBarriers.data()
+};
+
+commandBuffer.pipelineBarrier2(dependencyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By batching your barriers, you give the driver the opportunity to consolidate the cache flushes and stage stalls, ensuring that the GPU spends as little time as possible waiting and as much time as possible rendering.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_optimization"><a class="anchor" href="#_simple_engine_optimization"></a>Simple Engine: Optimization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we primarily use <strong>Image Memory Barriers</strong> because most of our synchronization involves layout transitions (e.g., from <code>eColorAttachmentOptimal</code> to <code>eShaderReadOnlyOptimal</code>). However, we do use <strong>Global Memory Barriers</strong> in our <code>ComputeSystem</code> (e.g., in <code>physics_system.cpp</code>) when we need to ensure that all previous compute writes to any and all storage buffers are visible to subsequent shader stages.</p>
+</div>
+<div class="paragraph">
+<p>One area where <code>Simple Engine</code> could be further optimized is in the consolidation of these barriers. Currently, some of our systems emit their own barriers independently. In a future update, we plan to move toward a <strong>Render Graph</strong> architecture. This would allow the engine to collect all necessary barriers across all systems for an entire frame and batch them into a single, highly-optimized <code>vkCmdPipelineBarrier2</code> call, further reducing driver overhead and improving GPU occupancy.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="03_queue_family_ownership.html" class="xref page">Queue Family Ownership</a> | Next: <a href="../Timeline_Semaphores/01_introduction.html" class="xref page">Timeline Semaphores: The Master Clock</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

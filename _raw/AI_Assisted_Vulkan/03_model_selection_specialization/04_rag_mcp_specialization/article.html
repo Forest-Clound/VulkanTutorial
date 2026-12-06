@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MCP & RAG Specialization :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">MCP &amp; RAG Specialization</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_training_cutoff_problem">The training-cutoff problem</a></li><li data-level="1"><a href="#_two_kinds_of_context">Two kinds of context</a></li><li data-level="1"><a href="#_mcp_connecting_to_the_spec">MCP: connecting to the spec</a></li><li data-level="1"><a href="#_rag_connecting_to_your_codebase">RAG: connecting to your codebase</a></li><li data-level="1"><a href="#_how_a_rag_pipeline_works">How a RAG pipeline works</a><ul><li data-level="2"><a href="#_phase_1_curating_source_documents">Phase 1: curating source documents</a></li><li data-level="2"><a href="#_phase_2_embedding_and_indexing">Phase 2: embedding and indexing</a></li><li data-level="2"><a href="#_phase_3_retrieval">Phase 3: retrieval</a></li><li data-level="2"><a href="#_phase_4_augmentation">Phase 4: augmentation</a></li></ul></li><li data-level="1"><a href="#_building_a_knowledge_index">Building a knowledge index</a><ul><li data-level="2"><a href="#_step_1_organize_a_docs_directory">Step 1: organize a docs directory</a></li><li data-level="2"><a href="#_step_2_manual_retrieval_with_goose">Step 2: manual retrieval with Goose</a></li><li data-level="2"><a href="#_step_3_vector_indexing_at_scale">Step 3: vector indexing at scale</a></li><li data-level="2"><a href="#_step_4_knowledge_graphs_for_structure">Step 4: knowledge graphs for structure</a></li><li data-level="2"><a href="#_step_5_a_function_registry">Step 5: a function registry</a></li><li data-level="2"><a href="#_small_models_with_a_good_rag_index_can_compete_with_far_larger_ones">Small models with a good RAG index can compete with far larger ones</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_training_cutoff_problem"><a class="anchor" href="#_the_training_cutoff_problem"></a>The training-cutoff problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Even a strong base model like Qwen 3-Coder only knows what existed in its training data. If the Vulkan working group ships a new extension today, the model won’t know about it — and it may confidently invent struct members or bitmasks that don’t exist, which can cost real debugging time.</p>
+</div>
+<div class="paragraph">
+<p>MCP and RAG are the two main ways to give a model access to information beyond its training data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_two_kinds_of_context"><a class="anchor" href="#_two_kinds_of_context"></a>Two kinds of context</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It helps to separate two kinds of knowledge a model needs:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>The Vulkan spec itself</strong> — the same for every developer. This is what MCP connects the model to.</p>
+</li>
+<li>
+<p><strong>Your engine’s specific conventions</strong> — private to your project, and something no general-purpose model was trained on. This is what RAG connects the model to.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_mcp_connecting_to_the_spec"><a class="anchor" href="#_mcp_connecting_to_the_spec"></a>MCP: connecting to the spec</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The Model Context Protocol lets your AI query real-time data instead of relying only on training data.</p>
+</div>
+<div class="paragraph">
+<p><strong>Example.</strong> Say you need the valid <code>VkImageUsageFlags</code> for a storage image on Android. Instead of looking it up yourself, you ask the assistant to query your local SDK’s <code>vk.xml</code> for it. Rather than guessing from training data, the assistant reads the actual XML file and returns the real bitmask definitions — correct even for extensions released yesterday.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_rag_connecting_to_your_codebase"><a class="anchor" href="#_rag_connecting_to_your_codebase"></a>RAG: connecting to your codebase</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Where MCP handles structured spec data, RAG handles your own source, internal docs, and architectural conventions.</p>
+</div>
+<div class="paragraph">
+<p><strong>Example.</strong> You’re writing a new <code>Buffer</code> wrapper and want it to match your existing <code>Texture</code> class’s style. With RAG set up, you ask the assistant to use <code>Texture</code> as a reference and generate a <code>Buffer</code> class following the same RAII and allocation patterns. Instead of a generic C++ class, the system retrieves your actual <code>Texture</code> implementation and generates something that matches your codebase’s existing conventions, without retraining the underlying model.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_a_rag_pipeline_works"><a class="anchor" href="#_how_a_rag_pipeline_works"></a>How a RAG pipeline works</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Understanding the pipeline is useful because it’s how you turn a general-purpose model into something that knows your engine specifically, using only your local files.</p>
+</div>
+<div class="sect2">
+<h3 id="_phase_1_curating_source_documents"><a class="anchor" href="#_phase_1_curating_source_documents"></a>Phase 1: curating source documents</h3>
+<div class="paragraph">
+<p>Identify the documents worth indexing for your engine:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Header files</strong> (<code>.h</code>, <code>.hpp</code>, etc.) — your internal API surface.</p>
+</li>
+<li>
+<p><strong>Engineering guidelines</strong> — docs covering memory management or synchronization conventions.</p>
+</li>
+<li>
+<p><strong>External docs</strong> — local copies of third-party library manuals (Slang, VMA, Volk, SDL3) or vendor optimization guides not already covered by MCP tools.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>NB: There’s a tradeoff between index breadth and retrieval speed — a wider index can be more accurate but slower to query, and it also costs tokens, leaving less budget for the actual work in a session. Keep the index focused rather than indexing everything.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_2_embedding_and_indexing"><a class="anchor" href="#_phase_2_embedding_and_indexing"></a>Phase 2: embedding and indexing</h3>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Chunking:</strong> files are split into smaller overlapping pieces (a function, a class definition).</p>
+</li>
+<li>
+<p><strong>Embeddings:</strong> a small embedding model (<code>bge-small-en</code>, <code>nomic-embed-text</code>) converts each chunk into a vector.</p>
+</li>
+<li>
+<p><strong>Vector database:</strong> vectors are stored so that conceptually similar chunks (e.g. <code>VkBuffer</code> and <code>VkImage</code> creation code) end up near each other.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_3_retrieval"><a class="anchor" href="#_phase_3_retrieval"></a>Phase 3: retrieval</h3>
+<div class="paragraph">
+<p>A query is converted to a vector and matched against the nearest stored chunks. Asking about "pipeline barriers" retrieves the files in your engine that actually handle synchronization.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_phase_4_augmentation"><a class="anchor" href="#_phase_4_augmentation"></a>Phase 4: augmentation</h3>
+<div class="paragraph">
+<p>The retrieved chunks get added to the prompt as context before the model generates a response:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Context: [Your engine's Buffer.cpp code]
+Context: [The VMA Reference for allocation]
+User Prompt: Create a new vertex buffer for our triangle.</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_building_a_knowledge_index"><a class="anchor" href="#_building_a_knowledge_index"></a>Building a knowledge index</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Many IDE plugins automate this, but it’s worth setting up something more transparent using tools already covered in the environment section.</p>
+</div>
+<div class="sect2">
+<h3 id="_step_1_organize_a_docs_directory"><a class="anchor" href="#_step_1_organize_a_docs_directory"></a>Step 1: organize a docs directory</h3>
+<div class="paragraph">
+<p>Index a specific, curated directory rather than your whole home folder:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">/vulkan_project
+  /docs
+    /vma_library_reference.md
+    /engine_architecture.md
+    /naming_conventions.md
+  /src
+    (Your engine code)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_manual_retrieval_with_goose"><a class="anchor" href="#_step_2_manual_retrieval_with_goose"></a>Step 2: manual retrieval with Goose</h3>
+<div class="paragraph">
+<p>Instead of relying on a hidden plugin, you can do RAG explicitly with Goose.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Load context.</strong> Before asking for code, tell the agent what to read:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Goose, read 'docs/naming_conventions.md' and
+'src/core/Buffer.hpp'. We are going to implement
+a new Index Buffer class.</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Ask, referencing what you loaded:</strong></p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Using our naming conventions and the RAII pattern
+seen in 'Buffer.hpp', generate 'IndexBuffer.hpp'
+and 'IndexBuffer.cpp'. Ensure it uses 'vmaCreateBuffer'
+for allocation.</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This works because you’re doing the retrieval step yourself, and MCP (via Goose) lets the agent read your actual files as ground truth rather than guessing at your conventions.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_3_vector_indexing_at_scale"><a class="anchor" href="#_step_3_vector_indexing_at_scale"></a>Step 3: vector indexing at scale</h3>
+<div class="paragraph">
+<p>If your project grows to thousands of files, manual retrieval gets slow. At that point a local vector database (ChromaDB, Pinecone, via MCP) lets the AI search the whole engine in milliseconds even without knowing the exact filename.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_4_knowledge_graphs_for_structure"><a class="anchor" href="#_step_4_knowledge_graphs_for_structure"></a>Step 4: knowledge graphs for structure</h3>
+<div class="paragraph">
+<p>Vector search is good at finding similar text; a knowledge graph is better at finding related structure — for instance, tracing which <code>VkCommandPool</code> was created by which <code>VkDevice</code>. Indexing your project as a graph lets you ask things like "show me all systems that depend on `GlobalDescriptorSet`" and get back not just the classes that use it, but the shaders and barriers logically linked to it.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_5_a_function_registry"><a class="anchor" href="#_step_5_a_function_registry"></a>Step 5: a function registry</h3>
+<div class="paragraph">
+<p>A function registry is a lookup of capabilities the AI can call on, rather than reimplement. If you ask it to capture a frame, it can check whether your engine already has a <code>RenderDoc::CaptureFrame()</code> method and use that instead of writing a new capture system from scratch.</p>
+</div>
+<div class="paragraph">
+<p><strong>Tip: using a cloud model to prep the RAG source.</strong> You can use a stronger cloud model to do the initial curation — summarizing your renderer’s conventions into a single markdown file that a smaller local model can then retrieve from, getting some of the larger model’s understanding without the VRAM cost.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_small_models_with_a_good_rag_index_can_compete_with_far_larger_ones"><a class="anchor" href="#_small_models_with_a_good_rag_index_can_compete_with_far_larger_ones"></a>Small models with a good RAG index can compete with far larger ones</h3>
+<div class="paragraph">
+<p>A model in the 7B–30B range, given a good RAG index of your codebase, can outperform a much larger general-purpose model on tasks specific to your engine — because it isn’t spending its limited attention trying to recall your class names from training; the index handles that, and the model can focus on reasoning about the logic in front of it.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Combining a base model’s pre-trained knowledge with MCP’s access to the current spec and RAG’s access to your own codebase gives you an assistant that’s aware of both the Vulkan spec and your specific engine.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>MCP handles the spec.</p>
+</li>
+<li>
+<p>RAG handles your project’s conventions.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The next chapter covers fine-tuning with LoRA — a further step for baking your engine’s conventions directly into a model’s weights, and deploying that to a shared team server.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="05_fine_tuning_lora.html" class="xref page">Fine-Tuning for Your Engine (LoRA)</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

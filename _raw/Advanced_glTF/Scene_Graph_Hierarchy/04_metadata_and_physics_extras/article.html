@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Metadata & Physics Extras: Automating the Pipeline :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Metadata &amp; Physics Extras: Automating the Pipeline</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_beyond_geometry">Beyond Geometry</a></li><li data-level="1"><a href="#_the_power_of_extras">The Power of "Extras"</a><ul><li data-level="2"><a href="#_adding_custom_properties_in_blender">Adding Custom Properties in Blender</a></li></ul></li><li data-level="1"><a href="#_automating_the_skeleton_physics_link">Automating the Skeleton-Physics Link</a></li><li data-level="1"><a href="#_production_benefits_iteration_speed">Production Benefits: Iteration Speed</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_beyond_geometry"><a class="anchor" href="#_beyond_geometry"></a>Beyond Geometry</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A modern character pipeline is about more than just meshes and textures. It is about <strong>intent</strong>. When an artist rigs a character in Blender, they aren’t just positioning bones; they are defining how that character should interact with the world. In the "Simple Engine," we manually placed our entities and manually defined their properties. In an advanced character engine, this manual approach is a bottleneck that leads to errors and slow iteration times.</p>
+</div>
+<div class="paragraph">
+<p>The glTF format provides a powerful but often overlooked feature for solving this: the <strong><code>extras</code></strong> field. This field is a catch-all container for custom JSON metadata that can be attached to any object in the glTF hierarchy—nodes, meshes, materials, and even animations. By leveraging these extras, we can create a data-driven pipeline where the artist’s work in the 3D tool automatically configures the engine’s behavior.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_power_of_extras"><a class="anchor" href="#_the_power_of_extras"></a>The Power of "Extras"</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a professional production, an artist shouldn’t have to write code to define where a character’s collision shapes go. Instead, they define them as custom properties in Blender. When the glTF is exported, these properties are embedded in the <code>extras</code> field of the corresponding node.</p>
+</div>
+<div class="sect2">
+<h3 id="_adding_custom_properties_in_blender"><a class="anchor" href="#_adding_custom_properties_in_blender"></a>Adding Custom Properties in Blender</h3>
+<div class="paragraph">
+<p>To attach physics metadata to a node, select the object or bone in Blender and navigate to the <strong>Properties panel → Object Properties → Custom Properties</strong> (or <strong>Bone Properties → Custom Properties</strong> for armature bones). Click <strong>New</strong> to add a property and name it <code>physics</code>. Set its value to a JSON-compatible dictionary using Blender’s property editor or a small Python script in the scripting workspace:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">import</span> bpy
+
+obj = bpy.context.active_object
+obj[<span class="hljs-string">"physics"</span>] = {<span class="hljs-string">"type"</span>: <span class="hljs-string">"capsule"</span>, <span class="hljs-string">"radius"</span>: <span class="hljs-number">0.1</span>, <span class="hljs-string">"height"</span>: <span class="hljs-number">0.4</span>}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>When you export via <strong>File → Export → glTF 2.0</strong>, enable <strong>Include → Custom Properties</strong> in the export dialog. Blender will serialize those properties into the <code>extras</code> field of the corresponding node in the output <code>.glb</code> / <code>.gltf</code> file.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/blender_custom_properties.png" alt="Blender Custom Properties panel showing a physics capsule property on a forearm bone" width="600">
+</div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The screenshot above shows the Custom Properties panel in Blender 4.x. The panel location is the same in Blender 3.x.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>Consider a character’s forearm bone. In Blender, we can add a custom property called <code>physics</code> with a value that defines a capsule collider. When our engine parses the glTF, it doesn’t just see a bone node; it sees a request to attach a physical proxy.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Example of extracting "extras" during node loading</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">processNodeExtras</span><span class="hljs-params">(<span class="hljs-keyword">const</span> tinygltf::Node&amp; gltfNode, Node&amp; engineNode)</span> </span>{
+    <span class="hljs-keyword">if</span> (!gltfNode.extras.IsNull() &amp;&amp; gltfNode.extras.IsObject()) {
+        <span class="hljs-keyword">if</span> (gltfNode.extras.Has(<span class="hljs-string">"physics"</span>)) {
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; physicsData = gltfNode.extras.Get(<span class="hljs-string">"physics"</span>);
+
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> type = physicsData.Get(<span class="hljs-string">"type"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+
+            <span class="hljs-keyword">if</span> (type == <span class="hljs-string">"capsule"</span>) {
+                <span class="hljs-keyword">float</span> radius = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(physicsData.Get(<span class="hljs-string">"radius"</span>).Get&lt;<span class="hljs-keyword">double</span>&gt;());
+                <span class="hljs-keyword">float</span> height = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(physicsData.Get(<span class="hljs-string">"height"</span>).Get&lt;<span class="hljs-keyword">double</span>&gt;());
+
+                <span class="hljs-comment">// Populate the ColliderDef embedded in the Node.</span>
+                <span class="hljs-comment">// ColliderDef::half_height stores the capsule's *half*-height,</span>
+                <span class="hljs-comment">// so we halve the artist-facing "height" value from the extras.</span>
+                engineNode.collider_def.shape       = ColliderDef::Shape::CAPSULE;
+                engineNode.collider_def.radius      = radius;
+                engineNode.collider_def.half_height = height * <span class="hljs-number">0.5f</span>;
+            }
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach bridges the gap between the visual and the physical. If the artist scales the character or adjusts the length of a limb, the physics proxy—and therefore the character’s collision behavior—updates automatically.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_automating_the_skeleton_physics_link"><a class="anchor" href="#_automating_the_skeleton_physics_link"></a>Automating the Skeleton-Physics Link</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most critical application of this metadata is the <strong>Kinematic-to-Dynamic link</strong>. For a character to react to physics (like a ragdoll), the physics engine needs to know which rigid bodies correspond to which bones in our Scene Graph.</p>
+</div>
+<div class="paragraph">
+<p>By tagging nodes in the glTF as "physics-enabled," we can automate the creation of the entire ragdoll hierarchy. During the scene loading process, our engine <strong>can</strong></p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Identify nodes with physics metadata.</p>
+</li>
+<li>
+<p>Create corresponding rigid bodies in the physics world (PhysX, Jolt, or Bullet).</p>
+</li>
+<li>
+<p>Establish the bi-directional syncing link we discussed in the previous section.</p>
+</li>
+<li>
+<p>Generate physics constraints (like hinge or ball-and-socket joints) based on additional "joint_limit" metadata.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This automation ensures that our visual skeleton and our physical skeleton are always in perfect sync, without requiring a single line of hardcoded bone names or magic numbers in our engine core.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_production_benefits_iteration_speed"><a class="anchor" href="#_production_benefits_iteration_speed"></a>Production Benefits: Iteration Speed</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The shift from manual setup to metadata-driven automation is a major leap in engine maturity. It transforms the engine from a static renderer into a flexible platform for artists.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Zero-Code Colliders</strong>: Artists can add, remove, or refine collision shapes without programmer intervention.</p>
+</li>
+<li>
+<p><strong>Asset-Specific Logic</strong>: Metadata can define surface types (e.g., "metal" vs. "flesh" for footstep sounds), interaction points ("grab_here" for a sword), or AI hints ("cover_node").</p>
+</li>
+<li>
+<p><strong>Validation</strong>: Because the metadata is part of the asset, it can be checked by the <strong>Khronos glTF-Validator</strong>, ensuring that every character in the game has a valid physics setup before it ever reaches the engine.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By leveraging glTF "extras," we’ve moved the responsibility of scene configuration from the programmer to the source asset. Our Scene Graph is no longer just a collection of matrices; it is a rich, annotated hierarchy that informs every system in our engine—from the renderer to the physics solver.</p>
+</div>
+<div class="paragraph">
+<p>With our Scene Graph unified and our asset pipeline automated, we are ready to tackle the core of character movement: <strong>Advanced Skeletal &amp; Compute Skinning</strong>. In the next chapter, we’ll move the heavy lifting of vertex deformation into Vulkan Compute shaders, enabling characters that are as performant as they are expressive.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_physics_syncing.html" class="xref page">Previous: Physics Syncing</a> | <a href="05_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

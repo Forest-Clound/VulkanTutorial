@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Generating Mipmaps :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Generating Mipmaps</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_image_creation">Image creation</a></li><li data-level="1"><a href="#_generating_mipmaps">Generating Mipmaps</a></li><li data-level="1"><a href="#_linear_filtering_support">Linear filtering support</a></li><li data-level="1"><a href="#_sampler">Sampler</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our program can now load and render 3D models.
+In this chapter, we will add one more feature, mipmap generation.
+Mipmaps are widely used in games and rendering software, and Vulkan gives us complete control over how they are created.</p>
+</div>
+<div class="paragraph">
+<p>Mipmaps are precalculated, downscaled versions of an image.
+Each new image is half the width and height of the previous one.
+Mipmaps are used as a form of <em>Level of Detail</em> or <em>LOD</em>. Objects that are far away from the camera will sample their textures from the smaller mip images.
+Using smaller images increases the rendering speed and avoids artifacts such as <a href="https://en.wikipedia.org/wiki/Moir%C3%A9_pattern">Moiré patterns</a>.
+An example of what mipmaps look like:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/mipmaps_example.jpg" alt="mipmaps example">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_image_creation"><a class="anchor" href="#_image_creation"></a>Image creation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Vulkan, each of the mip images is stored in different <em>mip levels</em> of a <code>vk::Image</code>.
+Mip level 0 is the original image, and the mip levels after level 0 are commonly referred to as the <em>mip chain.</em></p>
+</div>
+<div class="paragraph">
+<p>The number of mip levels is specified when the <code>vk::Image</code> is created.
+Up until now, we have always set this value to one.
+We need to calculate the number of mip levels from the dimensions of the image.
+First, add a class member to store this number:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">...
+<span class="hljs-keyword">uint32_t</span>               mipLevels          = <span class="hljs-number">0</span>;
+vk::raii::Image        textureImage       = <span class="hljs-literal">nullptr</span>;
+...</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The value for <code>mipLevels</code> can be found once we’ve loaded the texture in <code>createTextureImage</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">int</span>            texWidth, texHeight, texChannels;
+stbi_uc       *pixels    = stbi_load(TEXTURE_PATH.c_str(), &amp;texWidth, &amp;texHeight, &amp;texChannels, STBI_rgb_alpha);
+...
+mipLevels = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">floor</span>(<span class="hljs-built_in">std</span>::log2(<span class="hljs-built_in">std</span>::max(texWidth, texHeight)))) + <span class="hljs-number">1</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This calculates the number of levels in the mip chain.
+The <code>max</code> function selects the largest dimension.
+The <code>log2</code> function calculates how many times that dimension can be divided by 2.
+The <code>floor</code> function handles cases where the largest dimension is not a power of 2.
+<code>1</code> is added so that the original image has a mip level.</p>
+</div>
+<div class="paragraph">
+<p>To use this value, we need to change the <code>createImage</code>, <code>createImageView</code>, and <code>transitionImageLayout</code> functions to allow us to specify the number of mip levels.
+Add a <code>mipLevels</code> parameter to the functions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::pair&lt;vk::raii::Image, vk::raii::DeviceMemory&gt;
+    <span class="hljs-title">createImage</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span>                width,
+                <span class="hljs-keyword">uint32_t</span>                height,
+                <span class="hljs-keyword">uint32_t</span>                mipLevels,
+                vk::Format              format,
+                vk::ImageTiling         tiling,
+                vk::ImageUsageFlags     usage,
+                vk::MemoryPropertyFlags properties)</span>
+</span>{
+    vk::ImageCreateInfo imageInfo{.imageType     = vk::ImageType::e2D,
+                                  .format        = format,
+                                  .extent        = {width, height, <span class="hljs-number">1</span>},
+                                  .mipLevels     = mipLevels,
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">vk::<span class="hljs-function">raii::ImageView <span class="hljs-title">createImageView</span><span class="hljs-params">(vk::Image <span class="hljs-keyword">const</span> &amp;image, vk::Format format, vk::ImageAspectFlags aspectFlags, <span class="hljs-keyword">uint32_t</span> mipLevels)</span> <span class="hljs-keyword">const</span>
+</span>{
+		vk::ImageViewCreateInfo viewInfo{
+		    .image            = image,
+		    .viewType         = vk::ImageViewType::e2D,
+		    .format           = format,
+		    .subresourceRange = {.aspectMask = aspectFlags, .levelCount = mipLevels, .layerCount = <span class="hljs-number">1</span>}};
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">transitionImageLayout</span><span class="hljs-params">(
+    vk::raii::CommandBuffer &amp;commandBuffer, vk::raii::Image <span class="hljs-keyword">const</span> &amp;image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, <span class="hljs-keyword">uint32_t</span> mipLevels)</span>
+</span>{
+		vk::ImageMemoryBarrier barrier{.oldLayout           = oldLayout,
+		                               .newLayout           = newLayout,
+		                               .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+		                               .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+		                               .image               = image,
+		                               .subresourceRange    = {.aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = mipLevels, .layerCount = <span class="hljs-number">1</span>}};
+    ...</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Update all calls to these functions to use the right values:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-built_in">std</span>::tie(depthImage, depthImageMemory) = createImage(swapChainExtent.width,
+                                                     swapChainExtent.height,
+                                                     <span class="hljs-number">1</span>,
+                                                     depthFormat,
+                                                     vk::ImageTiling::eOptimal,
+                                                     vk::ImageUsageFlagBits::eDepthStencilAttachment,
+                                                     vk::MemoryPropertyFlagBits::eDeviceLocal);
+...
+<span class="hljs-built_in">std</span>::tie(textureImage, textureImageMemory) =
+    createImage(texWidth,
+                texHeight,
+                mipLevels,
+                vk::Format::eR8G8B8A8Srgb,
+                vk::ImageTiling::eOptimal,
+                vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+                vk::MemoryPropertyFlagBits::eDeviceLocal);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)">swapChainImageViews.emplace_back(createImageView(image, swapChainSurfaceFormat.format, vk::ImageAspectFlagBits::eColor, <span class="hljs-number">1</span>));
+...
+depthImageView = createImageView(depthImage, depthFormat, vk::ImageAspectFlagBits::eDepth, <span class="hljs-number">1</span>);
+...
+textureImageView = createImageView(*textureImage, vk::Format::eR8G8B8A8Srgb, vk::ImageAspectFlagBits::eColor, mipLevels);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the previous chapter, <code>createTextureImage</code> called <code>beginSingleTimeCommands</code> and
+<code>endSingleTimeCommands</code> three separate times: once around the layout transition, once around the
+buffer-to-image copy, and once around the final transition to shader-read layout. Generating
+mipmaps adds a blit and two more layout transitions for every mip level, and opening a new command
+buffer for each of those would be wasteful. So instead, <code>createTextureImage</code> will call
+<code>beginSingleTimeCommands</code> once at the start, record the transition, the copy, and all of
+<code>generateMipmaps</code> into that same command buffer, and only call <code>endSingleTimeCommands</code> once, at
+the very end. <code>beginSingleTimeCommands</code> and <code>endSingleTimeCommands</code> themselves haven’t changed -
+we’re just calling them less often:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
+transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_generating_mipmaps"><a class="anchor" href="#_generating_mipmaps"></a>Generating Mipmaps</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our texture image now has multiple mip levels, but the staging buffer can only be used to fill mip level 0.
+The other levels are still undefined.
+To fill these levels, we need to generate the data from the single level that we have.
+We will use the <code>vk::raii::CommandBuffer::blitImage</code> command.
+This command performs copying, scaling, and filtering operations.
+We will call this multiple times to <em>blit</em> data to each level of our texture image.</p>
+</div>
+<div class="paragraph">
+<p><code>vk::raii::CommandBuffer::blitImage</code> is considered a transfer operation, so we must inform Vulkan that we intend to use the texture image as both the source and destination of a transfer.
+Add <code>vk::ImageUsageFlagBits::eTransferSrc</code> to the texture image’s usage flags in <code>createTextureImage</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">...
+<span class="hljs-built_in">std</span>::tie(textureImage, textureImageMemory) =
+    createImage(texWidth,
+                texHeight,
+                mipLevels,
+                vk::Format::eR8G8B8A8Srgb,
+                vk::ImageTiling::eOptimal,
+                vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+                vk::MemoryPropertyFlagBits::eDeviceLocal);
+...</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Like other image operations, <code>vk::raii::CommandBuffer::blitImage</code> depends on the layout of the image it operates on.
+We could transition the entire image to <code>vk::ImageLayout::eGeneral</code>, but this will most likely be slow.
+For optimal performance, the source image should be in <code>vk::ImageLayout::eTransferSrcOptimal</code> and the destination image should be in <code>vk::ImageLayout::eTransferDstOptimal</code>.
+Vulkan allows us to transition each mip level of an image independently.
+Each blit will only deal with two mip levels at a time, so we can transition each level into the optimal layout between blits commands.</p>
+</div>
+<div class="paragraph">
+<p><code>transitionImageLayout</code> only performs layout transitions on the entire image, so we’ll need to write a few more pipeline barrier commands.
+Remove the existing transition to <code>vk::ImageLayout::eShaderReadOnlyOptimal</code> in <code>createTextureImage</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)">...
+transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
+copyBufferToImage(commandBuffer, stagingBuffer, textureImage, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texWidth), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texHeight));
+<span class="hljs-comment">//transitioned to vk::ImageLayout::eShaderReadOnlyOptimal while generating mipmaps</span>
+...</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This will leave each level of the texture image in <code>vk::ImageLayout::eTransferDstOptimal</code>.
+Each level will be transitioned to <code>vk::ImageLayout::eShaderReadOnlyOptimal</code> after the blit command reading from it is finished.</p>
+</div>
+<div class="paragraph">
+<p>We’re now going to write the function that generates the mipmaps:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">generateMipmaps</span><span class="hljs-params">(vk::raii::CommandBuffer &amp;commandBuffer,
+                     vk::raii::Image         &amp;image,
+                     <span class="hljs-keyword">int32_t</span>                  texWidth,
+                     <span class="hljs-keyword">int32_t</span>                  texHeight,
+                     <span class="hljs-keyword">uint32_t</span>                 mipLevels)</span>
+</span>{
+		vk::ImageMemoryBarrier barrier = {.srcAccessMask       = vk::AccessFlagBits::eTransferWrite,
+		                                  .dstAccessMask       = vk::AccessFlagBits::eTransferRead,
+		                                  .oldLayout           = vk::ImageLayout::eTransferDstOptimal,
+		                                  .newLayout           = vk::ImageLayout::eTransferSrcOptimal,
+		                                  .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
+		                                  .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
+		                                  .image               = image,
+										  .subresourceRange    = {.aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = <span class="hljs-number">1</span>, .layerCount = <span class="hljs-number">1</span>}};
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’re going to make several transitions, so we’ll reuse this <code>vk::ImageMemoryBarrier</code>.
+The fields set above will remain the same for all barriers.
+<code>subresourceRange.miplevel</code>, <code>oldLayout</code>, <code>newLayout</code>, <code>srcAccessMask</code>, and <code>dstAccessMask</code> will be changed for each transition.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">int32_t</span> mipWidth  = texWidth;
+<span class="hljs-keyword">int32_t</span> mipHeight = texHeight;
+
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">1</span>; i &lt; mipLevels; i++)
+{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This loop will record each of the <code>vk::raii::CommandBuffer::blitImage</code> commands.
+Note that the loop variable starts at 1, not 0.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">barrier.subresourceRange.baseMipLevel = i - <span class="hljs-number">1</span>;
+barrier.oldLayout                     = vk::ImageLayout::eTransferDstOptimal;
+barrier.newLayout                     = vk::ImageLayout::eTransferSrcOptimal;
+barrier.srcAccessMask                 = vk::AccessFlagBits::eTransferWrite;
+barrier.dstAccessMask                 = vk::AccessFlagBits::eTransferRead;
+
+commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barrier);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>First, we transition level <code>i - 1</code> to <code>vk::ImageLayout::eTransferSrcOptimal</code>.
+This transition will wait for level <code>i - 1</code> to be filled, either from the previous blit command, or from <code>vk::raii::CommandBuffer::copyBufferToImage</code>.
+The current blit command will wait on this transition.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)">vk::ImageBlit blit = {.srcSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = i - <span class="hljs-number">1</span>, .layerCount = <span class="hljs-number">1</span>},
+                      .srcOffsets     = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::Offset3D, <span class="hljs-number">2</span>&gt;({{}, {mipWidth, mipHeight, <span class="hljs-number">1</span>}}),
+                      .dstSubresource = {.aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = i, .layerCount = <span class="hljs-number">1</span>},
+                      .dstOffsets     = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::Offset3D, <span class="hljs-number">2</span>&gt;({{}, {<span class="hljs-number">1</span> &lt; mipWidth ? mipWidth / <span class="hljs-number">2</span> : <span class="hljs-number">1</span>, <span class="hljs-number">1</span> &lt; mipHeight ? mipHeight / <span class="hljs-number">2</span> : <span class="hljs-number">1</span>, <span class="hljs-number">1</span>}})};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we specify the regions that will be used in the blit operation.
+The source mip level is <code>i - 1</code> and the destination mip level is <code>i</code>.
+The two elements of the <code>srcOffsets</code> array determine the 3D region that data will be blitted from.
+<code>dstOffsets</code> determines the region that data will be blitted to.
+The X and Y dimensions of the <code>dstOffsets[1]</code> are divided by two since each mip level is half the size of the previous level.
+The Z dimension of <code>srcOffsets[1]</code> and <code>dstOffsets[1]</code> must be 1, since a 2D image has a depth of 1.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)">commandBuffer.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, image, vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now, we record the blit command.
+Note that <code>image</code> is used for both the <code>srcImage</code> and <code>dstImage</code> parameter.
+This is because we’re blitting between different levels of the same image.
+The source mip level was just transitioned to <code>vk::ImageLayout::eTransferSrcOptimal</code> and the destination level is still in <code>vk::ImageLayout::eTransferDstOptimal</code> from <code>createTextureImage</code>.</p>
+</div>
+<div class="paragraph">
+<p>Beware if you are using a dedicated transfer queue (as suggested in <a href="04_Vertex_buffers/02_Staging_buffer.html" class="xref page">Vertex buffers</a>): <code>vk::raii::CommandBuffer::blitImage</code> must be submitted to a queue with graphics capability.</p>
+</div>
+<div class="paragraph">
+<p>The last parameter allows us to specify a <code>vk::Filter</code> to use in the blit.
+We have the same filtering options here that we had when making the <code>vk::raii::Sampler</code>.
+We use the <code>vk::Filter::eLinear</code> to enable interpolation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)">barrier.oldLayout     = vk::ImageLayout::eTransferSrcOptimal;
+barrier.newLayout     = vk::ImageLayout::eShaderReadOnlyOptimal;
+barrier.srcAccessMask = vk::AccessFlagBits::eTransferRead;
+barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+
+commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This barrier transitions mip level <code>i - 1</code> to <code>vk::ImageLayout::eShaderReadOnlyOptimal</code>.
+This transition waits on the current blit command to finish.
+All sampling operations will wait on this transition to finish.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">    ...
+    <span class="hljs-keyword">if</span> (<span class="hljs-number">1</span> &lt; mipWidth)
+    {
+      mipWidth /= <span class="hljs-number">2</span>;
+    }
+    <span class="hljs-keyword">if</span> (<span class="hljs-number">1</span> &lt; mipHeight)
+    {
+      mipHeight /= <span class="hljs-number">2</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>At the end of the loop, we divide the current mip dimensions by two.
+We check each dimension before the division to ensure that dimension never becomes 0.
+This handles cases where the image is not square, since one of the mip dimensions would reach 1 before the other dimension.
+When this happens, that dimension should remain 1 for all remaining levels.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)">		barrier.subresourceRange.baseMipLevel = mipLevels - <span class="hljs-number">1</span>;
+		barrier.oldLayout                     = vk::ImageLayout::eTransferDstOptimal;
+		barrier.newLayout                     = vk::ImageLayout::eShaderReadOnlyOptimal;
+		barrier.srcAccessMask                 = vk::AccessFlagBits::eTransferWrite;
+		barrier.dstAccessMask                 = vk::AccessFlagBits::eShaderRead;
+
+		commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, we insert one more pipeline barrier.
+This barrier transitions the last mip level from <code>vk::ImageLayout::eTransferDstOptimal</code> to <code>vk::ImageLayout::eShaderReadOnlyOptimal</code>.
+The loop didn’t handle this, since the last mip level is never blitted from.</p>
+</div>
+<div class="paragraph">
+<p>Finally, add the call to <code>generateMipmaps</code> in <code>createTextureImage</code>, and end the single-time
+command buffer we opened at the start of this chapter now that every operation has been recorded
+into it:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)">transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
+copyBufferToImage(commandBuffer, stagingBuffer, textureImage, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texWidth), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texHeight));
+<span class="hljs-comment">//transitioned to vk::ImageLayout::eShaderReadOnlyOptimal while generating mipmaps</span>
+generateMipmaps(commandBuffer, textureImage, texWidth, texHeight, mipLevels);
+endSingleTimeCommands(<span class="hljs-built_in">std</span>::move(commandBuffer));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Our texture image’s mipmaps are now filled.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_linear_filtering_support"><a class="anchor" href="#_linear_filtering_support"></a>Linear filtering support</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It is very convenient to use a built-in function like <code>vk::raii::CommandBuffer::blitImage</code> to generate all the mip levels, but unfortunately it is not guaranteed to be supported on all platforms.
+It requires the texture image format we use to support linear filtering, which can be checked with the <code>vk::raii::PhysicalDevice::getFormatProperties</code> function.
+We will add a check to the <code>generateMipmaps</code> function for this.</p>
+</div>
+<div class="paragraph">
+<p>First, add a parameter that specifies the image format:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 20 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createTextureImage</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    generateMipmaps(commandBuffer, textureImage, vk::Format::eR8G8B8A8Srgb, texWidth, texHeight, mipLevels);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">generateMipmaps</span><span class="hljs-params">(vk::raii::CommandBuffer &amp;commandBuffer,
+                     vk::raii::Image         &amp;image,
+                     vk::Format               imageFormat,
+                     <span class="hljs-keyword">int32_t</span>                  texWidth,
+                     <span class="hljs-keyword">int32_t</span>                  texHeight,
+                     <span class="hljs-keyword">uint32_t</span>                 mipLevels)</span>
+</span>{
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the <code>generateMipmaps</code> function, use <code>vk::raii::PhysicalDevice::getFormatProperties</code> to request the properties of the texture image format:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 21 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">generateMipmaps</span><span class="hljs-params">(vk::raii::CommandBuffer &amp;commandBuffer,
+                     vk::raii::Image         &amp;image,
+                     vk::Format               imageFormat,
+                     <span class="hljs-keyword">int32_t</span>                  texWidth,
+                     <span class="hljs-keyword">int32_t</span>                  texHeight,
+                     <span class="hljs-keyword">uint32_t</span>                 mipLevels)</span>
+</span>{
+    <span class="hljs-comment">// Check if image format supports linear blit-ing</span>
+    vk::FormatProperties formatProperties = physicalDevice-&gt;getFormatProperties(imageFormat);
+    ...</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>vk::FormatProperties</code> struct has three fields named <code>linearTilingFeatures</code>, <code>optimalTilingFeatures</code> and <code>bufferFeatures</code> that each describe how the format can be used depending on the way it is used.
+We create a texture image with the optimal tiling format, so we need to check <code>optimalTilingFeatures</code>.
+Support for the linear filtering feature can be checked with the <code>vk::FormatFeatureFlagBits::eSampledImageFilterLinear</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 22 (scrollable)"><span class="hljs-keyword">if</span> (!(formatProperties.optimalTilingFeatures &amp; vk::FormatFeatureFlagBits::eSampledImageFilterLinear))
+{
+  <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"texture image format does not support linear blitting!"</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There are two alternatives in this case.
+You could implement a function that searches common texture image formats for one that <em>does</em> support linear blitting, or you could implement the mipmap generation in software with a library like <a href="https://github.com/nothings/stb/blob/master/stb_image_resize.h">stb_image_resize</a>.
+Each mip level can then be loaded into the image in the same way that you loaded the original image.</p>
+</div>
+<div class="paragraph">
+<p>It should be noted that it is uncommon in practice to generate the mipmap levels at runtime anyway.
+Usually they are pre-generated and stored in the texture file alongside the base level to improve loading speed.
+Implementing resizing in software and loading multiple levels from a file is left as an exercise to the reader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_sampler"><a class="anchor" href="#_sampler"></a>Sampler</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While the <code>vk::raii::Image</code> holds the mipmap data, <code>vk::raii::Sampler</code> controls how that data is read while rendering.
+Vulkan allows us to specify <code>minLod</code>, <code>maxLod</code>, <code>mipLodBias</code>, and <code>mipmapMode</code> ("Lod" means "Level of Detail").
+When a texture is sampled, the sampler selects a mip level according to the following pseudocode:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 23 (scrollable)">lod = getLodLevelFromScreenSize(); <span class="hljs-comment">//smaller when the object is close, may be negative</span>
+lod = clamp(lod + mipLodBias, minLod, maxLod);
+
+level = clamp(<span class="hljs-built_in">floor</span>(lod), <span class="hljs-number">0</span>, texture.mipLevels - <span class="hljs-number">1</span>);  <span class="hljs-comment">//clamped to the number of mip levels in the texture</span>
+
+<span class="hljs-keyword">if</span> (mipmapMode == vk::SamplerMipmapMode::eNearest)
+{
+    color = sample(level);
+}
+<span class="hljs-keyword">else</span>
+{
+    color = blend(sample(level), sample(level + <span class="hljs-number">1</span>));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If <code>samplerInfo.mipmapMode</code> is <code>vk::SamplerMipmapMode::eNearest</code>, <code>lod</code> selects the mip level to sample from.
+If the mipmap mode is <code>vk::SamplerMipmapMode::eLinear</code>, <code>lod</code> is used to select two mip levels to be sampled.
+Those levels are sampled and the results are linearly blended.</p>
+</div>
+<div class="paragraph">
+<p>The sample operation is also affected by <code>lod</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">if</span> (lod &lt;= <span class="hljs-number">0</span>)
+{
+    color = readTexture(uv, magFilter);
+}
+<span class="hljs-keyword">else</span>
+{
+    color = readTexture(uv, minFilter);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If the object is close to the camera, <code>magFilter</code> is used as the filter.
+If the object is further from the camera, <code>minFilter</code> is used.
+Normally, <code>lod</code> is non-negative, and is only 0 when close the camera.
+<code>mipLodBias</code> lets us force Vulkan to use lower <code>lod</code> and <code>level</code> than it would normally use.</p>
+</div>
+<div class="paragraph">
+<p>To see the results of this chapter, we need to choose values for our <code>textureSampler</code>.
+We’ve already set the <code>minFilter</code> and <code>magFilter</code> to use <code>vk::Filter::eLinear</code>.
+We just need to choose values for <code>minLod</code>, <code>maxLod</code>, <code>mipLodBias</code>, and <code>mipmapMode</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 25 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createTextureSampler</span><span class="hljs-params">()</span>
+</span>{
+    vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
+		vk::SamplerCreateInfo        samplerInfo{
+		    .magFilter        = vk::Filter::eLinear,
+		    .minFilter        = vk::Filter::eLinear,
+		    .mipmapMode       = vk::SamplerMipmapMode::eLinear,
+		    .addressModeU     = vk::SamplerAddressMode::eRepeat,
+		    .addressModeV     = vk::SamplerAddressMode::eRepeat,
+		    .addressModeW     = vk::SamplerAddressMode::eRepeat,
+		    .mipLodBias       = <span class="hljs-number">0.0f</span>,
+		    .anisotropyEnable = vk::True,
+		    .maxAnisotropy    = properties.limits.maxSamplerAnisotropy,
+		    .compareEnable    = vk::False,
+		    .compareOp        = vk::CompareOp::eAlways,
+		    .minLod           = <span class="hljs-number">0.0f</span>,
+		    .maxLod           = vk::LodClampNone};
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the code above, we’ve set up the sampler with linear filtering for both minification and magnification, and linear interpolation between mip levels. We’ve also set the mip level bias to 0.0f.</p>
+</div>
+<div class="paragraph">
+<p>The <code>minLod</code> and <code>maxLod</code> are used to effectively set the range of mip levels to be used by clamping the minimum and maximum LOD values. By setting <code>minLod</code> to <code>0.0f</code> and <code>maxLod</code> to <code>vk::LodClampNone</code> we ensure the full range of mip levels will be used.</p>
+</div>
+<div class="paragraph">
+<p>Now run your program, and you should see the following:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/mipmaps.png" alt="mipmaps">
+</div>
+</div>
+<div class="paragraph">
+<p>It’s not a dramatic difference, since our scene is so simple.
+There are subtle differences if you look close.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/mipmaps_comparison.png" alt="mipmaps comparison">
+</div>
+</div>
+<div class="paragraph">
+<p>The most noticeable difference is the writing in the papers.
+With mipmaps, the writing has been smoothed.
+Without mipmaps, the writing has harsh edges and gaps from Moiré artifacts.</p>
+</div>
+<div class="paragraph">
+<p>You can play around with the sampler settings to see how they affect mipmapping.
+For example, by changing <code>minLod</code>, you can force the sampler to not use the lowest mip levels:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">samplerInfo.minLod = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(mipLevels / <span class="hljs-number">2</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These settings will produce this image:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="_images/images/highmipmaps.png" alt="highmipmaps">
+</div>
+</div>
+<div class="paragraph">
+<p>This is how higher mip levels will be used when objects are further away from the camera.</p>
+</div>
+<div class="paragraph">
+<p>The <a href="10_Multisampling.html" class="xref page">next chapter</a> will walk us through multisampling to produce a smoother image.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/29_mipmapping.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="_attachments/27_shader_depth.slang">slang shader</a> /
+<a href="_attachments/27_shader_depth.vert">GLSL Vertex shader</a> /
+<a href="_attachments/27_shader_depth.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

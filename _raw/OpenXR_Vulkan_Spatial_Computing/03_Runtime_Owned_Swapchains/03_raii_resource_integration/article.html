@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RAII Resource Integration :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">RAII Resource Integration</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_ownership_contract_lent_not_given">The Ownership Contract: "Lent, Not Given"</a></li><li data-level="1"><a href="#_non_owning_image_wrappers">Non-Owning Image Wrappers</a></li><li data-level="1"><a href="#_integrating_with_dynamic_rendering">Integrating with Dynamic Rendering</a></li><li data-level="1"><a href="#_advanced_interoperability_with_external_apis">Advanced: Interoperability with External APIs</a></li><li data-level="1"><a href="#_handling_the_lifetime_hybrid_destruction">Handling the Lifetime: Hybrid Destruction</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once we have our raw <code>VkImage</code> handles from OpenXR, we need to integrate them into our engine’s Resource Acquisition Is Initialization (<strong>RAII</strong>) framework. Our engine uses the <code>vk::raii</code> namespace, which provides high-level C++ wrappers that automatically manage the lifetime of Vulkan objects.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Integrating external runtime-owned resources into a modern RAII framework requires careful handling of ownership and destruction contracts. This is a common pattern when interfacing Vulkan with external systems.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_ownership_contract_lent_not_given"><a class="anchor" href="#_the_ownership_contract_lent_not_given"></a>The Ownership Contract: "Lent, Not Given"</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we receive a <code>VkImage</code> from OpenXR, we are entering into a legal contract with the XR runtime. The runtime provides the raw image because it doesn’t know your engine’s specific needs—for example, if you are using <strong>Multiview</strong>, you might need an <code>e2DArray</code> view, whereas a simple engine might just want a standard <code>e2D</code> view.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>We can</strong>: Bind the image as a color attachment, transition its layout, and create our own views.</p>
+</li>
+<li>
+<p><strong>We cannot</strong>: Destroy the image, change its allocation flags, or attempt to free its memory.</p>
+</li>
+<li>
+<p><strong>Reference Counting</strong>: The runtime keeps an internal reference count for each image, waiting for you to signal completion via the frame lifecycle.</p>
+</li>
+<li>
+<p><strong>Memory Residency</strong>: The runtime ensures the memory stays resident on the GPU, handling any necessary OS-level "pinning."</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_non_owning_image_wrappers"><a class="anchor" href="#_non_owning_image_wrappers"></a>Non-Owning Image Wrappers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The simplest way to handle this in <code>vulkan-hpp</code> is to treat the <code>VkImage</code> handles as non-owning <code>vk::Image</code> objects and create our own <code>vk::raii::ImageView</code> for each one using designated initializers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Wrapping the raw handles into our engine's per-frame data using designated initializers</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">XrFrameBuffer</span> {</span>
+    vk::Image image; <span class="hljs-comment">// Non-owning handle</span>
+    vk::raii::ImageView imageView = <span class="hljs-literal">nullptr</span>; <span class="hljs-comment">// RAII owned by us</span>
+};
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrFrameBuffer&gt; framebuffers;
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; xrImg : xrImages) {
+    XrFrameBuffer fb;
+    fb.image = vk::Image(xrImg.image);
+
+    vk::ImageViewCreateInfo viewInfo{
+        .image = fb.image,
+        .viewType = vk::ImageViewType::e2D, <span class="hljs-comment">// or e2DArray for multiview</span>
+        .format = chosenFormat,
+        .subresourceRange = {
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .levelCount = <span class="hljs-number">1</span>,
+            .layerCount = <span class="hljs-number">1</span>
+        }
+    };
+
+    fb.imageView = vk::raii::ImageView(device, viewInfo);
+    framebuffers.push_back(<span class="hljs-built_in">std</span>::move(fb));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_integrating_with_dynamic_rendering"><a class="anchor" href="#_integrating_with_dynamic_rendering"></a>Integrating with Dynamic Rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because we are using <strong>Dynamic Rendering</strong> (introduced in Vulkan 1.3), we don’t need to wrap these images into legacy <code>VkFramebuffer</code> objects. Instead, we can directly reference the <code>vk::raii::ImageView</code> in our <code>vk::RenderingAttachmentInfo</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Rendering directly to the XR image using Dynamic Rendering and designated initializers</span>
+vk::RenderingAttachmentInfo colorAttachment{
+    .imageView = *framebuffers[imageIndex].imageView,
+    .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .loadOp = vk::AttachmentLoadOp::eClear,
+    .storeOp = vk::AttachmentStoreOp::eStore,
+    .clearValue = vk::ClearColorValue(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>)
+};
+
+vk::RenderingInfo renderingInfo{
+    .renderArea = renderRect,
+    .layerCount = <span class="hljs-number">1</span>,
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachments = &amp;colorAttachment
+};
+
+commandBuffer.beginRendering(renderingInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_interoperability_with_external_apis"><a class="anchor" href="#_advanced_interoperability_with_external_apis"></a>Advanced: Interoperability with External APIs</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While OpenXR handles the image handles, Vulkan’s <strong>External Memory</strong> and <strong>Foreign Queue</strong> extensions allow you to go beyond the spatial standard:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Cross-API Sharing</strong>: You can share these swapchain images with other APIs, such as <strong>CUDA</strong> for high-speed vision processing or a hardware video decoder for 360-degree playback.</p>
+</li>
+<li>
+<p><strong>Custom Compositing</strong>: This level of interoperability allows your engine to perform complex, non-spatial processing on the exact same physical memory being used by the XR runtime.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_the_lifetime_hybrid_destruction"><a class="anchor" href="#_handling_the_lifetime_hybrid_destruction"></a>Handling the Lifetime: Hybrid Destruction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our engine architecture, we keep these <code>XrFrameBuffer</code> objects alive for the duration of the <code>XrSwapchain’s existence. When the user closes the application or switches environments, we destroy the `XrSwapchain</code> via <code>xrDestroySwapchain</code>.</p>
+</div>
+<div class="paragraph">
+<p>This leads to a <strong>Hybrid Destruction</strong> flow:
+1.  <strong>Manual Destruction</strong>: <code>xrDestroySwapchain</code> signals to the runtime that it can reclaim its VRAM.
+2.  <strong>RAII Destruction</strong>: Our <code>XrFrameBuffer</code> structures go out of scope, causing their <code>vk::raii::ImageView</code> members to automatically call <code>vkDestroyImageView</code>.
+3.  <strong>Safety</strong>: The non-owning <code>vk::Image</code> handles disappear without any Vulkan call, fulfilling our contract with the runtime.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#swapchain_images">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_external_image_negotiation.html" class="xref page">Previous</a> | <a href="04_memory_ownership_lifecycle.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

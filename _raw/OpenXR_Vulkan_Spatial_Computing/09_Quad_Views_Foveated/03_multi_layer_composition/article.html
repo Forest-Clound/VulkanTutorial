@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multi-Layer Composition :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Multi-Layer Composition</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_layer_stack_modular_imagery">The Layer Stack: Modular Imagery</a></li><li data-level="1"><a href="#_masking_and_blending">Masking and Blending</a></li><li data-level="1"><a href="#_advanced_physically_based_compositing_and_alpha_blending">Advanced: Physically-Based Compositing and Alpha Blending</a></li><li data-level="1"><a href="#_resource_synchronization_multi_swapchain_pacing">Resource Synchronization: Multi-Swapchain Pacing</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Rendering a <strong>Quad-View</strong> is only half the battle. Once we have our four views (base eyes and high-detail insets), we need to get them to the <strong>OpenXR Compositor</strong> for the final display. This is where <strong>Multi-Layer Composition</strong> comes in.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Submitting multiple composition layers is a standard process in OpenXR. You must use the runtime’s layer APIs and Vulkan’s synchronization primitives to correctly hand off each projection layer to the compositor.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_layer_stack_modular_imagery"><a class="anchor" href="#_the_layer_stack_modular_imagery"></a>The Layer Stack: Modular Imagery</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In OpenXR, you don’t just submit a single image. You submit an array of <strong>Composition Layers</strong>. The compositor performs a final, high-priority pass to stack these images together before they hit the display.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Base Layer</strong>: Your standard 3D world (indices 0 and 1 of your quad-view).</p>
+</li>
+<li>
+<p><strong>Inset Layer</strong>: The high-detail foveal data (indices 2 and 3).</p>
+</li>
+<li>
+<p><strong>Overlay Layer</strong>: A flat HUD or menu that stays perfectly sharp.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Defining Composition Layers in OpenXR using designated initializers</span>
+XrCompositionLayerProjection baseLayer{
+    .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
+    .layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT,
+    .space = worldSpace,
+    .viewCount = <span class="hljs-number">2</span>,
+    .views = baseViewsPtr
+};
+
+XrCompositionLayerProjection insetLayer{
+    .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
+    .layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT,
+    .space = worldSpace,
+    .viewCount = <span class="hljs-number">2</span>,
+    .views = insetViewsPtr
+};
+
+<span class="hljs-comment">// 2. Submitting layers to xrEndFrame</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrCompositionLayerBaseHeader*&gt; layers = {
+    <span class="hljs-keyword">reinterpret_cast</span>&lt;XrCompositionLayerBaseHeader*&gt;(&amp;baseLayer),
+    <span class="hljs-keyword">reinterpret_cast</span>&lt;XrCompositionLayerBaseHeader*&gt;(&amp;insetLayer)
+};
+
+XrFrameEndInfo frameEndInfo{
+    .type = XR_TYPE_FRAME_END_INFO,
+    .displayTime = frameState.predictedDisplayTime,
+    .layerCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(layers.size()),
+    .layers = layers.data()
+};
+xrEndFrame(session, &amp;frameEndInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The order matters: the last layer in the list is drawn on top.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_masking_and_blending"><a class="anchor" href="#_masking_and_blending"></a>Masking and Blending</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>How does the compositor know where to show the high-detail inset? Each layer specifies a <strong>Projection View</strong>. For quad-views, the inset layer’s views have a smaller FOV but the same camera pose.</p>
+</div>
+<div class="paragraph">
+<p>The compositor uses the FOV tangents to mathematically "place" the high-detail image over the low-detail one. It then performs a <strong>Soft Edge Blend</strong> to ensure the transition between the 20 PPD and 60 PPD regions is invisible to the user.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_physically_based_compositing_and_alpha_blending"><a class="anchor" href="#_advanced_physically_based_compositing_and_alpha_blending"></a>Advanced: Physically-Based Compositing and Alpha Blending</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows you to perform your own depth-aware layer merging beyond the runtime’s defaults:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Custom Layer Merging</strong>: While runtimes are often limited to a few layers, you can use Vulkan’s <strong>Subgroup Operations</strong> and <strong>Input Attachments</strong> to merge your own layers into a single consolidated image before hand-off, bypassing runtime restrictions.</p>
+</li>
+<li>
+<p><strong>Shared Depth Buffers</strong>: Unless you use specific extensions, the runtime doesn’t know about the depth values of your layers. You can use Vulkan to create a <strong>Shared Depth Buffer</strong> across all composition layers, enabling perfect per-pixel occlusion between your HUD, world, and insets.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_resource_synchronization_multi_swapchain_pacing"><a class="anchor" href="#_resource_synchronization_multi_swapchain_pacing"></a>Resource Synchronization: Multi-Swapchain Pacing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>From an engine perspective, this means we are now managing <strong>Multiple Swapchains</strong> per frame.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Pacing</strong>: We must call <code>xrWaitSwapchainImage</code> and <code>xrAcquireSwapchainImage</code> for <strong>each</strong> swapchain (Base and Inset).</p>
+</li>
+<li>
+<p><strong>Vulkan Sync</strong>: Our command buffer recording must ensure all four views are rendered and transitioned before calling <code>xrReleaseSwapchainImage</code>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This multi-layer approach allows each layer to have its own resolution and bit-depth, letting the compositor optimize the final image based on the specific needs of each part of the scene.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#composition_layers">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_primary_stereo_with_insets.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

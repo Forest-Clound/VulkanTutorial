@@ -1,0 +1,82 @@
+<!--
+captured with html_to_md.py
+title: SIGGRAPH 2025: Hands-on Vulkan Ray Tracing with Dynamic Rendering
+title_source: article heading
+lang: en
+container: <article> class="doc", 1 <article> elements in the page, 4418 characters of text
+warning: 1 elements of navigation, sharing buttons and other site chrome removed
+-->
+
+# SIGGRAPH 2025: Hands-on Vulkan Ray Tracing with Dynamic Rendering
+
+## Overview {#_overview}
+
+Welcome! In this series, we enhance a Vulkan renderer with ray tracing features to implement real-time pixel-perfect shadows (with and without transparency) and a bonus reflection effect. You will work with provided scaffolded code (based on the Vulkan Tutorial) and fill in key shader functions following step-by-step instructions.
+
+---
+
+- **Slides available**: [here](https://docs.vulkan.org/tutorial/latest/_attachments/Vulkan%20Ray%20Tracing%20With%20Dynamic%20Rendering.pdf).
+- **Source code available**: [here](https://github.com/KhronosGroup/Vulkan-Tutorial/blob/main/attachments/38_ray_tracing.cpp).
+
+---
+
+By the end, you’ll learn how to:
+
+- Use Vulkan **dynamic rendering** (no pre-defined render passes) and verify it with **RenderDoc**.
+- Create bottom-level and top-level **Acceleration Structures** (BLAS and TLAS) for ray tracing.
+- Implement ray query based **shadow rays** (first with all-opaque geometry, then with alpha-test **transparency**).
+- Debug/inspect the acceleration structures in **Nsight Graphics**.
+- (Bonus) Implement ray query based **reflections**.
+
+**Prerequisites**: This series targets intermediate Vulkan programmers. We assume you have completed the basic Vulkan Tutorial (graphics pipeline, descriptor sets, etc.). If not, you can still follow along conceptually. A Windows machine with up-to-date Vulkan SDK (1.4.311), a GPU supporting ray tracing (Vulkan Ray Query), plus RenderDoc and Nsight Graphics is provided.
+
+**Mobile Best-Practice Notes**:
+
+- We use `VK_KHR_dynamic_rendering` (core in Vulkan 1.3) instead of traditional render passes. This not only simplifies the API but also, with the `VK_KHR_dynamic_rendering_local_read` extension, enables tile-local storage reads similar to subpasses, a big deal for mobile tile-based GPUs to save bandwidth.
+- We use Ray Queries (from `VK_KHR_ray_query`) within fragment shaders instead of a separate ray tracing pipeline. On mobile, ray queries are far more widely supported and often (depending on the use case) more efficient than the full ray tracing pipeline. Ray queries integrate nicely into fragment shading, benefiting from on-chip compression and avoiding context switches.
+
+**Provided Code**: The provided code is a Vulkan renderer that already implements a basic graphics pipeline with dynamic rendering. It is based on the Vulkan Tutorial and consists of a single C++ source file, the GLFW guard header shared by all chapters, and a Slang shader file:
+
+- [38_ray_tracing.cpp](https://docs.vulkan.org/tutorial/latest/_attachments/38_ray_tracing.cpp)
+- [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)
+- [38_ray_tracing.slang](https://docs.vulkan.org/tutorial/latest/_attachments/38_ray_tracing.slang)
+- If you get stuck on shader tasks, you can refer to the provided reference solution: [38_ray_tracing_complete.slang](https://docs.vulkan.org/tutorial/latest/_attachments/38_ray_tracing_complete.slang)
+
+The source code is structured to guide you through the steps, with hints and boilerplate provided. It also sets up all the required extensions and features, including `VK_KHR_acceleration_structure` and `VK_KHR_ray_query`. You will find sections of code marked with `// TASKxx` which we reference in each chapter.
+
+At the top of the C++ file, note the following variable:
+
+```cpp
+#define LAB_TASK_LEVEL 1
+```
+
+At certain intervals, you will be instructed to update this variable and re-build to verify the effect of key changes, no need to write new code.
+
+!!! note
+
+    `LAB_TASK_LEVEL` only gates setup on the **C++ side** (acceleration structure building/binding, TLAS animation, and similar host-side scaffolding). It does not select or switch shaders. Shadows, transparency, and reflections only appear once you’ve filled in the corresponding `// TASKxx` sections in `38_ray_tracing.slang` yourself, following each chapter’s instructions - raising `LAB_TASK_LEVEL` alone won’t change what you see on screen. If you’d rather see the finished result first, `38_ray_tracing_complete.slang` is the reference solution; copy it over `38_ray_tracing.slang` (the build always compiles the latter) to build the fully-featured shader without writing any of the tasks.
+
+## Chapters in this series {#_chapters_in_this_series}
+
+- [Overview](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/00_Overview.html)
+- [Dynamic rendering](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/01_Dynamic_rendering.html)
+- [Acceleration structures](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/02_Acceleration_structures.html)
+- [Ray query shadows](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/03_Ray_query_shadows.html)
+- [TLAS animation](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/04_TLAS_animation.html)
+- [Shadow transparency](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/05_Shadow_transparency.html)
+- [Reflections](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/06_Reflections.html)
+- [Conclusion](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/07_Conclusion.html)
+
+## Build and run {#_build_and_run}
+
+You can build and run the provided sample either from Visual Studio (set 38_ray_tracing as the start-up project) or via command line:
+
+```bash
+cmake --build build --target 38_ray_tracing --parallel; start .\build\38_ray_tracing\Debug\38_ray_tracing.exe -wo .\build\38_ray_tracing\
+```
+
+Note that the above hasn’t changed from the base tutorial, and you may continue to build on other platforms as you have for the rest of the tutorial.
+
+## Navigation {#_navigation}
+
+- Next: [Dynamic rendering](https://docs.vulkan.org/tutorial/latest/courses/18_Ray_tracing/01_Dynamic_rendering.html)

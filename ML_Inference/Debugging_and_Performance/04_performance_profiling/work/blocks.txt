@@ -1,0 +1,63 @@
+b001 h1       L10    | Performance Profiling: Mastering the Roofline
+b002 p        L12    | Your Vulkan ML implementation is correct—outputs match PyTorch to within floating-point tolerance. Now you want to make it fast. But where do you start?
+b003 p        L14    | Optimization without measurement is just **Guesswork**. You might spend days hand-tuning a ReLU activation only to discover it accounts for less than 1% of your total runtime. Meanwhile, a memory layout issue in your convolution kernel is silently wasting 80% of your GPU’s bandwidth.
+b004 p        L16    | In this chapter, we are going to learn how to see through the "black box" of the GPU. We will move from basic timing to deep hardware profiling, using the **Roofline Model** to understand exactly why your code is slow and how much faster it can realistically get.
+b005 h2       L18    | The Performance Mindset: The Three Bottlenecks
+b006 p        L20    | On modern GPUs, arithmetic is almost "free." The real cost is **Data Movement**. A typical GPU can perform thousands of additions in the time it takes to fetch a single float from VRAM.
+b007 p        L22    | When you profile an ML kernel, you are looking for one of three regimes:
+b008 li       L24    | **Memory Bound**: Your compute units are sitting idle because the memory bus is saturated. You are waiting for weights or activations to arrive from VRAM.
+b009 li       L25    | **Compute Bound**: You are doing so much math (e.g., a massive 7x7 convolution) that the memory bus is actually waiting for **you**.
+b010 li       L26    | **Latency Bound**: You aren’t launching enough threads to hide the cost of memory access. Even though the memory bus isn’t full, individual threads are stalled waiting for data.
+b011 p        L28    | Profiling tells you which regime you’re in. If you are Memory Bound, adding more math (like a more complex activation) is literally free. If you are Compute Bound, you need to simplify your algorithms or use faster hardware instructions.
+b012 h2       L30    | Setting Up for Profiling
+b013 p        L32    | Before you pull out the heavy tools, you must ensure your environment is set up for accurate measurement.
+b014 li       L34    | **Release Mode**: Never profile a Debug build. Debug builds often include extra synchronization and disable compiler optimizations that are critical for GPU performance.
+b015 li       L35    | **GPU "Warm-up"**: The first few inferences are always slow due to shader compilation, memory allocation, and driver overhead. Run the model 10-20 times before you start timing.
+b016 li       L36    | **Fixed Clock Speeds**: For professional benchmarking, use tools like `nvidia-smi -lgc` to lock your GPU clock speed. This prevents "Thermal Throttling" from making your results non-deterministic.
+b017 h2       L38    | Tool 1: Vulkan Timestamp Queries (The Stopwatch)
+b018 p        L40    | The most basic way to profile is using Vulkan’s built-in **Timestamp Queries**. These allow you to measure exactly how many GPU cycles passed between any two points in your command buffer.
+b019 h3       L42    | Implementing Timestamps
+b020 p        L44    | To use timestamps, you need a **Query Pool**.
+b021 code cpp      L47    (25 lines, kept as is)
+b022 p        L74    | **The Benefit**: Extremely low overhead. You can leave these in your app to show a real-time "Performance HUD" or log the cost of every layer in your CI logs.
+b023 h2       L76    | Tool 2: The Roofline Model (The Map)
+b024 p        L78    | How do you know if a kernel is "fast enough"? We use the **Roofline Model**. It graphs performance (GFLOPS) against **Arithmetic Intensity** (Operations per Byte).
+b025 h3       L80    | The Mathematical Foundation
+b026 p        L82    | Every GPU has two physical limits: 1. **Peak Compute**: The maximum number of floating-point operations it can do per second (GFLOPS). 2. **Peak Bandwidth**: The maximum number of bytes it can read from memory per second (GB/s).
+b027 p        L84    | `⟦\text{Arithmetic Intensity} (I) = \frac{\text{Total FLOPs}}{\text{Total Bytes Transferred}}⟧`
+b028 p        L86    | The "Roofline" is defined as:
+b029 p        L88    | `⟦\text{Attainable Performance} = \min(\text{Peak Compute}, \text{Peak Bandwidth} \times I)⟧`
+b030 h3       L90    | Case Study: 3x3 Convolution
+b031 p        L92    | Imagine a 3x3 convolution on a 224x224x64 tensor.
+b032 li       L94    | **FLOPs**: `⟦224 \times 224 \times 64 \times (3 \times 3 \times 64 \times 2) \approx 3.6 \text{ Billion FLOPs}⟧`
+b033 li       L95    | **Bytes**: Loading weights, input, and writing output `⟦\approx 50 \text{ Megabytes}⟧`
+b034 li       L96    | **Intensity**: `⟦3.6 \text{ GB} / 50 \text{ MB} \approx 72 \text{ FLOPs/Byte}⟧`
+b035 p        L98    | If your GPU has a peak memory bandwidth of **500 GB/s**, your "theoretical ceiling" for this kernel is:
+b036 p        L100   | `⟦500 \text{ GB/s} \times 72 \text{ FLOPs/Byte} = 36,000 \text{ GFLOPS (36 TFLOPS)}⟧`
+b037 p        L102   | If your GPU’s peak compute is only **15 TFLOPS**, then you are **Compute Bound**. No amount of memory optimization will make it faster! You must use faster math (like FP16 or Tensor Cores) to move the "roof" higher.
+b038 h2       L104   | Tool 3: NVIDIA Nsight Compute (The Microscope)
+b039 p        L106   | If Timestamps tell you **that** a kernel is slow, Nsight Compute tells you **why**. It provides a deep dive into the hardware’s internal counters.
+b040 h3       L108   | Key Metrics to Watch:
+b041 li       L110   | **DRAM Throughput**: If this is > 80%, you are **Memory Bound**. You need to reuse data more effectively (Tiling).
+b042 li       L111   | **Compute (SM) Throughput**: If this is > 80%, you are **Compute Bound**.
+b043 li       L112   | **Occupancy**: Tells you what percentage of the GPU’s "thread slots" are full.
+b044 li       L113   | **Low Occupancy (\< 20%)**: Usually means your shader uses too many registers or too much Shared Memory. The GPU can’t launch enough threads to hide memory latency.
+b045 li       L114   | **High Occupancy (> 50%)**: Good! Your GPU is "saturated" with work.
+b046 h2       L116   | Common Bottlenecks in Vulkan ML
+b047 h3       L118   | 1. Uncoalesced Memory Access
+b048 p        L120   | When a **Warp** (32 threads) reads memory, it wants to read a **contiguous 128-byte block**. If thread 0 reads index 0 and thread 1 reads index 1000, the GPU has to perform two separate memory transactions.
+b049 li       L122   | **The Fix**: Ensure your `pixelIdx` calculation keeps adjacent threads reading adjacent memory addresses. This is why **NCHW** layout is often faster for compute than **NHWC**.
+b050 h3       L124   | 2. Register Pressure
+b051 p        L126   | Each GPU Compute Unit has a fixed number of **Registers** (fastest memory). If your shader uses 128 registers per thread, the GPU might only be able to run 256 threads at once. If you can reduce it to 64 registers, you can run 512 threads.
+b052 li       L128   | **The Fix**: Avoid huge arrays inside your GLSL code. Let the compiler manage variables.
+b053 h3       L130   | 3. Warp Divergence
+b054 p        L132   | If you have an `if` statement in your shader where half the threads go one way and half the other, the GPU has to execute **both paths** sequentially for the entire warp.
+b055 li       L134   | **The Fix**: Keep your shaders "flat." Use `clamp()` or `max()` instead of `if` statements where possible.
+b056 h2       L136   | Summary: Data-Driven Optimization
+b057 p        L138   | Performance profiling is the difference between "poking in the dark" and surgical precision engineering. By using the tools and metrics discussed here, you turn optimization into a predictable process.
+b058 li       L140   | **Measure** with Timestamps to find the slowest layers.
+b059 li       L141   | **Analyze** with Nsight or RGP to find the hardware bottleneck.
+b060 li       L142   | **Calculate** your Arithmetic Intensity to see your theoretical ceiling.
+b061 li       L143   | **Focus** your efforts only on the 20% of code that takes 80% of the time.
+b062 p        L145   | In the next chapter, we will apply these insights to actual **Optimization Techniques**, learning the patterns that turn slow shaders into high-performance ML engines.
+b063 p        L147   | [Previous: Verifying Correctness](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/03_verifying_correctness.html) \| [Next: Optimization Techniques](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/05_optimization_techniques.html)

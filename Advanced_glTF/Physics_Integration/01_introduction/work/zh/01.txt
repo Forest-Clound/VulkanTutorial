@@ -1,0 +1,61 @@
+# Advanced_glTF/Physics_Integration/01_introduction 译文 1/1
+
+@@ b001
+物理集成：碰撞体与布娃娃
+
+@@ b002
+看起来正确与表现正确之间的差距
+
+@@ b003
+到目前为止，我们所构建的一切都是为了让人物**看起来**正确。场景图保证子骨骼在物理上合理的层级中跟随父骨骼；计算蒙皮管线在 GPU 缓冲区中变形网格，每个下游系统都能读取；插值与混合系统保证动画之间的过渡平滑自然。
+
+@@ b004
+但一个看起来正确的人物，和一个在物理仿真中**表现**正确的人物，是两回事。一个角色可以有完美无缺的行走循环（walk cycle）动画，布娃娃物理却完全不合常理。动画中姿态优雅的手臂，在物理引擎接手的那一刻可能以不可能的角度飞出去。从楼梯上摔下来的身体可能直接穿过台阶，仿佛它们不存在。这些不是渲染问题，而是物理集成问题，也正是本章的重点。
+
+@@ b005
+根本的挑战在于：动画系统和物理引擎的世界观有着本质的不同。动画系统是确定性的、由美术掌控的：它跟随关键帧数据，在片段之间混合，按可预测的顺序驱动关节变换。物理引擎是一个求解器：它处理形状、质量、力和约束，产生的关节变换是**输出**而不是输入。要在这两种世界观之间搭起桥梁——让它们合作而不是冲突——需要精心的设计，并且要清楚地定义：在任何一个时刻，究竟是谁在掌控。
+
+@@ b006
+本章将构建什么
+
+@@ b007
+我们将从驱动视觉网格的同一个 glTF 骨架出发，构建角色身体的物理表示。关键的洞察是：我们不需要——也不应该想要——为每个身体部位配备高精度的网格碰撞体。那样做开销巨大，而且会产生不稳定的仿真。我们要生成的是**代理碰撞体（proxy collider）**：简单的几何形状（胶囊体和盒体），对每根骨骼体积的近似程度足以产生可信的碰撞行为，同时又快到可以实时仿真。
+
+@@ b008
+我们将用**物理约束（physics constraint）**把这些碰撞体形状附加到骨架上——具体来说，是用铰链约束（hinge constraint）和球窝约束（ball-and-socket constraint）来模拟人体关节。真实的膝盖只能在一个平面内弯折；真实的肩膀活动范围很大但有限。把这些限制编码进约束里，布娃娃就不会出现不受约束的仿真中那些臭名昭著的怪异扭曲。
+
+@@ b009
+接下来，我们将搭建**布娃娃交接（Ragdoll Handoff）**的机制：这是一次状态过渡——每帧都在驱动骨架的动画控制器，把控制权交给物理求解器（physics solver）。这个问题出奇地微妙。如果你在错误的时机交出控制权——或者没有用角色当前的运动正确初始化物理刚体的速度——布娃娃就会跳变、抖动或弹跳，瞬间破坏沉浸感。
+
+@@ b010
+最后，我们会处理**自碰撞过滤（self-collision filtering）**。没有它，角色的手臂会撞上自己的躯干，大腿会挡住膝盖弯折，仿真就会因内部约束被违反而炸开。我们将使用与 Vulkan 无关的位掩码（bitmask）逻辑（碰撞过滤是物理引擎的概念，不是 Vulkan 的）来告诉仿真，哪些身体部位允许彼此交互。
+
+@@ b011
+推荐引擎：Jolt Physics
+
+@@ b012
+在本章的示例中，我们将使用 **Jolt Physics**。Jolt 是一个高性能的多线程物理引擎，《Horizon Forbidden West》等游戏都使用了它。凭借稳健的约束求解器（constraint solver）和干净的 C++ API，它特别适合角色物理。
+
+@@ b013
+Jolt Physics 的设置
+
+@@ b014
+要把 Jolt 集成到你的项目里，可以像系列简介中演示的那样使用 CMake 的 `FetchContent`。集成之后，必须先初始化引擎：
+
+@@ b016
+`PhysicsWorld` 接口
+
+@@ b017
+为了让代码保持整洁、与具体引擎无关，我们会把物理引擎的调用封装进一个 `PhysicsWorld` 抽象。下面是我们要用的接口：
+
+@@ b019
+在真实的实现中，`move_kinematic` 会带着 `EActivation::Activate` 标志去调用 `JPH::BodyInterface::SetPositionAndRotation`，而 `get_body_pose` 会从 `JPH::BodyInterface::GetPositionAndRotation` 读取。
+
+@@ b020
+具体实现：Jolt Physics
+
+@@ b021
+要把与具体引擎无关的 `PhysicsWorld` 连接到 Jolt，我们用 Jolt 的 `BodyInterface` 来实现这些方法。`BodyInterface` 是在 Jolt 中与刚体交互的主要途径，它会自动处理线程安全和状态同步。
+
+@@ b023
+[上一页：计算蒙皮总结](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/06_conclusion.html) \| [下一页：骨骼代理碰撞体](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Physics_Integration/02_bone_proxy_colliders.html)

@@ -1,0 +1,48 @@
+<!--
+captured with html_to_md.py
+title: Interpreting VUIDs: Deciphering Your Hazard Errors
+title_source: article heading
+lang: en
+container: <article> class="doc", 1 <article> elements in the page, 2602 characters of text
+warning: 1 elements of navigation, sharing buttons and other site chrome removed
+-->
+
+# Interpreting VUIDs: Deciphering Your Hazard Errors
+
+## The Anatomy of a VUID {#_the_anatomy_of_a_vuid}
+
+Vulkan **Validation Unique Identifiers (VUIDs)** are the specific error codes that the validation layers emit when they find a problem. These IDs, like `VUID-VkImageMemoryBarrier2-image-01199`, are not just random numbers. They correspond to specific rules in the Vulkan specification.
+
+When the sync validation layer finds a hazard, it will emit an error message that looks something like this:
+
+```
+VALIDATION [SYNC-HAZARD-READ-AFTER-WRITE] (0x01234567)
+VUID: VUID-vkCmdDraw-None-07892
+Message: Write-After-Read (WAR) hazard on Image (0x89abcdef) in VkCommandBuffer (0x12345678).
+    - Current Stage: VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+    - Current Access: VK_ACCESS_2_SHADER_READ_BIT
+    - Previous Stage: VK_PIPELINE_STAGE_2_COPY_BIT
+    - Previous Access: VK_ACCESS_2_TRANSFER_WRITE_BIT
+```
+
+## Deciphering the Message {#_deciphering_the_message}
+
+To a new developer, this message can be overwhelming. But if you break it down, it’s actually telling you exactly what’s wrong:
+
+1. **Hazard Type**: The `[SYNC-HAZARD-READ-AFTER-WRITE]` tag tells you the nature of the problem. In this case, a read is happening before a previous write has finished.
+2. **Resource**: The message identifies the specific resource (`Image (0x89abcdef)`) and the command buffer where the hazard occurred.
+3. **The Culprits**: The message lists the "Current" and "Previous" stages and access masks. In this example, the fragment shader is trying to read an image that was just being updated by a copy operation.
+
+## Actionable Fixes {#_actionable_fixes}
+
+Once you understand what the message is telling you, the fix is usually straightforward:
+
+- **Add a Barrier**: If a previous stage is still writing when the current stage starts reading, you need to add a `vk::ImageMemoryBarrier2` (or a `vk::MemoryBarrier2`) between the two stages to ensure that the write is finished and visible.
+- **Refine Your Stages**: If you already have a barrier, check that your `srcStageMask` and `dstStageMask` are correct. Did you wait for the correct stage? Did you use the correct access mask?
+- **Check Your Submission**: If the hazard occurs between two different submissions, are you using a semaphore or a fence to coordinate them?
+
+By treating every VUID as a learning opportunity, you can systematically improve the quality and the performance of your synchronization code. In the final chapter, we’ll see how to optimize these patterns for maximum GPU throughput.
+
+## Navigation {#_navigation}
+
+Previous: [The Validation Layer](https://docs.vulkan.org/tutorial/latest/Synchronization/Synchronization_Validation/02_validation_layer.html) \| Next: [Profiling, Batching, and Optimization](https://docs.vulkan.org/tutorial/latest/Synchronization/Profiling_Optimization/01_introduction.html)

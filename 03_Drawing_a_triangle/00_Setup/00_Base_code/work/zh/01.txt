@@ -1,0 +1,86 @@
+# 03_Drawing_a_triangle/00_Setup/00_Base_code — b001–b061
+
+@@ b001
+基础代码
+@@ b002
+Vulkan-Hpp 与指定初始化器
+@@ b003
+我们要使用 C++ 20 引入的指定初始化器（designated initializers）。默认情况下，Vulkan-Hpp 采用的是另一种初始化方式，我们需要定义 `VULKAN_HPP_NO_STRUCT_CONSTRUCTORS` 这个宏来显式启用它。
+@@ b004
+这样能更清楚地表达出，每个选项对应的是我们所依赖的结构体中的哪一项。在本教程中，这个宏已在 [CMake 构建配置](https://docs.vulkan.org/tutorial/latest/02_Build_and_development_environment.html#_cmake)里声明。
+@@ b005
+如果你使用的是其他构建配置，或者想从零开始写代码，就需要在包含 Vulkan-Hpp 头文件之前手动定义它，如下所示：
+@@ b007
+总体结构
+@@ b008
+在上一章中，你已经创建了一个配置齐全的 Vulkan 项目，并用示例代码做了测试。本章我们将从零开始，以下面这段代码为起点：
+@@ b010
+`#if defined(__INTELLISENSE__) || !defined(USE_CPP20_MODULES)` 这一段会在引入 Vulkan-Hpp API 的两种方式之间做出选择，两者提供的函数、结构体和枚举完全相同。默认情况下，我们包含传统的 `<vulkan/vulkan_raii.hpp>` 头文件。如果你启用了 C++20 模块（`-DENABLE_CPP20_MODULE=ON`），CMake 设置的 `USE_CPP20_MODULES` 宏会让代码改为 `import vulkan_hpp;`。不过无论采用哪种方式，Visual Studio 和 VS Code 的 IntelliSense 引擎目前都还不理解用于模块的 `import`，即使代码能正常编译，它也会将其标记为错误。所以只要 `__INTELLISENSE__` 有定义（IntelliSense 在分析代码时会自行定义它），或者模块被完全关闭，我们就回退到头文件。
+@@ b012
+包含 `stdexcept` 和 `iostream` 这两个头文件是为了报告和传播错误。`cstdlib` 头文件则提供了 `EXIT_SUCCESS` 和 `EXIT_FAILURE` 这两个宏。
+@@ b013
+程序本身被包装进一个类：我们将把 Vulkan 对象存储为私有的类成员，并为每个对象添加初始化函数，这些函数会从 `initVulkan` 函数中调用。一切准备就绪后，我们就进入主循环，开始渲染帧。稍后我们会在 `mainLoop` 函数中填入一个循环，它一直迭代到窗口关闭为止。窗口关闭、`mainLoop` 返回之后，我们要确保在 `cleanup` 函数中释放掉用过的资源。
+@@ b014
+如果执行过程中发生任何致命错误，我们就抛出一个带有描述性消息的 `std::runtime_error` 异常，它会传播回 `main` 函数，并打印到命令提示符上。为了能同时应对各种标准异常类型，我们还会捕获更通用的 `std::exception`。我们很快就会遇到的一个错误示例，就是发现某个必需的扩展（extension）不受支持。
+@@ b015
+在本章之后的几乎每一章，都会新增一个由 `initVulkan` 调用的函数，以及一个或多个新的 Vulkan 对象加入私有类成员，它们需要在结尾的 `cleanup` 中释放。
+@@ b016
+资源管理
+@@ b017
+正如用 `malloc` 分配的每一块内存都需要调用 `free` 来释放一样，我们创建的每一个 Vulkan 对象，在不再需要时都需要显式销毁。在 C++ 中，可以使用 [RAII](https://en.wikipedia.org/wiki/Resource_Acquisition_Is_Initialization)（资源获取即初始化）或 `<memory>` 头文件提供的智能指针（smart pointer）来实现自动资源管理。本教程试图让 Vulkan 更容易上手，并展示现代的 Vulkan 编程方式。本教程不仅会使用 RAII，还会尽力展示最新的方法和扩展，希望能让使用 Vulkan 成为一种乐趣。我们虽然喜欢和底层图形 API 打交道，但不应把学习它们的门槛抬得太高。在合适的地方，我们会讨论释放资源时需要考虑的资源管理问题。不过在本教程中，我们将展示：仅靠一个基础的析构函数来善后，我们也能走得很远。
+@@ b018
+Vulkan 对象要么用 `vkCreateXXX` 这类函数直接创建，要么用 `vkAllocateXXX` 这类函数通过另一个对象来分配。在确认某个对象不再被任何地方使用之后，你需要用与之对应的 `vkDestroyXXX` 和 `vkFreeXXX` 来销毁或释放它。这些函数的参数通常随对象类型的不同而不同，但有一个参数是它们共有的：`pAllocator`。这是一个可选参数，允许你为自定义内存分配器指定回调。在本教程中，我们会忽略这个参数，总是传 `nullptr` 作为实参。
+@@ b019
+使用 Vulkan_hpp 的 RAII 模块，我们可以依靠库来处理 `vkCreateXXX`、`vkAllocateXXX`、`vkDestroyXXX` 和 `vkFreeXXX`，于是像下面这样一段代码：
+@@ b021
+可以直接替换成这样：
+@@ b023
+集成 GLFW
+@@ b024
+如果你想用 Vulkan 做离屏渲染（off-screen rendering），不创建窗口也完全没问题，但能真正显示出点什么还是要刺激得多！首先，让我们添加 GLFW。注意：我们会继续使用 GLFW_INCLUDE_VULKAN，因为 GLFW 的设计用途就是获取 Vulkan 表面（surface），但它直接使用的是 C 语言版本的表面。除了这项任务之外，我们也可以使用 GLFW_INCLUDE_NONE，或者不做这项指定，其余一切都能正常工作。
+@@ b026
+这样一来，GLFW 会包含它自己的定义，并随之自动加载 Vulkan 的 C 头文件。添加一个 `initWindow` 函数，并在 `run` 函数里、其他调用之前加上对它的调用。我们将用这个函数来初始化 GLFW 并创建窗口。
+@@ b028
+在打开窗口之前，必须先用 `glfwInit()` 初始化 GLFW 库；等我们用完之后，还要用 `glfwTerminate()` 将其关闭。我们不手动调用这两个函数，而是让一个小小的守卫对象（guard object）来掌管这条生命周期，这样无论程序以何种方式退出，GLFW 都一定会被关闭。从这一章起，每一章都使用同一个守卫，所以它被放进了自己的头文件 [`glfw_guard.h`](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) 中，与各章的源码放在一起：
+@@ b030
+在 GLFW 本身之后紧接着包含它。这个头文件同样包含了 GLFW，所以如果先包含它，就会在 `GLFW_INCLUDE_VULKAN` 定义之前把 GLFW 引入进来：
+@@ b032
+然后把这个守卫添加为类的**第一个**私有成员：
+@@ b034
+因为它是一个成员，所以它的构造函数会在 `run` 被调用之前执行，等到 `initWindow` 运行时，GLFW 已经准备就绪。它还给了我们一个检查结果的地方：如果库无法初始化，`glfwInit` 会返回 false。至于它为什么必须声明为**第一个**成员，等我们讲到 `cleanup` 时再回过头来看。
+@@ b035
+由于 GLFW 最初是为创建 OpenGL 上下文（context）而设计的，我们需要用一条窗口提示（window hint）告诉它不要创建 OpenGL 上下文：
+@@ b037
+处理窗口大小改变需要特别的注意，这一点我们稍后再研究，现在先用另一个窗口提示调用将其禁用：
+@@ b039
+现在剩下的就是创建真正的窗口了。添加一个 `GLFWwindow* window;` 私有类成员来存储对它的引用：
+@@ b041
+并用下面的代码初始化窗口：
+@@ b043
+前三个参数指定窗口的宽度、高度和标题。第四个参数让你可以选择指定在哪个显示器上打开窗口，最后一个参数只与 OpenGL 有关。
+@@ b044
+用常量代替硬编码的宽度和高度数字是个好主意，因为今后我们还会多次用到这两个值。我在 `HelloTriangleApplication` 类定义的上方添加了下面几行：
+@@ b046
+并把创建窗口的调用替换为
+@@ b048
+现在，你的 `initWindow` 函数应该看起来像这样：
+@@ b050
+为了让应用程序一直运行，直到发生错误或者窗口被关闭，我们需要在 `mainLoop` 函数中加入一个事件循环（event loop），如下所示：
+@@ b052
+这段代码应该相当一目了然：它不断循环、检查事件（比如按下 X 按钮），直到用户关闭窗口。稍后我们也会在这个循环里调用一个函数来渲染单独的一帧。
+@@ b053
+窗口关闭之后，我们需要释放它，并再次关闭 GLFW。这其实已经自动完成了：`glfwGuard` 是一个成员，所以应用程序对象被销毁时，它的析构函数会运行；而 `glfwTerminate` 也会销毁所有仍然打开的窗口。这就是我们不需要单独调用 `glfwDestroyWindow` 的原因。
+@@ b054
+重要的是这一切**何时**发生，而这正是声明顺序发挥作用的地方。从下一章开始，这个类将持有 Vulkan 对象，而这些对象在被销毁的过程中仍然要与窗口系统打交道。成员按声明的相反顺序销毁，因此把守卫声明为**第一个**，就意味着它**最后**被销毁——在我们随后添加的所有 Vulkan 对象之后。
+@@ b055
+如果改成在 `cleanup` 里关闭 GLFW，恰恰会破坏这一点。`run` 在任何成员被销毁之前就调用了 `cleanup`，这样与窗口系统的连接就会在交换链（swap chain）还指向它的时候消失，程序退出时就会崩溃。所以目前 `cleanup` 保持为空：
+@@ b057
+注意，在本教程中，这是我们最后一次需要操心 GLFW 的关闭。因为守卫是最先声明的，所以无论后面的章节添加多少 Vulkan 对象，这个机制都一直有效。
+@@ b058
+现在运行程序，你应该会看到一个标题为 `Vulkan` 的窗口出现，直到你关闭窗口、应用程序终止为止。
+@@ b059
+在 Wayland 上，合成器（compositor）要等到窗口的第一个缓冲区被呈现之后，才会真正映射（显示）这个窗口。由于我们还没有创建交换链，也什么都没有画，所以在 Wayland 下运行时，此时没有窗口出现不要感到意外——这是预期行为，等教程后面讲到呈现图像时，窗口就会出现。这是 Wayland 特有的行为；X11 会立即显示窗口，如上文所述。
+@@ b060
+现在，Vulkan 应用程序的骨架已经有了，让我们[创建第一个 Vulkan 对象](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/01_Instance.html)吧！
+@@ b061
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/00_base_code.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

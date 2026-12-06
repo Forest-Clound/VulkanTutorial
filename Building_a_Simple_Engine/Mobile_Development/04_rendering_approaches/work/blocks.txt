@@ -1,0 +1,105 @@
+b001 h1       L10    | Mobile Development: Rendering Approaches
+b002 h2       L12    | Rendering Approaches for Mobile GPUs
+b003 p        L14    | Mobile GPUs typically use different rendering architectures compared to desktop GPUs. Understanding these differences is crucial for optimizing your Vulkan application for mobile platforms. In this section, we’ll explore the two main rendering approaches: Tile-Based Rendering (TBR) and Immediate Mode Rendering (IMR).
+b004 h3       L16    | Tile-Based Rendering (TBR)
+b005 p        L18    | Most modern mobile GPUs use a tile-based rendering architecture, also known as Tile-Based Deferred Rendering (TBDR) in some implementations.
+b006 h4       L20    | How TBR Works
+b007 li       L22    | **Tiling Phase**: The screen is divided into small tiles (typically 16x16 or 32x32 pixels).
+b008 li       L23    | **Binning Phase**: The GPU determines which primitives (triangles) affect each tile.
+b009 li       L24    | **Rendering Phase**: For each tile:
+b010 li       L25    | Load the primitives affecting that tile into on-chip memory.
+b011 li       L26    | Render the primitives to the tile.
+b012 li       L27    | Write the completed tile back to main memory.
+b013 h4       L29    | Advantages of TBR
+b014 li       L31    | **Reduced Memory Bandwidth**: Since rendering happens in on-chip memory, there’s less traffic to main memory.
+b015 li       L32    | **Power Efficiency**: Lower memory bandwidth means lower power consumption, which is crucial for battery-powered devices.
+b016 li       L33    | **Hidden Surface Removal**: Many TBR GPUs perform early depth testing during the binning phase, reducing overdraw.
+b017 h4       L35    | Optimizing for TBR
+b018 p        L37    | To get the best performance from TBR GPUs, consider these optimizations:
+b019 li       L39    | **Transient Attachments**: Use transient attachments for render targets that are only used within a render pass:
+b020 code cpp      L42    (23 lines, kept as is)
+b021 li       L67    | **Render Pass Structure**: Design your render passes to take advantage of tile-based rendering:
+b022 li       L68    | Use subpasses to keep rendering operations within the tile memory.
+b023 li       L69    | Use the right load/store operations to minimize memory traffic.
+b024 code cpp      L72    (27 lines, kept as is)
+b025 h4       L101   | Best Practices for TBR
+b026 li       L103   | **Avoid External Framebuffer Reads**: Avoid reading from images that require the tile to be flushed to external memory and reloaded; this is expensive on TBR.
+b027 li       L104   | Local, same-pixel reads from on-chip/tile memory are fine and encouraged on tile-based GPUs.
+b028 li       L105   | In Vulkan, use input attachments within subpasses or the `VK_KHR_dynamic_rendering_local_read` capability to perform tile-local reads without leaving tile memory. This is often referred to as pixel-local storage (PLS) on tile-based architectures.
+b029 li       L106   | **Optimize for Tile Size**: Consider the tile size when designing your rendering algorithm. For example, if you know the tile size is 16x16, you might organize your data or algorithms to work efficiently with that size.
+b030 h5       L108   | Attachment Load/Store Operations on Tilers
+b031 p        L110   | On tile-based GPUs, correctly using loadOp and storeOp is one of the highest-impact optimizations:
+b032 li       L112   | Clear attachments with loadOp = CLEAR and initialLayout = UNDEFINED when you don’t need previous contents. This avoids an external memory read for the tile.
+b033 li       L113   | Use storeOp = DONT_CARE for attachments whose results are not needed after the render pass (e.g., transient depth or intermediate color targets). This can prevent flushing the tile back to main memory.
+b034 li       L114   | For the swapchain image (or any image you will sample/transfer from later), use storeOp = STORE and set finalLayout appropriately (e.g., PRESENT_SRC_KHR for the swapchain).
+b035 li       L115   | For MSAA, resolve within the same render pass so the hardware can resolve from tile memory and only store the resolved image to external memory.
+b036 code cpp      L118   (21 lines, kept as is)
+b037 p*       L142   | If you use dynamic rendering, the same rules apply via vk::RenderingAttachmentInfo loadOp/storeOp fields. See Vulkan Guide for background: Render Passes and Subpasses, Tile-based GPUs.
+b038 h5       L145   | Pipelining on Tilers: Subpass Dependencies and BY_REGION
+b039 p        L147   | Tile-based GPUs benefit from fine-grained synchronization that keeps work and data on-chip:
+b040 li       L149   | Prefer subpasses with input attachments to keep producer/consumer within the same render pass, enabling tile-local reads.
+b041 li       L150   | Use vk::DependencyFlagBits::eByRegion to scope hazards to the pixel regions actually written/read, avoiding unnecessary tile flushes.
+b042 li       L151   | Avoid over-broad barriers (e.g., ALL_COMMANDS, MEMORY_READ/WRITE) that serialize the pipeline and may force external memory traffic. Use precise stage/access masks.
+b043 p        L153   | Example: dependency from a color-writing subpass to a subpass that reads that color as an input attachment.
+b044 code cpp      L156   (8 lines, kept as is)
+b045 p        L166   | Example: external dependency to the first subpass of a render pass, allowing pipelining with prior pass while limiting scope by region.
+b046 code cpp      L169   (8 lines, kept as is)
+b047 p*       L180   | With Synchronization2 (vkCmdPipelineBarrier2 and friends) avoid ALL_COMMANDS and prefer the minimal set of stages/access that capture your hazard. Use render pass/subpass structure when possible—it’s the most tiler-friendly way to express pipelining.
+b048 p        L183   | For further guidance, see the [Vulkan Guide](https://docs.vulkan.org/guide/latest/) topics on Tile-based GPUs, Render Passes, and Synchronization.
+b049 h5       L185   | Memory Management
+b050 p        L187   | To improve the efficiency of memory allocation in TBR architectures:
+b051 li       L189   | **Select Optimal Memory Types**: Choose the best matching memory type (with the appropriate VkMemoryPropertyFlags) when using vkAllocateMemory.
+b052 li       L190   | **Batch Allocations**: For each type of resource (e.g., index buffer, vertex buffer, and uniform buffer), allocate large chunks of memory with a specific size in one go when possible.
+b053 li       L191   | **Reuse Memory Resources**: Let multiple passes take turns using the allocated memory through time slicing.
+b054 li       L192   | **Use Cached Memory When Appropriate**: Consider using VK_MEMORY_PROPERTY_HOST_CACHED_BIT and manually flushing memory when it may be accessed by the CPU. This is often more efficient than VK_MEMORY_PROPERTY_HOST_COHERENT_BIT because the driver can refresh a large block of memory at once.
+b055 li       L193   | **Minimize Allocation Calls**: Avoid frequent calls to vkAllocateMemory. The number of memory allocations is limited by maxMemoryAllocationCount.
+b056 h5       L195   | Shader Optimizations
+b057 p        L197   | Optimizing shaders for TBR architectures can significantly improve performance:
+b058 li       L199   | **Vectorized Memory Access**: Access memory in a vectorized manner to reduce access cycles and bandwidth. For example:
+b059 code glsl     L202   (33 lines, kept as is)
+b060 li       L237   | **Optimize Uniform Buffers**: Consider using push constants or macro constants instead of uniform buffers for small data. Avoid dynamic indexing when possible.
+b061 li       L238   | **Minimize Branching**: Reduce complex branch structures, branch nesting, and loop structures as they can harm parallelism.
+b062 li       L239   | **Use Half-Precision**: When appropriate, use half-precision floats to reduce bandwidth and power consumption. In SPIR-V, use relaxed-precision decoration on variables or results.
+b063 h5       L241   | Depth Testing Optimizations
+b064 p        L243   | Proper depth testing is crucial for TBR performance:
+b065 li       L245   | **Enable Depth Testing and Writing**: This allows the GPU to cull hidden primitives and reduce overdraw.
+b066 li       L246   | **Avoid Operations That Disable Early-Z**: The following operations can prevent effective early depth testing:
+b067 li       L247   | Using the discard instruction in fragment shaders
+b068 li       L248   | Writing to gl_FragDepth (GLSL) SV_Depth (slang) explicitly
+b069 li       L249   | Using storage images or storage buffers
+b070 li       L250   | Using gl_SampleMask (GLSL explicit way to turn on/off specific pixels)
+b071 li       L251   | Enabling both depth bounds and depth write
+b072 li       L252   | Enabling both blending and depth write
+b073 li       L253   | **Consistent Compare Operations**: When using compareOp, try to keep the values consistent for each draw in the render pass.
+b074 li       L254   | **Clear Attachments Properly**: Attachments should be cleared at the beginning of the render pass, or when no valid compareOp value is assigned to previous draw calls.
+b075 h3       L256   | Immediate Mode Rendering (IMR)
+b076 p        L258   | Traditional desktop GPUs and some older mobile GPUs use an immediate mode rendering architecture.
+b077 h4       L260   | How IMR Works
+b078 li       L262   | **Vertex Processing**: Process vertices and assemble primitives.
+b079 li       L263   | **Rasterization**: Convert primitives to fragments.
+b080 li       L264   | **Fragment Processing**: Process each fragment and write the result directly to the framebuffer in main memory.
+b081 h4       L266   | Advantages of IMR
+b082 li       L268   | **Simplicity**: The rendering model is more straightforward and matches the traditional graphics pipeline.
+b083 li       L269   | **Flexibility**: Some algorithms that require reading from the framebuffer are easier to implement.
+b084 h4       L271   | Optimizing for IMR
+b085 p        L273   | If your target device uses IMR, consider these optimizations:
+b086 li       L275   | **Front-to-Back Rendering**: Render opaque objects from front to back to minimize overdraw.
+b087 li       L276   | **Early-Z**: Use depth testing to reject fragments early in the pipeline.
+b088 li       L277   | **Occlusion Culling**: Implement occlusion culling to avoid rendering objects that won’t be visible.
+b089 h3       L279   | Detecting Rendering Architecture
+b090 p        L281   | Vulkan doesn’t provide a direct way to determine if a GPU uses TBR or IMR. However, you can make educated guesses based on the device vendor and model:
+b091 code cpp      L284   (27 lines, kept as is)
+b092 h3       L313   | Adapting to Both Architectures
+b093 p        L315   | The best approach is to design your engine to work well on both TBR and IMR architectures:
+b094 li       L317   | **Detect the Architecture**: Use heuristics to detect the likely architecture.
+b095 li       L318   | **Conditional Optimizations**: Apply different optimizations based on the detected architecture:
+b096 code cpp      L321   (15 lines, kept as is)
+b097 li       L338   | **Fallback Strategy**: If you can’t determine the architecture, optimize for TBR, as those optimizations generally don’t harm IMR performance significantly.
+b098 h3       L340   | Best Practices for Both Architectures
+b099 p        L342   | Regardless of the rendering architecture, these practices will help optimize performance:
+b100 li       L344   | **Minimize State Changes**: Group draw calls by material to reduce state changes.
+b101 li       L345   | **Batch Similar Objects**: Use instancing or batching to reduce draw call overhead.
+b102 li       L346   | **Use Appropriate Synchronization**: Use the minimum synchronization required to ensure correct rendering.
+b103 li       L347   | **Profile on Target Devices**: Always test your optimizations on actual target devices.
+b104 p        L349   | In the next section, we’ll explore Vulkan extensions that can help you optimize performance on mobile devices, particularly those that leverage the tile-based architecture.
+b105 p        L351   | [Previous: Performance Optimizations](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/03_performance_optimizations.html) \| [Next: Vulkan Extensions for Mobile](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/05_vulkan_extensions.html)

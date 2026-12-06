@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_enabling_vrs_in_the_backend">Enabling VRS in the Backend</a></li><li data-level="1"><a href="#_dynamic_gaze_driven_vrs">Dynamic Gaze-Driven VRS</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Integrating <strong>Variable Rate Shading (VRS)</strong> into our <code>simple_game_engine</code> allows us to unlock a massive performance boost by being smarter about how we process fragments in <code>renderer_resources.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enabling_vrs_in_the_backend"><a class="anchor" href="#_enabling_vrs_in_the_backend"></a>Enabling VRS in the Backend</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_core.cpp</code>, we must enable the VRS features during device creation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createLogicalDevice</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enableValidationLayers)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    vk::PhysicalDeviceVulkan13Features vulkan13Features;
+    vulkan13Features.dynamicRendering = vk::True;
+
+    <span class="hljs-comment">// NEW: Enable Fragment Shading Rate (VRS)</span>
+    vk::PhysicalDeviceFragmentShadingRateFeaturesKHR vrsFeatures;
+    vrsFeatures.attachmentFragmentShadingRate = vk::True;
+    vrsFeatures.pipelineFragmentShadingRate = vk::True;
+
+    vulkan13Features.pNext = &amp;vrsFeatures;
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_dynamic_gaze_driven_vrs"><a class="anchor" href="#_dynamic_gaze_driven_vrs"></a>Dynamic Gaze-Driven VRS</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we update our <code>Render</code> loop to bind a shading rate image that highlights the user’s current gaze.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// Query current gaze from OpenXR (Eye Tracking)</span>
+        glm::vec2 gazeNDC = xrContext.getGazeNDC();
+
+        <span class="hljs-comment">// Update the shading rate image (a low-res 8-bit image)</span>
+        <span class="hljs-comment">// High density (1x1) at gazeNDC, low density (4x4) at periphery</span>
+        updateShadingRateImage(gazeNDC);
+
+        <span class="hljs-comment">// Bind the shading rate attachment to our dynamic rendering info</span>
+        vk::RenderingFragmentShadingRateAttachmentInfoKHR vrsAttachment{
+            .imageView = *vrsImageView,
+            .imageLayout = vk::ImageLayout::eFragmentShadingRateAttachmentOptimalKHR,
+            .shadingRateAttachmentTexelSize = vk::Extent2D(<span class="hljs-number">16</span>, <span class="hljs-number">16</span>)
+        };
+
+        passInfo.pNext = &amp;vrsAttachment;
+    }
+
+    commandBuffer.beginRendering(passInfo);
+    <span class="hljs-comment">// ...</span>
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::updateShadingRateImage</span><span class="hljs-params">(glm::vec2 gazeNDC)</span> </span>{
+    <span class="hljs-comment">// 1. Map NDC (-1 to 1) to our shading rate image texels</span>
+    <span class="hljs-comment">// The image is low-res (e.g., 1/16th of the main display)</span>
+    <span class="hljs-keyword">uint32_t</span> gazeX = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;((gazeNDC.x * <span class="hljs-number">0.5f</span> + <span class="hljs-number">0.5f</span>) * vrsWidth);
+    <span class="hljs-keyword">uint32_t</span> gazeY = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;((gazeNDC.y * <span class="hljs-number">0.5f</span> + <span class="hljs-number">0.5f</span>) * vrsHeight);
+
+    <span class="hljs-comment">// 2. Fill the image: 1x1 (full rate) at gaze, 4x4 (low rate) at periphery</span>
+    <span class="hljs-comment">// We use a simple distance-based falloff</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> y = <span class="hljs-number">0</span>; y &lt; vrsHeight; ++y) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> x = <span class="hljs-number">0</span>; x &lt; vrsWidth; ++x) {
+            <span class="hljs-keyword">float</span> dist = glm::distance(glm::vec2(x, y), glm::vec2(gazeX, gazeY));
+            vrsData[y * vrsWidth + x] = (dist &lt; foveaRadius) ? <span class="hljs-number">0x0</span> : <span class="hljs-number">0x4</span>; <span class="hljs-comment">// 0x0=1x1, 0x4=4x4</span>
+        }
+    }
+    <span class="hljs-comment">// 3. Upload to GPU</span>
+    vrsBuffer.upload(vrsData);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By integrating eye-tracking data directly into our Vulkan 1.3 rendering pass, we enable <strong>Dynamic Foveated Rendering (DFR)</strong>. This allows the engine to save up to 60% of fragment processing costs in complex PBR scenes by only rendering the tiny area the user is actually looking at in full detail. Because our engine uses dynamic rendering, adding the <code>vrsAttachment</code> to our <code>passInfo</code> is a simple <code>pNext</code> extension away.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_gaze_driven_logic.html" class="xref page">Previous</a> | <a href="../11_Canted_Displays/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

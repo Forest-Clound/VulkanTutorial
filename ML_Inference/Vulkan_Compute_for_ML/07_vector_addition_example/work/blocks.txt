@@ -1,0 +1,102 @@
+b001 h1       L10    | Vector Addition Example
+b002 h2       L12    | Introduction
+b003 p        L14    | We’ve covered a lot of theory: compute pipelines, operations, data management, and synchronization. Now it’s time to put it all together with a complete, working example that you can compile, run, and understand from start to finish.
+b004 p        L16    | Vector addition might seem trivial—it’s just adding corresponding elements from two arrays. But this simplicity is exactly why it’s the perfect first example. It demonstrates the entire Vulkan compute pipeline without the complexity of actual ML operations obscuring the fundamentals. Once you understand this pattern, scaling to convolutions, matrix multiplications, and full neural networks is straightforward.
+b005 p        L18    | This chapter walks through a complete vector addition implementation: Vulkan initialization, buffer allocation, shader creation, command buffer recording, execution, and result verification. By the end, you’ll have a working template you can adapt for any ML operation.
+b006 h2       L20    | The Problem
+b007 p        L22    | We want to compute: `C[i] = A[i] + B[i]` for all elements in vectors A and B.
+b008 p        L24    | For example:
+b009 li       L26    | A = \[1.0, 2.0, 3.0, 4.0\]
+b010 li       L27    | B = \[5.0, 6.0, 7.0, 8.0\]
+b011 li       L28    | C = \[6.0, 8.0, 10.0, 12.0\]
+b012 p        L30    | This is embarrassingly parallel—each output element is independent. Element C\[0\] doesn’t depend on C\[1\], so we can compute all elements simultaneously on the GPU.
+b013 h2       L32    | The Compute Shader
+b014 p        L34    | Let’s start with the shader, since it’s the heart of the computation:
+b015 code slang    L37    (27 lines, kept as is)
+b016 p        L66    | Let’s break this down:
+b017 p        L68    | **Work Group Size**: `local_size_x = 256` means each work group has 256 threads. This is a good default for most GPUs—large enough to utilize the hardware well, small enough to not exhaust resources.
+b018 p        L70    | **Descriptor Bindings**: Three storage buffers—two inputs (readonly) and one output (writeonly). The readonly/writeonly qualifiers help the compiler optimize.
+b019 p        L72    | **Push Constants**: We pass the element count as a push constant. This is more efficient than a uniform buffer for small amounts of data.
+b020 p        L74    | **Bounds Checking**: `if (index < pc.elementCount)` ensures we don’t write past the end of the buffer when the element count isn’t a multiple of 256.
+b021 p        L76    | **Global Invocation ID**: `gl_GlobalInvocationID.x` gives each thread a unique index. Thread 0 processes element 0, thread 1 processes element 1, and so on.
+b022 h2       L78    | The C++ Implementation
+b023 p        L80    | Now let’s implement the host-side code. We’ll break it into logical sections.
+b024 h3       L82    | Setup: Vulkan Initialization
+b025 p        L84    | First, we need basic Vulkan setup. This is standard Vulkan initialization—nothing ML-specific yet.
+b026 code cpp      L87    (45 lines, kept as is)
+b027 h3       L134   | Creating the Descriptor Set Layout
+b028 p        L136   | The descriptor set layout describes what resources the shader expects:
+b029 code cpp      L139   (32 lines, kept as is)
+b030 h3       L173   | Creating the Pipeline
+b031 p        L175   | The compute pipeline combines the shader with the descriptor set layout:
+b032 code cpp      L178   (43 lines, kept as is)
+b033 h3       L223   | Creating Buffers
+b034 p        L225   | We need three buffers: two for input, one for output.
+b035 code cpp      L228   (45 lines, kept as is)
+b036 h3       L275   | Filling Input Buffers
+b037 p        L277   | We need to upload data to the GPU. We’ll use a staging buffer for this:
+b038 code cpp      L280   (61 lines, kept as is)
+b039 h3       L343   | Recording the Command Buffer
+b040 p        L345   | Now we record the actual compute work:
+b041 code cpp      L348   (33 lines, kept as is)
+b042 h3       L383   | Executing the Compute Shader
+b043 p        L385   | Submit the command buffer and wait for completion:
+b044 code cpp      L388   (14 lines, kept as is)
+b045 h3       L404   | Verifying Results
+b046 p        L406   | Finally, read back the results and verify correctness:
+b047 code cpp      L409   (39 lines, kept as is)
+b048 h2       L450   | Running the Example
+b049 p        L452   | The main function ties everything together:
+b050 code cpp      L455   (12 lines, kept as is)
+b051 h2       L469   | Understanding the Flow
+b052 p        L471   | Let’s trace through what happens when you run this program:
+b053 p        L473   | **Initialization Phase**:
+b054 li       L475   | Create Vulkan instance and device
+b055 li       L476   | Create command pool for allocating command buffers
+b056 li       L477   | Create descriptor set layout describing shader resources
+b057 li       L478   | Load and compile shader, create compute pipeline
+b058 li       L479   | Allocate three buffers on GPU (A, B, C)
+b059 li       L480   | Create descriptor set binding buffers to shader bindings
+b060 li       L481   | Record command buffer with compute dispatch
+b061 p        L483   | **Execution Phase**:
+b062 li       L485   | Upload input data (A and B) to GPU via staging buffer
+b063 li       L486   | Submit command buffer to compute queue
+b064 li       L487   | GPU executes shader: 4096 work groups × 256 threads = 1,048,576 threads
+b065 li       L488   | Each thread computes one element: C\[i\] = A\[i\] + B\[i\]
+b066 li       L489   | Wait for GPU to finish
+b067 li       L490   | Copy results back to CPU via staging buffer
+b068 li       L491   | Verify results match expected values
+b069 p        L493   | **Cleanup Phase**:
+b070 li       L495   | Destroy all Vulkan objects
+b071 li       L496   | Free all memory
+b072 h2       L498   | Key Takeaways
+b073 p        L500   | This example demonstrates several important patterns:
+b074 p        L502   | **Staging Buffers**: GPU memory (DEVICE_LOCAL) is fast but not directly accessible from CPU. We use staging buffers (HOST_VISIBLE) to transfer data between CPU and GPU.
+b075 p        L504   | **Work Group Calculation**: With 1M elements and 256 threads per work group, we need 4096 work groups. The formula `(elementCount + workGroupSize - 1) / workGroupSize` handles non-multiples correctly.
+b076 p        L506   | **Bounds Checking**: The shader checks `if (index < elementCount)` to handle cases where the total thread count exceeds the element count.
+b077 p        L508   | **Synchronization**: We use `vkQueueWaitIdle()` for simplicity. In production, you’d use fences or semaphores for more efficient synchronization.
+b078 p        L510   | **Memory Management**: We allocate separate memory for each buffer. In production, you’d use a memory allocator to sub-allocate from larger blocks.
+b079 h2       L512   | Extending to ML Operations
+b080 p        L514   | This pattern scales to any ML operation:
+b081 p        L516   | **Element-wise operations** (ReLU, sigmoid): Same structure, just change the shader computation.
+b082 p        L518   | **Matrix operations**: Add more dimensions to the dispatch (workGroupsX, workGroupsY), adjust shader to compute matrix indices.
+b083 p        L520   | **Convolutions**: More complex shader logic, but same overall structure—bind inputs/weights/outputs, dispatch work groups, synchronize.
+b084 p        L522   | The fundamentals remain constant: create buffers, bind them to shaders, dispatch compute work, synchronize, read results. Everything we’ve learned in this chapter applies to implementing full neural network inference.
+b085 h2       L524   | Common Pitfalls
+b086 p        L526   | **Forgetting Bounds Checking**: Always check `if (index < elementCount)` in shaders. Without this, threads beyond the data range write to invalid memory.
+b087 p        L528   | **Incorrect Work Group Count**: Using `elementCount / 256` instead of `(elementCount + 255) / 256` fails when elementCount isn’t a multiple of 256.
+b088 p        L530   | **Missing Synchronization**: Forgetting to wait for compute to complete before reading results leads to reading incomplete or garbage data.
+b089 p        L532   | **Wrong Memory Properties**: Using DEVICE_LOCAL memory for staging buffers (can’t map from CPU) or HOST_VISIBLE memory for compute buffers (slower GPU access).
+b090 p        L534   | **Descriptor Set Mismatches**: Binding buffers to wrong descriptor bindings causes shaders to read/write wrong data.
+b091 h2       L536   | Performance Considerations
+b092 p        L538   | This example prioritizes clarity over performance. For production:
+b093 p        L540   | **Persistent Buffers**: Reuse buffers across multiple inferences instead of allocating/deallocating each time.
+b094 p        L542   | **Async Transfers**: Use a separate transfer queue to overlap data uploads with compute.
+b095 p        L544   | **Memory Pooling**: Sub-allocate from large memory blocks instead of individual allocations per buffer.
+b096 p        L546   | **Pipeline Caching**: Cache compiled pipelines to disk to avoid recompilation.
+b097 p        L548   | **Batch Processing**: Process multiple inputs together to amortize overhead.
+b098 h2       L550   | Summary
+b099 p        L552   | This vector addition example demonstrates the complete Vulkan compute pipeline for ML operations. We created buffers, loaded a shader, recorded commands, executed on GPU, and verified results. The pattern is simple but powerful—it’s the foundation for implementing any ML operation.
+b100 p        L554   | The key insight: ML inference is just dispatching compute shaders with proper data management and synchronization. Vector addition uses this pattern. Matrix multiplication uses this pattern. Convolutions use this pattern. Full neural networks are just many of these patterns chained together.
+b101 p        L556   | With this working example as a template, you’re ready to implement more complex ML operations. The fundamentals remain the same—only the shader logic and buffer layouts change.
+b102 p        L558   | [Previous: Synchronization](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/06_synchronization.html) \| [Next: Models and Data](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/05_model_formats_as_input.html)

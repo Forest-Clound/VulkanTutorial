@@ -1,0 +1,109 @@
+# 03_Drawing_a_triangle/04_Swap_chain_recreation 译文 1/1（b001–b049）
+
+@@ b001
+交换链重建
+
+@@ b002
+简介
+
+@@ b003
+我们现在的应用程序已经能成功地画出一个三角形了，但还有一些情况它尚未正确处理。窗口表面可能会发生变化，使得交换链不再与它兼容。造成这种情况的原因之一是窗口大小发生改变。我们必须捕获这些事件并重建交换链。
+
+@@ b004
+重建交换链
+
+@@ b005
+新建一个 `recreateSwapChain` 函数，它会调用 `createSwapChain`，以及所有为依赖于交换链或窗口大小的对象准备的创建函数。
+
+@@ b007
+我们首先调用 `vk::raii::Device::waitIdle`，因为和上一章一样，我们不应该去动可能还在使用中的资源。显然，交换链本身必须重建。图像视图也需要重建，因为它们直接基于交换链图像。
+
+@@ b008
+为了确保这些对象的旧版本在重建之前被清理掉，我们应该把一部分清理代码挪到一个单独的函数里，以便从 `recreateSwapChain` 函数中调用。就把它叫作 `cleanupSwapChain`：
+
+@@ b010
+我们把所有会在刷新交换链时随之重建的对象的清理代码，从 `cleanup` 挪到 `cleanupSwapChain`：
+
+@@ b012
+GLFW 仍然由 `glfwGuard` 来销毁，而 `glfwGuard` 会在所有 Vulkan 成员之后被销毁，所以 `cleanup` 在这里不能终止 GLFW。
+
+@@ b013
+注意，在 `chooseSwapExtent` 里我们已经会查询新的窗口分辨率，来确保交换链图像具有（新的）正确尺寸，所以不需要修改 `chooseSwapExtent`（还记得吗，创建交换链时我们就已经必须用 `glfwGetFramebufferSize` 来获取以像素为单位的表面分辨率了）。
+
+@@ b014
+重建交换链需要的就这么多！不过，这种方法的缺点是，在创建新交换链之前我们必须停止所有渲染。其实，当旧交换链的图像上还有在途的绘制命令时，也可以创建新交换链：你需要把旧的交换链传给 `vk::SwapchainCreateInfoKHR` 结构体的 `oldSwapchain` 字段，并在用完旧交换链后立即销毁它。
+
+@@ b015
+次优或过期的交换链
+
+@@ b016
+现在我们只需要弄清楚什么时候需要重建交换链，并调用新的 `recreateSwapChain` 函数。幸运的是，在呈现时，Vulkan 通常会直接告诉我们交换链已经不再适用。`vk::raii::SwapchainKHR::acquireNextImage` 和 `vk::raii::Queue::presentKHR` 函数可以返回以下几个特殊值来表明这一点。
+
+@@ b017
+`vk::Result::eErrorOutOfDateKHR`：交换链已变得与表面不兼容，不能再用于渲染。通常发生在窗口大小改变之后。注意，“vk::Result::eErrorOutOfDateKHR”实际上是一个错误代码，默认情况下会触发异常。定义了“VULKAN_HPP_HANDLE_ERROR_OUT_OF_DATE_AS_SUCCESS”之后，它会被当作成功代码，因此可以由“vk::raii::SwapchainKHR::acquireNextImage”和“vk::raii::Queue::presentKHR”返回。
+
+@@ b018
+`vk::Result::eSuboptimalKHR`：交换链仍然可以用来向表面成功呈现，但表面的属性不再完全匹配。
+
+@@ b020
+如果在尝试获取图像时发现交换链已过期，那么就无法再向它呈现了。因此，我们应该立即重建交换链，并在下一次 `drawFrame` 调用时重试。
+
+@@ b021
+如果交换链只是次优的，你也可以决定这么做，但那种情况下我选择了继续进行，因为我们已经获取到了一幅图像。`vk::Result::eSuccess` 和 `vk::Result::eSuboptimalKHR` 都被视为“成功”的返回代码。
+
+@@ b022
+`vk::raii::Queue::presentKHR` 函数返回相同的值，含义也相同。在这种情况下，如果交换链是次优的，我们也会重建它，因为我们想要尽可能最好的结果。
+
+@@ b024
+修复死锁
+
+@@ b025
+回想一下[上一章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html)的内容，`drawFrame` 的开头会等待当前帧的栅栏，然后立即将它重置：
+
+@@ b027
+如果我们保持这个结构，并在 `drawFrame` 现在可以从上面的获取图像步骤提前返回的情况下运行代码，就有可能遇到死锁。调试代码会发现，应用程序在之后的某一帧执行到了 `vk::raii::Device::waitForFences`，却再也没有从那里继续往下走。这是因为当 `vk::raii::SwapchainKHR::acquireNextImage` 返回 `vk::Result::eErrorOutOfDateKHR` 时，我们会重建交换链然后从 `drawFrame` 返回——而当前帧的栅栏在上面就已经被重置了，那时我们还不知道自己是否真的会提交任何工作。由于我们立即返回，没有任何工作被提交执行，栅栏永远不会收到信号，于是下一次等待同一个栅栏对象时，`vk::raii::Device::waitForFences` 就会永远停在那里。
+
+@@ b028
+好在有一个简单的修复办法：把重置栅栏的时机推迟到我们确信会用它提交工作之后。这样，如果我们提前返回，栅栏仍处于有信号的状态，下次使用同一个栅栏对象时 `vk::raii::Device::waitForFences` 就不会死锁了。
+
+@@ b029
+`drawFrame` 的开头现在应该看起来像这样：
+
+@@ b031
+显式处理大小改变
+
+@@ b032
+虽然许多驱动程序和平台会在窗口大小改变后自动触发 `vk::Result::eErrorOutOfDateKHR`，但这并没有保证。所以我们要添加一些额外的代码来显式处理大小改变。首先，添加一个新的成员变量，用来标记发生过大小改变：
+
+@@ b034
+然后修改 `drawFrame` 函数，让它也检查这个标志：
+
+@@ b036
+这一步必须放在 `vk::raii::Queue::presentKHR` 之后，以确保信号量处于一致的状态，否则某个已发出信号的信号量可能永远不会被正确等待。在前面的章节里我们禁用了窗口大小调整；要启用它，需要把 `GLFW_RESIZABLE` 提示设置为 true。现在，为了真正检测到大小改变，我们可以用 GLFW 框架中的 `glfwSetFramebufferSizeCallback` 函数来设置一个回调：
+
+@@ b038
+我们之所以要创建一个 `static` 函数作为回调，是因为 GLFW 不知道如何用指向我们 `HelloTriangleApplication` 实例的正确 `this` 指针来正确调用成员函数。
+
+@@ b039
+不过，我们在回调里确实能拿到 `GLFWwindow` 的引用，而 GLFW 还有另一个函数，可以让你在其中存储一个任意指针：`glfwSetWindowUserPointer`：
+
+@@ b041
+现在可以在回调里用 `glfwGetWindowUserPointer` 取回这个值，从而正确地设置标志：
+
+@@ b043
+现在试着运行程序并改变窗口大小，看看帧缓冲区是否确实随窗口一起正确地改变了大小。
+
+@@ b044
+处理最小化
+
+@@ b045
+还有另一种交换链可能过期的情况，那就是一种特殊的窗口大小改变：窗口最小化。这种情况之所以特殊，是因为它会导致帧缓冲区大小为 `0`。在本教程中，我们会通过扩展 `recreateSwapChain` 函数来处理这种情况：暂停执行，直到窗口重新回到前台。
+
+@@ b047
+对 `glfwGetFramebufferSize` 的初始调用处理的是大小已经正确、`glfwWaitEvents` 无事可等的情况。`glfwWindowShouldClose` 检查处理的是窗口在仍然最小化时被关闭的情况——没有它，这个循环就会永远空转，等待一个再也不会变成非零的帧缓冲区大小。
+
+@@ b048
+恭喜，你已经完成了你的第一个行为良好的 Vulkan 程序！在[下一章](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/00_Vertex_input_description.html)里，我们将去掉顶点着色器中硬编码的顶点，真正用上顶点缓冲区。
+
+@@ b049
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/17_swap_chain_recreation.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.frag)

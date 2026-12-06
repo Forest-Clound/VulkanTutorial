@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wait-Before-Signal Submission: Decoupling Execution :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Wait-Before-Signal Submission: Decoupling Execution</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_paradigm_shift">The Paradigm Shift</a></li><li data-level="1"><a href="#_how_it_works">How It Works</a></li><li data-level="1"><a href="#_why_this_matters">Why This Matters</a></li><li data-level="1"><a href="#_simple_engine_non_blocking_submission">Simple Engine: Non-Blocking Submission</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_paradigm_shift"><a class="anchor" href="#_the_paradigm_shift"></a>The Paradigm Shift</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In legacy Vulkan, you generally had to submit work in the order it was intended to execute. If Command Buffer B depended on Command Buffer A, you either had to submit A first, or submit them both in the same <code>vkQueueSubmit</code> call with a binary semaphore connecting them.</p>
+</div>
+<div class="paragraph">
+<p>Timeline Semaphores introduce the <strong>Wait-Before-Signal</strong> submission pattern. This allows you to submit Command Buffer B to the GPU <strong>before</strong> Command Buffer A has even been recorded, let alone submitted. You simply tell Command Buffer B to wait for a specific value on a timeline semaphore. As long as Command Buffer A (or some other process) eventually signals that value, the GPU will correctly manage the dependency.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_it_works"><a class="anchor" href="#_how_it_works"></a>How It Works</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This pattern works because Vulkan separates the <strong>submission</strong> of work from the <strong>execution</strong> of work. When you call <code>queue.submit2</code>, the driver simply adds your commands to the queue’s internal buffer. The hardware’s command processor then monitors the specified timeline semaphores. It will not begin executing the commands until all the "wait" values have been reached.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Submit the "Waiter" first!</span>
+<span class="hljs-keyword">auto</span> waitInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *timelineSemaphore,
+    .value = <span class="hljs-number">10</span>,
+    .stageMask = vk::PipelineStageFlagBits2::eAllCommands
+};
+
+<span class="hljs-keyword">auto</span> submitWaiter = vk::SubmitInfo2{
+    .waitSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreInfos = &amp;waitInfo,
+    .commandBufferInfoCount = <span class="hljs-number">1</span>,
+    .pCommandBufferInfos = &amp;waitCommandBufferInfo
+};
+
+graphicsQueue.submit2(submitWaiter);
+
+<span class="hljs-comment">// ... Later, perhaps in a different thread or even a different frame ...</span>
+
+<span class="hljs-comment">// Submit the "Signaler"</span>
+<span class="hljs-keyword">auto</span> signalInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *timelineSemaphore,
+    .value = <span class="hljs-number">10</span>,
+    .stageMask = vk::PipelineStageFlagBits2::eAllCommands
+};
+
+<span class="hljs-keyword">auto</span> submitSignaler = vk::SubmitInfo2{
+    .signalSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pSignalSemaphoreInfos = &amp;signalInfo,
+    .commandBufferInfoCount = <span class="hljs-number">1</span>,
+    .pCommandBufferInfos = &amp;signalCommandBufferInfo
+};
+
+transferQueue.submit2(submitSignaler);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_this_matters"><a class="anchor" href="#_why_this_matters"></a>Why This Matters</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This decoupling is a game-changer for modern, multi-threaded engine architectures.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Reduced CPU Latency</strong>: Your main thread can submit all its work to the GPU as soon as the command buffers are recorded, without waiting for background threads (like an asset loader or a physics engine) to finish their work.</p>
+</li>
+<li>
+<p><strong>Asynchronous Overlap</strong>: It makes it much easier to implement overlapping passes. For example, your GPU can start its geometry pass while the CPU is still finishing the recording of the post-processing pass, as long as the post-processing pass waits for the geometry timeline value.</p>
+</li>
+<li>
+<p><strong>Simplified Architecture</strong>: You can build your submission logic around the "needs" of each pass, rather than worrying about the strict ordering of API calls.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Wait-before-signal is the final piece of the puzzle for a truly modern Vulkan renderer. By combining the precision of Synchronization 2 with the flexibility of Timeline Semaphores, you can build an engine that is both easier to reason about and capable of squeezing every last drop of performance out of the hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_non_blocking_submission"><a class="anchor" href="#_simple_engine_non_blocking_submission"></a>Simple Engine: Non-Blocking Submission</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we will use this pattern to decouple our <code>PhysicsSystem</code> from our <code>Renderer</code>. Currently, the renderer must wait for the physics simulation to finish on the CPU before it can even <strong>record</strong> its command buffers. This creates a massive CPU stall every frame.</p>
+</div>
+<div class="paragraph">
+<p>With wait-before-signal, our <code>Renderer</code> will simply record its commands to wait for the <code>physicsTimeline</code> to reach a specific value (e.g., <code>currentFrameIndex</code>). It can then submit those commands immediately to the <code>graphicsQueue</code>. Even if the <code>PhysicsSystem</code> hasn’t finished its simulation on the <code>computeQueue</code> yet, the GPU will correctly wait at the beginning of the frame’s rendering. This allows the CPU to move on to other tasks (like audio processing or input handling) while the GPU is efficiently managing the dependency itself.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="03_monotonic_counter.html" class="xref page">The Monotonic Counter</a> | Next: <a href="../Frame_in_Flight/01_introduction.html" class="xref page">Frame-in-Flight Architecture</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

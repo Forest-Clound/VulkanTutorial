@@ -1,0 +1,64 @@
+# Synchronization/Transfer_Queues_Streaming/03_staging_sync 译文 1/1（b001–b022）
+
+@@ b001
+暂存同步：协调图形与传输
+
+@@ b002
+握手
+
+@@ b003
+当后台传输队列把一个新资产复制到对 GPU 最优的内存之后，你需要一种办法告诉图形队列：数据已经可以采样了。这正是**时间线信号量**和**队列族所有权转移**大显身手的地方。
+
+@@ b004
+这个协调过程遵循一个简单的三步流程：
+
+@@ b005
+**传输释放**：传输队列执行复制，然后录制一个管线屏障来“释放”资源的所有权（正如我们在第 3 章学到的）。
+
+@@ b006
+**信号量发出信号**：传输队列在自己的工作完成时，在一个时间线信号量上发出一个特定的值。
+
+@@ b007
+**图形获取**：图形队列等待同一个信号量值，然后录制自己的管线屏障来“获取”资源的所有权。
+
+@@ b008
+协调握手
+
+@@ b009
+我们在第 4 章学过的**先等待后发出信号（wait-before-signal）**模式的美妙之处在于：图形队列可以在传输尚未完成时就先提交上去。只要图形队列等待的是正确的时间线值，硬件就会确保传输先完成。
+
+@@ b011
+处理资源生命周期
+
+@@ b012
+在后台流送资产时，你还必须小心**暂存缓冲区**的生命周期。在传输队列完成复制之前，你不能复用或销毁暂存缓冲区。这是时间线信号量另一个无可替代的应用场景。只要给每次暂存分配打上它的完成值标签，你就可以构建一个简单的“垃圾回收器”，只在安全的时候才回收内存。
+
+@@ b013
+把暂存同步与时间线信号量协调好，你就能构建出一个既高性能又极其健壮的引擎。在下一章中，我们将看到这些原则如何应用到**动态渲染（dynamic rendering）**的现代世界中——在那里，传统的子通道依赖已经被这些显式的同步模式所取代。
+
+@@ b014
+在简单引擎中协调
+
+@@ b015
+在 `Simple Engine`（简单引擎）中，这个协调发生在 `Renderer::ProcessPendingMeshUploads` 方法里。`LoadingThread` 完成一次传输后，会把新的网格/纹理加入一个线程安全的队列。主渲染器每帧检查一次这个队列。
+
+@@ b016
+对每个新资产，渲染器会：
+
+@@ b017
+**获取时间线值**：取出加载线程为这次特定上传发出信号的 `uploadTimelineValue`。
+
+@@ b018
+**录制获取屏障**：它在主图形命令缓冲区上录制一个 `vk::ImageMemoryBarrier2`。由于我们的图像使用 `eConcurrent` 共享模式，这个屏障主要处理从 `eTransferDstOptimal` 到 `eShaderReadOnlyOptimal` 的布局转换，并确保图形缓存中的数据被置为无效。
+
+@@ b019
+**等待完成**：它向主帧提交添加一个 `vk::SemaphoreSubmitInfo`。这告诉 `graphicsQueue`：要等到 `uploadTimeline` 达到 `uploadTimelineValue` 之后，才能开始执行采样新纹理的片元着色器。
+
+@@ b020
+这个健壮的握手确保 `Simple Engine` 永远不会去绘制一个还在复制中的纹理，即使后台线程运行在另一个 CPU 核心上、向另一个 GPU 队列提交。
+
+@@ b021
+导航
+
+@@ b022
+上一页：[非阻塞数据上传](https://docs.vulkan.org/tutorial/latest/Synchronization/Transfer_Queues_Streaming/02_non_blocking_uploads.html) \| 下一页：[动态渲染中的同步](https://docs.vulkan.org/tutorial/latest/Synchronization/Dynamic_Rendering_Sync/01_introduction.html)

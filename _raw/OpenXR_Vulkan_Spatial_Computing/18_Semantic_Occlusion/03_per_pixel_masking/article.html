@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Per-Pixel Masking & Stable Compositing :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Per-Pixel Masking &amp; Stable Compositing</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_the_compositing_equation">The Concept: The Compositing Equation</a></li><li data-level="1"><a href="#_implementing_stencil_based_masking">Implementing Stencil-Based Masking</a></li><li data-level="1"><a href="#_advanced_physically_based_compositing_and_bloom_masking">Advanced: Physically-Based Compositing and Bloom Masking</a></li><li data-level="1"><a href="#_temporal_stability_the_edge_jitter_problem">Temporal Stability: The Edge Jitter Problem</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Compositing virtual objects with the real world requires stable per-pixel masking to prevent "haloing" and "jitter" at the occlusion boundaries.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR manages basic environment blending, the standard does not manage physically-based light transport or bloom masking. You use Vulkan’s hardware stencil pipeline and compute shaders to implement advanced physically-based compositing and temporal stability that the standard OpenXR compositor does not natively coordinate.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_the_compositing_equation"><a class="anchor" href="#_the_concept_the_compositing_equation"></a>The Concept: The Compositing Equation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Augmented Reality (AR), our "background" is the live camera feed (passthrough). To achieve realistic occlusion, we apply a semantic mask as a <strong>Gating Function</strong>.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Hard Occlusion</strong>: A binary decision (0 or 1). While simple, this leads to aliased edges that shimmer during head movement.</p>
+</li>
+<li>
+<p><strong>Soft Occlusion</strong>: A smooth gradient at the boundaries. By "feathering" the mask, we blend virtual and real worlds naturally, hiding imperfections in the ML pass.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The runtime handles the selection of the alpha blending mode and may apply late-stage feathering to the alpha channel you provide to ensure sharpness.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_stencil_based_masking"><a class="anchor" href="#_implementing_stencil_based_masking"></a>Implementing Stencil-Based Masking</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our Vulkan engine, we use the <strong>Stencil Buffer</strong> to perform high-speed masking. This is more efficient than fragment shader branching, as the hardware can discard pixels early.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Configuring stencil masking using designated initializers</span>
+vk::StencilOpState stencilOp{
+    .failOp = vk::StencilOp::eKeep,
+    .passOp = vk::StencilOp::eReplace,
+    .depthFailOp = vk::StencilOp::eKeep,
+    .compareOp = vk::CompareOp::eAlways,
+    .compareMask = <span class="hljs-number">0xFF</span>,
+    .writeMask = <span class="hljs-number">0xFF</span>,
+    .reference = <span class="hljs-number">0x1</span> <span class="hljs-comment">// Mark real-world occluders</span>
+};
+
+vk::PipelineDepthStencilStateCreateInfo depthStencil{
+    .stencilTestEnable = VK_TRUE,
+    .front = stencilOp,
+    .back = stencilOp
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We first fill the stencil buffer using the ML segmentation mask, then render the virtual scene where the stencil is NOT 0x1.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_physically_based_compositing_and_bloom_masking"><a class="anchor" href="#_advanced_physically_based_compositing_and_bloom_masking"></a>Advanced: Physically-Based Compositing and Bloom Masking</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to push occlusion quality beyond standard alpha blending:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Physically-Based Compositing</strong>: Using Vulkan’s <strong>Dual Source Blending</strong>, you can perform complex light-transport simulations, calculating how physical light should reflect off virtual surfaces in real-time.</p>
+</li>
+<li>
+<p><strong>Optical Bloom Masking</strong>: You can use Vulkan <strong>Compute Shaders</strong> to detect bright physical light sources and apply custom "Bloom Masking" to ensure virtual occlusions feel solid even in high-contrast environments.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_temporal_stability_the_edge_jitter_problem"><a class="anchor" href="#_temporal_stability_the_edge_jitter_problem"></a>Temporal Stability: The Edge Jitter Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because ML masks are generated frame-by-frame, they can flicker. To fix this, our engine implements <strong>Temporal Reprojection</strong>, taking the mask from the previous frame and re-projecting it using the current head pose (from OpenXR’s predicted display time). This ensures the boundary between reality and virtuality stays steady.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on stencil masking and alpha blending, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#fragops-stencil">Vulkan Specification on Stencil Operations</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_ml_driven_segmentation.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,171 @@
+b001 h1       L10    | Compute Shader
+b002 h2       L12    | Introduction
+b003 p        L14    | In this bonus chapter, we’ll take a look at compute shaders. Up until now, all previous chapters dealt with the traditional graphics part of the Vulkan pipeline. But unlike older APIs like OpenGL, compute shader support in Vulkan is mandatory. This means that you can use compute shaders on every Vulkan implementation available, no matter if it’s a high-end desktop GPU or a low-powered embedded device.
+b004 p        L16    | This opens up the world of general purpose computing on graphics processor units (GPGPU), no matter where your application is running. GPGPU means that you can do general computations on your GPU, something that has traditionally been a domain of CPUs. But with GPUs having become more and more powerful and more flexible, many workloads that would require the general purpose capabilities of a CPU can now be done on the GPU in realtime.
+b005 p        L18    | A few examples of where the compute capabilities of a GPU can be used are image manipulation, visibility testing, post-processing, advanced lighting calculations, animations, physics, (e.g., for a particle system) and much more. And it’s even possible to use compute for non-visual computational only work that does not require any graphics output, e.g., number crunching or AI related things. This is called "headless compute".
+b006 h2       L20    | Advantages
+b007 p        L22    | Doing computationally expensive calculations on the GPU has several advantages. The most obvious one is offloading work from the CPU. Another one is not requiring moving data between the CPU’s main memory and the GPU’s memory. All the data can stay on the GPU without having to wait for slow transfers from the main memory.
+b008 p        L24    | Aside from these, GPUs are heavily parallelized with some of them having tens of thousands of small compute units. This often makes them a better fit for highly parallel workflows than a CPU with a few large compute units.
+b009 h2       L26    | The Vulkan pipeline
+b010 p        L28    | It’s important to know that compute is completely separated from the graphics part of the pipeline. This is visible in the following block diagram of the Vulkan pipeline from the official specification:
+b011 figure   L30    | vulkan pipeline block diagram
+b012 p        L32    | In this diagram we can see the traditional graphics part of the pipeline on the left, and several stages on the right that are not part of this graphics pipeline, including the compute shader (stage). With the compute shader stage being detached from the graphics pipeline, we’ll be able to use it anywhere we see fit. This is very different from e.g., the fragment shader which is always applied to the transformed output of the vertex shader.
+b013 p        L34    | The center of the diagram also shows that e.g., descriptor sets are also used by compute, so everything we learned about descriptor layouts, descriptor sets, and descriptors also applies here.
+b014 h2       L36    | An example
+b015 p        L38    | An easy-to-understand example that we will implement in this chapter is a GPU-based particle system. Such systems are used in many games and often consist of thousands of particles that need to be updated at interactive frame rates. Rendering such a system requires two main parts: vertices, passed as vertex buffers, and a way to update them based on some equation.
+b016 p        L40    | The "classical" CPU-based particle system would store particle data in the system’s main memory and then use the CPU to update them. After the update, the vertices need to be transferred to the GPU’s memory again so it can display the updated particles in the next frame. The most straight-forward way would be recreating the vertex buffer with the new data for each frame. This is very costly. Depending on your implementation, there are other options like mapping GPU memory so it can be written by the CPU. (Called "resizable BAR" on desktop systems, or unified memory on integrated GPUs) or just using a host local buffer (which would be the slowest method due to PCI-E bandwidth). But no matter what buffer update method you choose, you always require a "round-trip" to the CPU to update the particles.
+b017 p        L42    | With a GPU-based particle system, this round-trip is no longer required. Vertices are only uploaded to the GPU at the start, and all updates are done in the GPU’s memory using compute shaders. One of the main reasons why this is faster is the much higher bandwidth between the GPU and its local memory. In a CPU-based scenario, you’d be limited by main memory and PCI-express bandwidth, which is often just a fraction of the GPU’s memory bandwidth.
+b018 p        L44    | When doing this on a GPU with a dedicated compute queue, you can update particles in parallel to the rendering part of the graphics pipeline. This is called "async compute", and is an advanced topic not covered in this tutorial.
+b019 p        L46    | Here is a screenshot from this chapter’s code. The particles shown here are updated by a compute shader directly on the GPU, without any CPU interaction:
+b020 figure   L48    | compute shader particles
+b021 h2       L50    | Data manipulation
+b022 p        L52    | In this tutorial, we have already learned about different buffer types like vertex and index buffers for passing primitives and uniform buffers for passing data to a shader. And we also used images to do texture mapping. But up until now, we always wrote data using the CPU and only did reads on the GPU.
+b023 p        L54    | An important concept introduced with compute shaders is the ability to arbitrarily read from **and write to** buffers. For this, Vulkan offers two dedicated storage types.
+b024 h3       L56    | Shader storage buffer objects (SSBO)
+b025 p        L58    | A shader storage buffer (SSBO) allows shaders to read from and write to a buffer. Using this is similar to using uniform buffer objects. The biggest differences are that you can alias other buffer types to SSBOs and that they can be arbitrarily large.
+b026 p        L60    | Going back to the GPU-based particle system, you might now wonder how to deal with vertices being updated (written) by the compute shader and read (drawn) by the vertex shader, as both usages would seemingly require different buffer types.
+b027 p        L62    | But that’s not the case. In Vulkan, you can specify multiple usages for buffers and images. So for the particle vertex buffer to be used as a vertex buffer (in the graphics pass) and as a storage buffer (in the compute pass), you simply create the buffer with those two usage flags:
+b028 code cpp      L65    (6 lines, kept as is)
+b029 p        L73    | The two flags `vk::BufferUsageFlagBits::eVertexBuffer` and `vk::BufferUsageFlagBits::eStorageBuffer` set with `bufferInfo.usage` tell the implementation that we want to use this buffer for two different scenarios: as a vertex buffer in the vertex shader and as a store buffer. Note that we also added the `vk::BufferUsageFlagBits::eTransferDst` flag in here so we can transfer data from the host to the GPU. This is crucial as we want the shader storage buffer to stay in GPU memory only (`vk::MemoryPropertyFlagBits::eDeviceLocal`) we need to transfer data from the host to this buffer.
+b030 p        L75    | Here is the same code using the `createBuffer` helper function:
+b031 code cpp      L78    (6 lines, kept as is)
+b032 p        L86    | The Slang shader declaration for accessing such a buffer looks like this:
+b033 code slang    L89    (11 lines, kept as is)
+b034 p        L102   | In this example we have a typed SSBO with each particle having a position and velocity value (see the `Particle` struct). The SSBO then contains an unbound number of particles as it is placed into a StructuredBuffer without upper limit, and it’s a read-only buffer for particlesIn. For particlesOut, we place it into a RWStructedBuffer. Not having to specify the number of elements in an SSBO is one of the advantages over e.g. uniform buffers.
+b035 p        L104   | Writing to such a storage buffer object in the compute shader is straight-forward and similar to how you’d write to the buffer on the C++ side:
+b036 code slang    L107   (1 lines, kept as is)
+b037 h3       L110   | Storage images
+b038 p        L112   | *Note that we won’t be doing image manipulation in this chapter. This paragraph is here to make readers aware that compute shaders can also be used for image manipulation.*
+b039 p        L114   | A storage image allows you to read from and write to an image. Typical use cases are applying image effects to textures, doing post-processing (which in turn is very similar) or generating mip-maps.
+b040 p        L116   | This is similar for images:
+b041 code cpp      L119   (6 lines, kept as is)
+b042 p        L127   | The two flags `vk::ImageUsageFlagBits::eSampled` and `vk::ImageUsageFlagBits::eStorage` set with `imageInfo.usage` tell the implementation that we want to use this image for two different scenarios: as an image sampled in the fragment shader and as a storage image in the computer shader;
+b043 p        L129   | The Slang shader declaration for storage image looks similar to sampled images used, e.g., in the fragment shader:
+b044 code slang    L132   (2 lines, kept as is)
+b045 p        L136   | A few differences here are additional attributes like `r32f` for the format of the image, the usage of the read-only Texture2D and read-write RWTexture2D designations. And last but not least we need to use the `RWTexture2D` type to declare a storage image.
+b046 p        L138   | Reading from and writing to storage images in the compute shader is then done array lookup syntax:
+b047 code slang    L141   (2 lines, kept as is)
+b048 h2       L145   | Compute queue families
+b049 p        L147   | In the [physical device and queue families chapter](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/03_Physical_devices_and_queue_families.html), we have already learned about queue families and how to select a graphics queue family. Compute uses the queue family properties flag bit `vk::QueueFlagBits::eCompute`. So if we want to do compute work, we need to get a queue from a queue family that supports compute.
+b050 p        L149   | Note that Vulkan requires an implementation which supports graphics operations to have at least one queue family that supports both graphics and compute operations, but it’s also possible that implementations offer a dedicated compute queue. This dedicated compute queue (that does not have the graphics bit) hints at an asynchronous compute queue. To keep this tutorial beginner-friendly though, we’ll use a queue that can do both graphics and compute operations. This will also save us from dealing with several advanced synchronization mechanisms.
+b051 p        L151   | For our compute sample, we need to change the device creation code a bit:
+b052 code cpp      L154   (8 lines, kept as is)
+b053 p        L164   | The changed queue family index selection code will now try to find a queue family that supports both graphics and compute.
+b054 p        L166   | We can then get a compute queue from this queue family in `createLogicalDevice`:
+b055 code cpp      L169   (1 lines, kept as is)
+b056 h2       L172   | The compute shader stage
+b057 p        L174   | In the graphics samples, we have used different pipeline stages to load shaders and access descriptors. Compute shaders are accessed in a similar way by using the `vk::ShaderStageFlagBits::eCompute` pipeline. So loading a compute shader is just the same as loading a vertex shader, but with a different shader stage. We’ll talk about this in detail in the next paragraphs. Compute also introduces a new binding point type for descriptors and pipelines named `vk::PipelineBindPoint::eCompute` that we’ll have to use later on.
+b058 h2       L176   | Loading compute shaders
+b059 p        L178   | Loading compute shaders in our application is the same as loading any other shader. The only real difference is that we’ll need to use the `vk::ShaderStageFlagBits::eCompute` mentioned above.
+b060 code cpp      L181   (4 lines, kept as is)
+b061 h2       L187   | Preparing the shader storage buffers
+b062 p        L189   | Earlier on, we learned that we can use shader storage buffers to pass arbitrary data to compute shaders. For this example, we will upload an array of particles to the GPU, so we can manipulate it directly in the GPU’s memory.
+b063 p        L191   | In the [frames in flight](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html) chapter, we talked about duplicating resources per frame in flight, so we can keep the CPU and the GPU busy. First, we declare a vector for the buffer object and the device memory backing it up:
+b064 code cpp      L194   (2 lines, kept as is)
+b065 p        L198   | In the `createShaderStorageBuffers` function, we then clear those vectors to clean up any objects already created in there, as is our RAII practice.
+b066 code cpp      L201   (2 lines, kept as is)
+b067 p        L205   | With this setup in place, we can start to move the initial particle information to the GPU. We first initialize a vector of particles on the host side:
+b068 code cpp      L208   (15 lines, kept as is)
+b069 p        L225   | We then create a [staging buffer](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/02_Staging_buffer.html) in the host’s memory to hold the initial particle properties:
+b070 code cpp      L228   (10 lines, kept as is)
+b071 p        L240   | Using this staging buffer as a source, we then create the per-frame shader storage buffers and copy the particle properties from the staging buffer to each of these:
+b072 code cpp      L243   (10 lines, kept as is)
+b073 h2       L255   | Descriptors
+b074 p        L257   | Setting up descriptors for compute is almost identical to graphics. The only difference is that descriptors need to have the `vk::ShaderStageFlagBits::eCompute` set to make them accessible by the compute stage:
+b075 code cpp      L260   (4 lines, kept as is)
+b076 p        L266   | Note that you can combine shader stages here, so if you want the descriptor to be accessible from the vertex and compute stage, e.g., for a uniform buffer with parameters shared across them, you set the bits for both stages:
+b077 code cpp      L269   (1 lines, kept as is)
+b078 p        L272   | Here is the descriptor setup for our sample. The layout looks like this:
+b079 code cpp      L275   (8 lines, kept as is)
+b080 p        L285   | Looking at this setup, you might wonder why we have two layout bindings for shader storage buffer objects, even though we’ll only render a single particle system. This is because the particle positions are updated frame by frame based on a delta time. This means that each frame needs to know about the last frames' particle positions, so it can update them with a new delta time and write them to its own SSBO:
+b081 figure   L287   | compute ssbo read write
+b082 p        L289   | For that, the compute shader needs to have access to the last and current frame’s SSBOs. This is done by passing both to the compute shader in our descriptor setup. See the `storageBufferInfoLastFrame` and `storageBufferInfoCurrentFrame`:
+b083 code cpp      L292   (12 lines, kept as is)
+b084 p        L306   | Remember that we also have to request the descriptor types for the SSBOs from our descriptor pool:
+b085 code cpp      L309   (4 lines, kept as is)
+b086 p        L315   | We need to double the number of `vk::DescriptorType::eStorageBuffer` types requested from the pool by two because our sets reference the SSBOs of the last and current frame.
+b087 h2       L317   | Compute pipelines
+b088 p        L319   | As compute is not a part of the graphics pipeline, we can’t use `device→createGraphicsPipeline`. Instead, we need to create a dedicated compute pipeline with `device→createComputePipeline` for running our compute commands. Since a compute pipeline does not touch any of the rasterization state, it has a lot less state than a graphics pipeline:
+b089 code cpp      L322   (3 lines, kept as is)
+b090 p        L327   | The setup is a lot simpler, as we only require one shader stage and a pipeline layout. The pipeline layout works the same as with the graphics pipeline:
+b091 code cpp      L330   (2 lines, kept as is)
+b092 h2       L334   | Compute space
+b093 p        L336   | Before we get into how a compute shader works and how we submit compute workloads to the GPU, we need to talk about two important compute concepts: **work groups** and **invocations**. They define an abstract execution model for how compute workloads are processed by the compute hardware of the GPU in three dimensions (x, y, and z).
+b094 p        L338   | **Work groups** define how the compute workloads are formed and processed by the compute hardware of the GPU. You can think of them as work items the GPU has to work through. Work group dimensions are set by the application at command buffer time using a dispatch command.
+b095 p        L340   | And each work group then is a collection of **invocations** that execute the same compute shader. Invocations can potentially run in parallel, and their dimensions are set in the compute shader. Invocations within a single workgroup have access to shared memory.
+b096 p        L342   | This image shows the relation between these two in three dimensions:
+b097 figure   L344   | compute space
+b098 p        L346   | The number of dimensions for work groups (defined by `computeCommandBuffers[frameIndex]→dispatch`) and invocations depends (defined by the local sizes in the compute shader) on how input data is structured. If you e.g., work on a one-dimensional array, like we do in this chapter, you only have to specify the x dimension for both.
+b099 p        L348   | As an example: If we dispatch a work group count of \[64, 1, 1\] with a compute shader local size of \[32, 32, 1\], our compute shader will be invoked 64 x 32 x 32 = 65,536 times.
+b100 p        L350   | Note that the maximum count for work groups and local sizes differs from implementation to implementation, so you should always check the compute related `maxComputeWorkGroupCount`, `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize` limits in `vk::PhysicalDeviceLimits`.
+b101 h2       L352   | Compute shaders
+b102 p        L354   | Now that we have learned about all the parts required to set up a compute shader pipeline, it’s time to take a look at compute shaders. All the things we learned about using GLSL shaders, e.g., for vertex and fragment shaders also apply to compute shaders. The syntax is the same, and many concepts like passing data between the application and the shader are the same. But there are some important differences.
+b103 p        L356   | A very basic compute shader for updating a linear array of particles may look like this:
+b104 code slang    L359   (37 lines, kept as is)
+b105 p        L398   | The top part of the shader contains the declarations for the shader’s input. First is a uniform buffer object at binding 0, something we already learned about in this tutorial. Below we declare our Particle structure that matches the declaration in the C++ code. Binding 1 then refers to the shader storage buffer object with the particle data from the last frame (see the descriptor setup). Binding 2 points to the SSBO for the current frame, which is the one we’ll be updating with this shader.
+b106 p        L400   | An interesting thing is this compute-only declaration related to the compute space:
+b107 code slang    L403   (1 lines, kept as is)
+b108 p        L406   | This defines the number of invocations of this compute shader in the current work group. As noted earlier, this is the local part of the compute space. As we work on a linear 1D array of particles, we only need to specify a number for x dimension in `[numthreads(x,y,z)]`.
+b109 p        L408   | The `compMain` function then reads from the last frame’s SSBO and writes the updated particle position to the SSBO for the current frame. Similar to other shader types, compute shaders have their own set of builtin input variables. Our passed in ThreadId is a variable that uniquely identifies the current compute shader invocation across the current dispatch. It gains that capability by the `SV_DispatchThreadID` annotation. We use this to index into our particle array.
+b110 h2       L410   | Running compute commands
+b111 h3       L412   | Dispatch
+b112 p        L414   | Now it’s time to actually tell the GPU to do some compute. This is done by calling `computeCommandBuffers[frameIndex]→dispatch` inside a command buffer. While not perfectly true, a dispatch is for compute as a draw call like `commandBuffers[frameIndex]→draw` is for graphics. This dispatches a given number of compute work items in at max. three dimensions.
+b113 code cpp      L417   (11 lines, kept as is)
+b114 p        L430   | The `computeCommandBuffers[frameIndex]→dispatch` will dispatch `PARTICLE_COUNT / 256` local work groups in the x dimension. As our particle array is linear, we leave the other two dimensions at one, resulting in a one-dimensional dispatch. But why do we divide the number of particles (in our array) by 256? That’s because in the previous paragraph, we defined that every compute shader in a work group will do 256 invocations. So if we were to have 4096 particles, we would dispatch 16 work groups, with each work group running 256 compute shader invocations. Getting the two numbers right usually takes some tinkering and profiling, depending on your workload and the hardware you’re running on. If your particle size is dynamic and can’t always be divided by e.g., 256, you can always use `gl_GlobalInvocationID` at the start of your compute shader and return from it if the global invocation index is greater than the number of your particles.
+b115 p        L432   | And just as was the case for the compute pipeline, a compute command buffer has a lot less state than a graphics command buffer. There’s no need to start a render pass or set a viewport.
+b116 h3       L434   | Submitting work
+b117 p        L436   | As our sample does both compute and graphics operations, we’ll be doing two submits to both the graphics and compute queue per frame (see the `drawFrame` function):
+b118 code cpp      L439   (4 lines, kept as is)
+b119 p        L445   | The first submit to the compute queue updates the particle positions using the compute shader, and the second submit will then use that updated data to draw the particle system.
+b120 h3       L447   | Synchronizing graphics and compute
+b121 p        L449   | Synchronization is an important part of Vulkan, even more so when doing compute in conjunction with graphics. Wrong or lacking synchronization may result in the vertex stage starting to draw (=read) particles while the compute shader hasn’t finished updating (=write) them (read-after-write hazard), or the compute shader could start updating particles that are still in use by the vertex part of the pipeline (write-after-read hazard).
+b122 p        L451   | So we must make sure that those cases don’t happen by properly synchronizing the graphics and the compute load. There are different ways of doing so, depending on how you submit your compute workload, but in our case with two separate submits, we’ll be using [semaphores](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html) and [fences](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html) to ensure that the vertex shader won’t start fetching vertices until the compute shader has finished updating them.
+b123 p        L453   | This is necessary as even though the two submits are ordered one-after-another, there is no guarantee that they execute on the GPU in this order. Adding in wait and signal semaphores ensures this execution order.
+b124 p        L455   | So we first add a new set of synchronization primitives for the compute work in `createSyncObjects`. The compute fences, just like the graphics fences, are created in the signaled state because otherwise, the first draw would time out while waiting for the fences to be signaled as detailed [here](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html):
+b125 code cpp      L458   (11 lines, kept as is)
+b126 p        L471   | We then use these to synchronize the compute buffer submission with the graphics submission:
+b127 code cpp      L474   (26 lines, kept as is)
+b128 p        L502   | Similar to the sample in the [semaphore chapter](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html), this setup will immediately run the compute shader as we haven’t specified any wait semaphores. Note that we’re using scoping braces above to ensure that the RAII temporary variables we use get a chance to clean themselves up between the compute and the graphics stage. This is fine, as we are waiting for the compute command buffer of the current frame to finish execution before the compute submission with the `device→waitForFences` command.
+b129 p        L504   | The graphics submission, on the other hand, needs to wait for the compute work to finish so it doesn’t start fetching vertices while the compute buffer is still updating them. So we wait on the `computeFinishedSemaphores` for the current frame and have the graphics submission wait on the `vk::PipelineStageFlagBits::eVertexInput` stage, where vertices are consumed.
+b130 p        L506   | But it also needs to wait for presentation, so the fragment shader won’t output to the color attachments until the image has been presented. So we also wait on the `imageAvailableSemaphores` on the current frame at the `vk::PipelineStageFlagBits::eColorAttachmentOutput` stage.
+b131 h3       L508   | Timeline semaphores: An improved synchronization mechanism
+b132 p        L510   | The synchronization approach described above uses binary semaphores, which have a simple signaled/unsignaled state. While this works well for many scenarios, Vulkan also offers a more powerful synchronization primitive: timeline semaphores.
+b133 p        L512   | Timeline semaphores were introduced as an extension and later promoted to core in Vulkan 1.2. Unlike binary semaphores, timeline semaphores have a 64-bit unsigned integer counter value that can be waited on and signaled to specific values. This provides several advantages over binary semaphores:
+b134 li       L514   | **Reusability**: A single timeline semaphore can be used for multiple synchronization points, reducing the number of semaphores needed.
+b135 li       L515   | **Host synchronization**: Timeline semaphores can be signaled and waited on from the host (CPU) without submitting commands to a queue.
+b136 li       L516   | **Out-of-order signaling**: You can signal a timeline semaphore to a value higher than what’s currently being waited on, allowing for more flexible synchronization patterns.
+b137 li       L517   | **Multiple pending signals**: Unlike binary semaphores, which can only be pending-signaled once, timeline semaphores can have multiple pending signals.
+b138 p        L519   | Let’s see how we can modify our particle system example to use timeline semaphores instead of binary semaphores:
+b139 p        L521   | First, we need to enable the timeline semaphore feature when creating the logical device:
+b140 code cpp      L524   (3 lines, kept as is)
+b141 p        L529   | Instead of creating multiple binary semaphores, we create a single timeline semaphore:
+b142 code cpp      L532   (3 lines, kept as is)
+b143 p        L537   | In our draw frame function, we use incrementing timeline values to coordinate work between compute and graphics:
+b144 code cpp      L540   (5 lines, kept as is)
+b145 p        L547   | For the compute submission, we use a timeline semaphore submit info structure:
+b146 code cpp      L550   (21 lines, kept as is)
+b147 p        L573   | Similarly, for the graphics submission:
+b148 code cpp      L576   (20 lines, kept as is)
+b149 p        L598   | Before presenting, we wait for the graphics work to complete:
+b150 code cpp      L601   (20 lines, kept as is)
+b151 p        L623   | This timeline semaphore approach offers several benefits over the binary semaphore implementation:
+b152 li       L625   | **Simplified resource management**: We only need a single semaphore instead of multiple semaphores per frame in flight.
+b153 li       L626   | **More explicit synchronization**: The timeline values make it clear which operations depend on each other.
+b154 li       L627   | **Reduced overhead**: With fewer synchronization objects, there’s less overhead in managing them.
+b155 li       L628   | **More flexible synchronization patterns**: Timeline semaphores enable more complex synchronization scenarios that would be difficult with binary semaphores.
+b156 p        L630   | Timeline semaphores are particularly useful in scenarios with multiple dependent operations, like our compute-then-graphics workflow, or when you need to synchronize between the host and device. They provide a more powerful and flexible synchronization mechanism that can simplify your code while enabling more complex synchronization patterns.
+b157 h2       L632   | Drawing the particle system
+b158 p        L634   | Earlier on, we learned that buffers in Vulkan can have multiple use-cases, and so we created the shader storage buffer that contains our particles with both the shader storage buffer bit and the vertex buffer bit. This means that we can use the shader storage buffer for drawing just as we used "pure" vertex buffers in the previous chapters.
+b159 p        L636   | We first set up the vertex input state to match our particle structure:
+b160 code cpp      L639   (10 lines, kept as is)
+b161 p        L651   | Note that we don’t add `velocity` to the vertex input attributes, as this is only used by the compute shader.
+b162 p        L653   | We then bind and draw it like we would with any vertex buffer:
+b163 code cpp      L656   (3 lines, kept as is)
+b164 h2       L661   | Conclusion
+b165 p        L663   | In this chapter, we learned how to use compute shaders to offload work from the CPU to the GPU. Without compute shaders, many effects in modern games and applications would either not be possible or would run a lot slower. But even more than graphics, compute has a lot of use-cases, and this chapter only gives you a glimpse of what’s possible. So now that you know how to use compute shaders, you may want to take a look at some advanced compute topics like:
+b166 li       L665   | Shared memory
+b167 li       L666   | [Asynchronous compute](https://github.com/KhronosGroup/Vulkan-Samples/tree/master/samples/performance/async_compute)
+b168 li       L667   | Atomic operations
+b169 li       L668   | [Subgroups](https://www.khronos.org/blog/vulkan-subgroup-tutorial)
+b170 p        L670   | You can find some advanced compute samples in the [official Khronos Vulkan Samples repository](https://github.com/KhronosGroup/Vulkan-Samples/tree/master/samples/api).
+b171 p        L672   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/31_compute_shader.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.frag) / [GLSL Compute shader](https://docs.vulkan.org/tutorial/latest/_attachments/31_shader_compute.comp)

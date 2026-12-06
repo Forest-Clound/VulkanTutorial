@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skinning Heatmaps: Visualizing Weight Painting :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Skinning Heatmaps: Visualizing Weight Painting</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_heatmaps_reveal">What Heatmaps Reveal</a></li><li data-level="1"><a href="#_implementing_the_heatmap_render_mode">Implementing the Heatmap Render Mode</a></li><li data-level="1"><a href="#_reading_the_heatmap">Reading the Heatmap</a></li><li data-level="1"><a href="#_the_weight_distribution_heatmap">The Weight Distribution Heatmap</a></li><li data-level="1"><a href="#_switching_to_heatmap_mode_at_runtime">Switching to Heatmap Mode at Runtime</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_heatmaps_reveal"><a class="anchor" href="#_what_heatmaps_reveal"></a>What Heatmaps Reveal</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The skeletal skinning process is driven entirely by the per-vertex joint indices and weight values stored in the <code>JOINTS_0</code> and <code>WEIGHTS_0</code> vertex attributes. These are invisible during normal rendering—the deformation they produce is visible, but the weights themselves are not. When something is wrong with the skinning—pinched geometry at a shoulder, a vertex that stays rigidly attached to the wrong bone, a region that stretches impossibly during animation—the cause is almost always incorrect joint weights. But without a way to visualize the weights, diagnosing the problem is extremely difficult.</p>
+</div>
+<div class="paragraph">
+<p>A skinning heatmap is a rendering mode where each pixel’s color is determined not by the material’s PBR properties, but by the skinning weight data for the corresponding vertex. The most useful heatmap is the <strong>dominant bone heatmap</strong>: each vertex is colored based on which joint has the largest influence on it. This immediately shows you the "territory" of each bone—which region of the mesh each bone primarily controls—and makes joint boundary errors obvious. A vertex that is colored with Bone A’s color when it should be colored with Bone B’s indicates a weight painting error that would cause that vertex to follow the wrong bone.</p>
+</div>
+<div class="paragraph">
+<p>A second useful heatmap is the <strong>weight distribution heatmap</strong>: each vertex is colored on a heat scale (blue → green → red) based on how many joints influence it and how evenly the weight is distributed. A vertex influenced entirely by one bone shows as pure blue (or some other "cold" color indicating simple, predictable behavior). A vertex with four nearly-equal influences shows as red (complex, potentially artifact-prone). This heatmap helps you identify regions where the weight painting has become noisy or overly complex without artistic intention.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_heatmap_render_mode"><a class="anchor" href="#_implementing_the_heatmap_render_mode"></a>Implementing the Heatmap Render Mode</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The heatmap is rendered by replacing the standard PBR fragment shader with a diagnostic shader that reads the joint indices and weights from the vertex data and converts them to a color. Because the skinning data is part of the vertex format, no additional buffers are needed—we just need to pass the relevant attributes through the vertex pipeline to the fragment stage and compute the color there:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Camera data — declared as a push constant for simplicity.</span>
+<span class="hljs-keyword">struct</span> CameraPushConstants { <span class="hljs-type">float4x4</span> view_proj; };
+<span class="hljs-meta">[[vk::push_constant]</span>] CameraPushConstants camera;
+
+<span class="hljs-comment">// Vertex data without embedded joint indices/weights —</span>
+<span class="hljs-comment">// joint data is stored in separate parallel buffers (same pattern as skinning.slang).</span>
+<span class="hljs-keyword">struct</span> Vertex {
+    <span class="hljs-type">float3</span> position;
+    <span class="hljs-type">float3</span> normal;
+    <span class="hljs-type">float4</span> tangent;
+    <span class="hljs-type">float2</span> texcoord;
+};
+
+<span class="hljs-comment">// Five bindings: vertex geometry, joint matrices, joint indices, joint weights, joint colors.</span>
+<span class="hljs-meta">[[vk::binding(0, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;Vertex&gt;    vertices;
+<span class="hljs-meta">[[vk::binding(1, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float4x4</span>&gt;  joint_matrices;  <span class="hljs-comment">// For world position</span>
+<span class="hljs-meta">[[vk::binding(2, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">uint4</span>&gt;     joint_indices;
+<span class="hljs-meta">[[vk::binding(3, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float4</span>&gt;    joint_weights;
+<span class="hljs-meta">[[vk::binding(4, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float4</span>&gt;    joint_colors;   <span class="hljs-comment">// One RGBA per joint</span>
+
+<span class="hljs-comment">// Vertex shader passes joint data to the fragment stage for coloring.</span>
+<span class="hljs-keyword">struct</span> VertexOut {
+    <span class="hljs-type">float4</span> position : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float4</span> weights  : <span class="hljs-built_in">TEXCOORD0</span>;
+    <span class="hljs-type">uint4</span>  joints   : <span class="hljs-built_in">TEXCOORD1</span>;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VertexOut vertex_main(<span class="hljs-type">uint</span> vertex_id : <span class="hljs-built_in">SV_VertexID</span>)
+{
+    Vertex v   = vertices<span class="hljs-meta">[vertex_id]</span>;
+    <span class="hljs-type">uint4</span> j_idx = joint_indices<span class="hljs-meta">[vertex_id]</span>;
+    <span class="hljs-type">float4</span> j_w  = joint_weights<span class="hljs-meta">[vertex_id]</span>;
+
+    <span class="hljs-comment">// Apply skinning to get world position (same LBS as skinning.slang)</span>
+    <span class="hljs-type">float4x4</span> skin_matrix =
+        j_w.x * joint_matrices<span class="hljs-meta">[j_idx.x]</span> +
+        j_w.y * joint_matrices<span class="hljs-meta">[j_idx.y]</span> +
+        j_w.z * joint_matrices<span class="hljs-meta">[j_idx.z]</span> +
+        j_w.w * joint_matrices<span class="hljs-meta">[j_idx.w]</span>;
+
+    VertexOut <span class="hljs-keyword">out</span>;
+    <span class="hljs-keyword">out</span>.position = <span class="hljs-built_in">mul</span>(camera.view_proj, <span class="hljs-built_in">mul</span>(skin_matrix, <span class="hljs-type">float4</span>(v.position, <span class="hljs-number">1.0</span>)));
+    <span class="hljs-keyword">out</span>.weights  = j_w;
+    <span class="hljs-keyword">out</span>.joints   = j_idx;
+    <span class="hljs-keyword">return</span> <span class="hljs-keyword">out</span>;
+}
+
+<span class="hljs-comment">// Colors each pixel by the dominant (highest-weight) joint using a per-joint color table.</span>
+<span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragment_dominant_bone(VertexOut input) : <span class="hljs-built_in">SV_Target</span>
+{
+    <span class="hljs-type">uint</span>  dominant = <span class="hljs-number">0</span>;
+    <span class="hljs-type">float</span> max_w    = input.weights.x;
+
+    <span class="hljs-keyword">if</span> (input.weights.y &gt; max_w) { max_w = input.weights.y; dominant = <span class="hljs-number">1</span>; }
+    <span class="hljs-keyword">if</span> (input.weights.z &gt; max_w) { max_w = input.weights.z; dominant = <span class="hljs-number">2</span>; }
+    <span class="hljs-keyword">if</span> (input.weights.w &gt; max_w) { max_w = input.weights.w; dominant = <span class="hljs-number">3</span>; }
+
+    <span class="hljs-type">uint</span> actual_joint = input.joints<span class="hljs-meta">[dominant]</span>;
+    <span class="hljs-keyword">return</span> joint_colors<span class="hljs-meta">[actual_joint]</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>jointColors</code> buffer contains one RGBA color per joint in the skeleton. These colors should be visually distinct so that adjacent bone territories are immediately differentiable. A simple approach is to distribute colors uniformly around the HSV color wheel:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec4&gt; <span class="hljs-title">generate_joint_colors</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> joint_count)</span>
+</span>{
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec4&gt; <span class="hljs-title">colors</span><span class="hljs-params">(joint_count)</span></span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; joint_count; ++i) {
+        <span class="hljs-keyword">float</span> hue = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(i) / joint_count; <span class="hljs-comment">// 0..1</span>
+        <span class="hljs-comment">// Convert HSV (hue, 1, 1) to RGB</span>
+        <span class="hljs-keyword">float</span> h = hue * <span class="hljs-number">6.0f</span>;
+        <span class="hljs-keyword">float</span> x = <span class="hljs-number">1.0f</span> - <span class="hljs-built_in">std</span>::<span class="hljs-built_in">abs</span>(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">fmod</span>(h, <span class="hljs-number">2.0f</span>) - <span class="hljs-number">1.0f</span>);
+        glm::vec3 rgb;
+        <span class="hljs-keyword">if</span>      (h &lt; <span class="hljs-number">1</span>) rgb = {<span class="hljs-number">1</span>, x, <span class="hljs-number">0</span>};
+        <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (h &lt; <span class="hljs-number">2</span>) rgb = {x, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>};
+        <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (h &lt; <span class="hljs-number">3</span>) rgb = {<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, x};
+        <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (h &lt; <span class="hljs-number">4</span>) rgb = {<span class="hljs-number">0</span>, x, <span class="hljs-number">1</span>};
+        <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (h &lt; <span class="hljs-number">5</span>) rgb = {x, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>};
+        <span class="hljs-keyword">else</span>            rgb = {<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, x};
+        colors[i] = glm::vec4(rgb, <span class="hljs-number">1.0f</span>);
+    }
+    <span class="hljs-keyword">return</span> colors;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_reading_the_heatmap"><a class="anchor" href="#_reading_the_heatmap"></a>Reading the Heatmap</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Looking at the dominant bone heatmap of a well-painted character, you should see clearly separated color regions with smooth gradients at the boundaries. The thigh should be entirely one color. The shin should be entirely another. The transition between them at the knee should be a narrow band where the skin blends between the two bones.</p>
+</div>
+<div class="paragraph">
+<p><strong>Problems to look for:</strong></p>
+</div>
+<div class="paragraph">
+<p>If a small patch of one color appears in the middle of another color’s territory—say, a yellow vertex in the middle of a red region—this is a stray vertex group assignment. A vertex that was accidentally assigned to the wrong bone. During animation, this vertex will follow the wrong bone and produce a "pixel" of visible geometry displacement. In Blender, you can locate this vertex using Weight Paint mode on the affected bone.</p>
+</div>
+<div class="paragraph">
+<p>If the color transition between two bones is very abrupt—the colors change immediately with no blending zone—this indicates that the weight painting has zero smooth falloff between the bones. The mesh will crease sharply at the joint rather than deforming smoothly. Add a gradient of weight values in the transition zone.</p>
+</div>
+<div class="paragraph">
+<p>If the entire mesh is a single color, the character is either very simple (only one bone influences all vertices, which is rare) or the weight data was not exported correctly (all vertices defaulted to the first bone).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_weight_distribution_heatmap"><a class="anchor" href="#_the_weight_distribution_heatmap"></a>The Weight Distribution Heatmap</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For the weight distribution heatmap, the fragment shader computes a "complexity score" for each vertex—how many joints have significant influence—and maps it to a heat color scale:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragment_weight_distribution(VertexOut input) : <span class="hljs-built_in">SV_Target</span>
+{
+    <span class="hljs-comment">// Count how many joints have non-trivial influence on this vertex.</span>
+    <span class="hljs-comment">// "Non-trivial" means weight &gt; 0.05 (5% or more).</span>
+    <span class="hljs-type">float</span> complexity = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-type">float4</span> w = input.weights;
+    <span class="hljs-keyword">if</span> (w.x &gt; <span class="hljs-number">0.05f</span>) complexity += <span class="hljs-number">1.0f</span>;
+    <span class="hljs-keyword">if</span> (w.y &gt; <span class="hljs-number">0.05f</span>) complexity += <span class="hljs-number">1.0f</span>;
+    <span class="hljs-keyword">if</span> (w.z &gt; <span class="hljs-number">0.05f</span>) complexity += <span class="hljs-number">1.0f</span>;
+    <span class="hljs-keyword">if</span> (w.w &gt; <span class="hljs-number">0.05f</span>) complexity += <span class="hljs-number">1.0f</span>;
+
+    <span class="hljs-comment">// Normalize to 0..1 range (0 = single bone, 1 = four bones)</span>
+    <span class="hljs-type">float</span> t = (complexity - <span class="hljs-number">1.0f</span>) / <span class="hljs-number">3.0f</span>;
+
+    <span class="hljs-comment">// Map to a blue (simple) -&gt; green (moderate) -&gt; red (complex) heat scale</span>
+    <span class="hljs-type">float3</span> cool_color = <span class="hljs-type">float3</span>(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>);
+    <span class="hljs-type">float3</span> warm_color = <span class="hljs-type">float3</span>(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+    <span class="hljs-type">float3</span> mid_color  = <span class="hljs-type">float3</span>(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>);
+
+    <span class="hljs-type">float3</span> color;
+    <span class="hljs-keyword">if</span> (t &lt; <span class="hljs-number">0.5f</span>) color = <span class="hljs-built_in">lerp</span>(cool_color, mid_color, t * <span class="hljs-number">2.0f</span>);
+    <span class="hljs-keyword">else</span>          color = <span class="hljs-built_in">lerp</span>(mid_color, warm_color, (t - <span class="hljs-number">0.5f</span>) * <span class="hljs-number">2.0f</span>);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(color, <span class="hljs-number">1.0f</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A well-painted character will show blue and green regions everywhere except at the major joints (shoulder, hip, knee, elbow), where you expect and want multiple bone influences. If large regions of the mesh are red, the weight painting is unnecessarily complex in those areas and may benefit from cleanup.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_switching_to_heatmap_mode_at_runtime"><a class="anchor" href="#_switching_to_heatmap_mode_at_runtime"></a>Switching to Heatmap Mode at Runtime</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To switch between the normal PBR pipeline and the heatmap pipeline at runtime, you have two options:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Multiple Pipelines</strong>: Create two separate <code>VkPipeline</code> objects using the same <code>VkPipelineLayout</code>. One pipeline uses the PBR fragment shader, and the other uses the heatmap fragment shader. At render time, simply bind the desired pipeline.</p>
+</li>
+<li>
+<p><strong>Specialization Constants</strong>: Use a Vulkan specialization constant to toggle the heatmap logic within a single fragment shader.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>If you choose the multiple pipeline approach (recommended for clarity), you must ensure the <code>jointColors</code> buffer is bound when in heatmap mode:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Bind the appropriate pipeline</span>
+<span class="hljs-keyword">if</span> (render_mode == RenderMode::HEATMAP) {
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, heatmap_pipeline);
+
+    <span class="hljs-comment">// Bind the joint colors buffer (assumes it's in a separate descriptor set)</span>
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout,
+                           <span class="hljs-number">2</span>, <span class="hljs-number">1</span>, &amp;joint_colors_descriptor_set, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>);
+} <span class="hljs-keyword">else</span> {
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pbr_pipeline);
+}
+
+<span class="hljs-comment">// Issue the draw call as usual</span>
+vkCmdDrawIndexed(cmd, index_count, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This allows you to audit your assets live in the engine, which is far more effective than relying on static analysis in a 3D tool.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_debug_drawers.html" class="xref page">Previous: Debug Drawers</a> | <a href="04_renderdoc_analysis.html" class="xref page">Next: RenderDoc Analysis</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

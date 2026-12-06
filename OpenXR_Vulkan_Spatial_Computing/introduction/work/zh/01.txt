@@ -1,0 +1,95 @@
+@@ b001
+OpenXR 与 Vulkan 1.3 空间计算：简介
+
+@@ b002
+欢迎来到空间计算的前沿。在本教程系列中，我们要在传统 2D 引擎架构与虚拟现实（VR）、增强现实（AR）和混合现实（MR）——统称 XR——的沉浸式、低延迟需求之间架起一座桥梁。
+
+@@ b003
+前置要求
+
+@@ b004
+在开始本教程之前，你应该在 Vulkan API 和引擎架构两方面都有扎实的基础。具体来说，我们假设你已经完成了：
+
+@@ b005
+**[Vulkan 核心教程](https://docs.vulkan.org/tutorial/latest/00_Introduction.html)**：你应该熟悉 Vulkan 的核心概念，包括实例创建、物理设备、逻辑设备和基本的图形管线。
+
+@@ b006
+**[构建简单的引擎](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/introduction.html)**：本系列直接建立在引擎教程确立的代码和架构模式之上。我们将以 `Simple Engine` 代码库作为起点。
+
+@@ b007
+**现代 C++ 与 RAII**：整个系列中我们都使用 `vulkan-hpp` 和 RAII（资源获取即初始化，Resource Acquisition Is Initialization）。你应该熟悉这些模式，才能跟上 C++ 集成的各个章节。
+
+@@ b008
+OpenXR 生态系统：运行时与加载器
+
+@@ b009
+在深入代码之前，先要理解让 OpenXR 得以工作的两个核心组件：**加载器（Loader）**和**运行时（Runtime）**。
+
+@@ b010
+**OpenXR 加载器**：这是一个小型的、厂商中立的库，你的应用程序要与它链接。它的主要职责是充当交通警察：引擎启动时，加载器会查看系统注册表或环境变量，找到当前激活的 XR 运行时，并把你的所有 API 调用重定向过去。
+
+@@ b011
+**OpenXR 运行时**：这是真正干重活的部分，由硬件厂商提供（比如 Meta、Valve、Microsoft，或开源的 Monado 项目）。运行时包含 OpenXR 规范的实际实现，包括相机、显示器和追踪传感器的驱动程序。
+
+@@ b012
+要跟随本教程，你需要在开发机上配置好兼容 OpenXR 的环境。这通常包括安装 SDK，并确保有一个运行时处于激活状态。
+
+@@ b013
+要获取最新的安装说明，并下载所需的头文件和加载器库，我们强烈建议访问官方的 **[Khronos OpenXR-SDK-Source](https://github.com/KhronosGroup/OpenXR-SDK-Source)** 仓库，并按照 **[OpenXR 规范](https://www.khronos.org/registry/OpenXR/specs/1.1/html/xrspec.html)** 或出色的 **[OpenXR 教程](https://www.openxr-tutorial.com/)**里的平台相关设置指南来操作。
+
+@@ b014
+为什么选择 OpenXR？
+
+@@ b015
+在 XR 的早期，开发者不得不为市面上的每一款头戴设备编写定制后端。OpenXR 改变了这一切：它提供一个跨平台的高性能 API，让单个应用程序就能运行在从 Meta Quest 到 Valve Index、再到 Microsoft HoloLens 的各种设备上。
+
+@@ b016
+但 OpenXR 不只是一个包装层。它是一台精密的状态机，管理着硬件位姿、预测帧时序，以及由 XR 运行时自己拥有的专用交换链。要有效地使用它，我们必须重新思考引擎如何处理主循环、内存和同步。
+
+@@ b017
+Vulkan 1.3 的优势
+
+@@ b018
+Vulkan 1.3 带来了几个关键特性，它们对空间计算尤其强大：
+
+@@ b019
+**时间线信号量（timeline semaphore）**：引擎与 XR 合成器之间所需的复杂跨进程同步，离不开它。
+
+@@ b020
+**动态渲染（dynamic rendering）**：为立体视图提供了一条灵活、轻量的渲染路径，避免了传统渲染通道（render pass）的僵硬状态。
+
+@@ b021
+**同步 2（Synchronization 2）**：简化低延迟延迟锁定（late latching）所需的所有权转移和屏障。
+
+@@ b022
+**维护扩展（maintenance extensions）**：为跨硬件边界的内存和资源可见性提供更好的控制。
+
+@@ b023
+我们将构建什么
+
+@@ b024
+在整个系列中，我们将覆盖一帧 XR 的完整生命周期：
+
+@@ b025
+**握手**：使用运行时强制指定的物理设备和必选扩展，把 OpenXR 连接到我们的 Vulkan 上下文。
+
+@@ b026
+**资源管理**：把运行时拥有的图像包装进我们基于 RAII 的引擎抽象。
+
+@@ b027
+**预测循环**：掌握帧时序，确保用户看到的内容与显示那一刻头部所在的位置完全一致。
+
+@@ b028
+**空间着色器**：使用 Slang 编写高效的多视图（multiview）和注视点渲染着色器。
+
+@@ b029
+**高级感知**：摄取环境网格，并利用机器学习（ML）推理来精化空间数据。
+
+@@ b030
+学完本教程，你得到的不只是一个能运行的 XR 应用；你还会深入理解在现代 Vulkan 生态中进行高性能空间计算所需的架构模式。
+
+@@ b031
+让我们从第一步开始：OpenXR-Vulkan 1.3 握手。
+
+@@ b032
+[下一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/01_introduction.html)

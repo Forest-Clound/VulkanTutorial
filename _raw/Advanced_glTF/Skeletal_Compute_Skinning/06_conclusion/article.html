@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skeletal & Compute Skinning: Conclusion :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Skeletal &amp; Compute Skinning: Conclusion</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_we_built">What We Built</a></li><li data-level="1"><a href="#_bridging_animation_to_the_scene_graph">Bridging Animation to the Scene Graph</a></li><li data-level="1"><a href="#_the_tradeoffs_you_should_understand">The Tradeoffs You Should Understand</a></li><li data-level="1"><a href="#_what_comes_next">What Comes Next</a></li><li data-level="1"><a href="#_verification_what_to_look_for">Verification: What to Look For</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_we_built"><a class="anchor" href="#_what_we_built"></a>What We Built</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we transformed our animation system from a vertex-shader-based approximation into a dedicated, production-grade compute pipeline. Let’s take a moment to appreciate the full scope of what we built and why each piece matters.</p>
+</div>
+<div class="paragraph">
+<p>We started with the mathematical foundation, establishing exactly why the Inverse Bind Matrix exists and what problem it solves. The three-step skinning equation—transform to bone-local space, apply the animated joint transform, blend multiple influences—is no longer a black box. You can now look at a corrupted or misaligned skinned mesh and reason about which step in that equation is likely responsible.</p>
+</div>
+<div class="paragraph">
+<p>We moved that skinning math from the vertex shader into a Vulkan Compute Shader, and in doing so, we created a persistent, GPU-resident output vertex buffer that holds the authoritative animated state of the character’s mesh. This architectural change is what enabled everything that followed.</p>
+</div>
+<div class="paragraph">
+<p>By pointing the rasterizer, the ray tracing BLAS, and the physics readback system at the same output buffer, we eliminated the fragmentation that plagues naive implementations. There are no more T-pose shadows. No more collision hulls lagging behind the visual mesh. No more paying the skinning cost multiple times for different rendering features. One dispatch, one buffer, everyone benefits.</p>
+</div>
+<div class="paragraph">
+<p>Finally, we improved the quality of motion itself—moving from linear interpolation (which is accurate but lifeless) to cubic Hermite splines (which preserve the animator’s intent), and adding cross-fade blending so our characters transition between states smoothly rather than snapping abruptly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_bridging_animation_to_the_scene_graph"><a class="anchor" href="#_bridging_animation_to_the_scene_graph"></a>Bridging Animation to the Scene Graph</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A common point of confusion for beginners is how the output of the animation system—the <code>Pose</code>—actually moves the character in the world. The <code>Pose</code> contains the local transforms for every joint in a skeleton, but those joints are also <code>Node</code> objects in our scene graph. To bridge the two, we must apply the pose data back to the nodes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_pose_to_scene_graph</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-keyword">const</span> Pose&amp; pose,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;&amp; joint_indices)</span>
+</span>{
+    <span class="hljs-comment">// For each joint in the animation, update its corresponding node</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; joint_indices.size(); ++i) {
+        Node&amp; node = nodes[joint_indices[i]];
+        node.translation    = pose.translations[i];
+        node.local_rotation = pose.rotations[i];
+        node.scale          = pose.scales[i];
+
+        <span class="hljs-comment">// Mark as dirty so world matrices are recomputed!</span>
+        node.mark_dirty();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This step is the "glue" between the character-specific animation system and the engine-wide scene graph. Once applied, the next scene graph update will propagate these animated transforms down the hierarchy, ensuring that anything attached to the character (like a sword or a helmet) follows the motion perfectly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_tradeoffs_you_should_understand"><a class="anchor" href="#_the_tradeoffs_you_should_understand"></a>The Tradeoffs You Should Understand</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before moving on, it is worth being clear about the limitations and tradeoffs of the approach we took.</p>
+</div>
+<div class="paragraph">
+<p><strong>Linear Blend Skinning is not perfect.</strong> LBS is the industry standard because it is fast and generally "good enough," but it has a well-known artifact called the <strong>"candy wrapper" or "collapsing elbows" problem</strong>. When a joint rotates 180 degrees (like a wrist rotating palm-up to palm-down), LBS interpolates through zero volume—the mesh collapses at the joint before expanding again. The alternative, <strong>Dual Quaternion Skinning (DQS)</strong>, avoids this artifact by blending quaternion-based rigid transforms instead of matrices. Many production games use DQS for their primary characters and LBS for distant or less important objects. Implementing DQS is a straightforward extension of the math we built here—the compute shader structure stays identical; only the blending formula changes.</p>
+</div>
+<div class="paragraph">
+<p><strong>BLAS refits have quality costs.</strong> While BLAS refits are much faster than full rebuilds, the BVH tree structure is optimized for the rest-pose geometry and becomes progressively less optimal as the mesh deforms further from that rest pose. In extreme cases (characters performing very large, fast motions), this can lead to reduced ray traversal performance. A common production technique is to occasionally issue a full BLAS rebuild (every N frames, or when the skeleton moves beyond a threshold) while using refits for the frames in between.</p>
+</div>
+<div class="paragraph">
+<p><strong>The GPU-to-CPU readback for physics is a last resort.</strong> We covered this option for completeness, but the right default for character physics is bone-proxy colliders driven directly from the CPU-side joint matrices. The readback approach should be reserved for the specific cases we described—cloth, soft bodies, and mesh-accurate queries—where there is no practical alternative.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_comes_next"><a class="anchor" href="#_what_comes_next"></a>What Comes Next</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The system we have built handles the "how" of character deformation extremely well. But there is an entire layer of the character pipeline we haven’t addressed yet: the physical properties of the character’s body.</p>
+</div>
+<div class="paragraph">
+<p>Right now, we have a visual mesh that deforms correctly and a set of joint transforms that drive it. But we have no formal definition of what physical shape each bone represents. We have no joint limits that prevent a character’s elbow from bending the wrong direction. We have no constraints that define how a ragdoll’s joints interact with each other.</p>
+</div>
+<div class="paragraph">
+<p>In the next chapter, <strong>Physics Integration: Colliders &amp; Ragdolls</strong>, we will build out this physical layer. We will auto-generate bone-proxy collision capsules, define joint constraints with proper limits (so the arm bends correctly even in a ragdoll), and implement the state machine that governs the transition between animation control and physics control. We will also address a topic we mentioned in the previous chapter—collision group filtering—in much greater depth, exploring how to build characters that collide correctly with the world while not fighting themselves.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_verification_what_to_look_for"><a class="anchor" href="#_verification_what_to_look_for"></a>Verification: What to Look For</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To verify your compute skinning implementation:
+1.  <strong>Inverse Bind Matrices</strong>: If your mesh appears "exploded" or turned inside-out, your inverse bind matrices are likely being applied in the wrong space or coordinate system.
+2.  <strong>Pipeline Barrier</strong>: If you see "jittering" or flickering geometry, check that your <code>VkPipelineBarrier2</code> is correctly placed between the compute dispatch and the draw call.
+3.  <strong>Normal/Tangent Quality</strong>: If your lighting looks wrong on an animated character (e.g., seams appear at joints), verify that you are correctly normalizing the animated normals and tangents in the Slang shader.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_interpolation_blending.html" class="xref page">Previous: Interpolation &amp; Blending</a> | <a href="../Physics_Integration/01_introduction.html" class="xref page">Next Chapter: Physics Integration</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

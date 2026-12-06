@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Self-Collision Filtering :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Self-Collision Filtering</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_characters_explode_without_filtering">Why Characters Explode Without Filtering</a></li><li data-level="1"><a href="#_designing_the_bitmask_layout">Designing the Bitmask Layout</a></li><li data-level="1"><a href="#_applying_masks_from_gltf_extras">Applying Masks from glTF Extras</a></li><li data-level="1"><a href="#_filtering_between_characters">Filtering Between Characters</a></li><li data-level="1"><a href="#_verifying_your_filters">Verifying Your Filters</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_characters_explode_without_filtering"><a class="anchor" href="#_why_characters_explode_without_filtering"></a>Why Characters Explode Without Filtering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you enable full collision detection between all of a ragdoll’s body parts, the simulation becomes unstable almost immediately. The problem is geometric overlap: in a real human body, adjacent body segments share volume. The arm is in contact with the torso. The thigh overlaps slightly with the pelvis at the hip socket. The spine segments interpenetrate. This is fine for visual purposes—the skin mesh hides all of this—but the physics engine doesn’t know about the skin. It sees the underlying collision shapes, and if those shapes overlap, the solver interprets the overlap as a penetration that must be resolved with a large separating force.</p>
+</div>
+<div class="paragraph">
+<p>The result is that adjacent bone bodies push each other apart violently. The arm gets ejected from the torso. The thighs drive the pelvis upward. The spine segments fly apart. The constraints try to pull everything back together, the contacts push everything apart, and the simulation enters a state of permanent internal conflict that produces the classic "exploding ragdoll" artifact.</p>
+</div>
+<div class="paragraph">
+<p>The solution is to tell the physics engine which pairs of bodies should <strong>not</strong> collide with each other. This is called <strong>collision filtering</strong>. Physics engines implement it using bitmasks: each body belongs to one or more <strong>collision groups</strong>, and each body has a <strong>collision mask</strong> that specifies which groups it is allowed to collide with. Two bodies will only generate collision contacts if the first body’s group bit is set in the second body’s mask, and vice versa.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_designing_the_bitmask_layout"><a class="anchor" href="#_designing_the_bitmask_layout"></a>Designing the Bitmask Layout</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The art of collision filtering is in choosing a bitmask layout that correctly expresses the collision rules for your ragdoll without requiring you to enumerate every forbidden pair explicitly. A well-designed layout lets you express the rules compactly and extend them easily.</p>
+</div>
+<div class="paragraph">
+<p>For a humanoid character, a practical layout organizes body parts by anatomical region. Each region becomes a named bit:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Collision group bits for a humanoid ragdoll</span>
+<span class="hljs-comment">// Each body part type gets one bit.</span>
+<span class="hljs-keyword">namespace</span> CollisionGroup {
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> WORLD     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">0</span>); <span class="hljs-comment">// Static world geometry</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> PROPS     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">1</span>); <span class="hljs-comment">// Dynamic world objects (crates, barrels, etc.)</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> TORSO     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">2</span>); <span class="hljs-comment">// Chest, spine, pelvis</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HEAD      = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">3</span>); <span class="hljs-comment">// Skull and neck</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> ARM_L     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">4</span>); <span class="hljs-comment">// Left upper arm and forearm</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> ARM_R     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">5</span>); <span class="hljs-comment">// Right upper arm and forearm</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HAND_L    = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">6</span>); <span class="hljs-comment">// Left hand and wrist</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HAND_R    = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">7</span>); <span class="hljs-comment">// Right hand and wrist</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> LEG_L     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">8</span>); <span class="hljs-comment">// Left thigh and shin</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> LEG_R     = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">9</span>); <span class="hljs-comment">// Right thigh and shin</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> FOOT_L    = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">10</span>); <span class="hljs-comment">// Left foot and ankle</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> FOOT_R    = (<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">11</span>); <span class="hljs-comment">// Right foot and ankle</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With this layout, the torso can be assigned to the <code>TORSO</code> group, and its collision mask can be set to allow collisions only with <code>WORLD</code> and <code>PROPS</code>—meaning it will collide with the environment and moveable objects, but not with any of the character’s own limbs. The arms similarly collide with the world and props, but not with the torso or with each other.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Collision masks define what each group can collide WITH.</span>
+<span class="hljs-keyword">namespace</span> CollisionMask {
+    <span class="hljs-keyword">using</span> <span class="hljs-keyword">namespace</span> CollisionGroup;
+
+    <span class="hljs-comment">// The torso collides with world and props, but NOT with its own arms, legs, or head.</span>
+    <span class="hljs-comment">// Internal ragdoll self-collision is handled by constraints, not contacts.</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> TORSO = WORLD | PROPS;
+
+    <span class="hljs-comment">// The head doesn't collide with the neck/torso (they are constrained together),</span>
+    <span class="hljs-comment">// but can hit the world.</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HEAD = WORLD | PROPS;
+
+    <span class="hljs-comment">// Arms collide with world and props. They can also collide with the opposing side</span>
+    <span class="hljs-comment">// (left arm can interact with right arm if they cross) but not with the torso.</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> ARM_L  = WORLD | PROPS | ARM_R;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> ARM_R  = WORLD | PROPS | ARM_L;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HAND_L = WORLD | PROPS | ARM_R | HAND_R;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HAND_R = WORLD | PROPS | ARM_L | HAND_L;
+
+    <span class="hljs-comment">// Legs collide with world, props, and with each other (they can interact</span>
+    <span class="hljs-comment">// when the character's legs cross during a fall).</span>
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> LEG_L  = WORLD | PROPS | LEG_R;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> LEG_R  = WORLD | PROPS | LEG_L;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> FOOT_L = WORLD | PROPS | LEG_R | FOOT_R;
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> FOOT_R = WORLD | PROPS | LEG_L | FOOT_L;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This design allows left and right limbs to interact with each other—which is correct, since a falling character’s arms can and do cross—while preventing adjacent constrained segments from generating destructive contact forces.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_applying_masks_from_gltf_extras"><a class="anchor" href="#_applying_masks_from_gltf_extras"></a>Applying Masks from glTF Extras</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Earlier, when we defined our collider extras format, we included <code>collision_group</code> and <code>collision_mask</code> as string fields. Now we can write a resolver that maps those human-readable strings to the bitmask values:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">resolve_collision_group</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; group_name)</span>
+</span>{
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-keyword">uint32_t</span>&gt; group_map = {
+        { <span class="hljs-string">"world"</span>,   CollisionGroup::WORLD   },
+        { <span class="hljs-string">"props"</span>,   CollisionGroup::PROPS   },
+        { <span class="hljs-string">"torso"</span>,   CollisionGroup::TORSO   },
+        { <span class="hljs-string">"head"</span>,    CollisionGroup::HEAD    },
+        { <span class="hljs-string">"arm_l"</span>,   CollisionGroup::ARM_L   },
+        { <span class="hljs-string">"arm_r"</span>,   CollisionGroup::ARM_R   },
+        { <span class="hljs-string">"hand_l"</span>,  CollisionGroup::HAND_L  },
+        { <span class="hljs-string">"hand_r"</span>,  CollisionGroup::HAND_R  },
+        { <span class="hljs-string">"leg_l"</span>,   CollisionGroup::LEG_L   },
+        { <span class="hljs-string">"leg_r"</span>,   CollisionGroup::LEG_R   },
+        { <span class="hljs-string">"foot_l"</span>,  CollisionGroup::FOOT_L  },
+        { <span class="hljs-string">"foot_r"</span>,  CollisionGroup::FOOT_R  },
+    };
+
+    <span class="hljs-keyword">auto</span> it = group_map.find(group_name);
+    <span class="hljs-keyword">return</span> (it != group_map.end()) ? it-&gt;second : <span class="hljs-number">0</span>;
+}
+
+<span class="hljs-comment">// The mask field in extras is a comma-separated list of group names</span>
+<span class="hljs-comment">// e.g., "world,props,leg_r" =&gt; WORLD | PROPS | LEG_R</span>
+<span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">resolve_collision_mask</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; mask_str)</span>
+</span>{
+    <span class="hljs-keyword">uint32_t</span> mask = <span class="hljs-number">0</span>;
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">stringstream</span> <span class="hljs-title">ss</span><span class="hljs-params">(mask_str)</span></span>;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> token;
+    <span class="hljs-keyword">while</span> (<span class="hljs-built_in">std</span>::getline(ss, token, <span class="hljs-string">','</span>)) {
+        <span class="hljs-comment">// Trim whitespace</span>
+        token.erase(<span class="hljs-number">0</span>, token.find_first_not_of(<span class="hljs-string">" \t"</span>));
+        token.erase(token.find_last_not_of(<span class="hljs-string">" \t"</span>) + <span class="hljs-number">1</span>);
+        mask |= resolve_collision_group(token);
+    }
+    <span class="hljs-keyword">return</span> mask;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>When we create a physics body for a bone, we apply these masks:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">JPH::BodyCreationSettings settings;
+<span class="hljs-comment">// ... set shape, mass, pose ...</span>
+settings.mMotionType = JPH::EMotionType::Kinematic;
+
+<span class="hljs-comment">// Apply collision filtering from the parsed extras</span>
+<span class="hljs-comment">// settings.mObjectLayer = resolve_collision_layer(node.collider_def.collision_group, node.collider_def.collision_mask);</span>
+
+JPH::BodyID body = physics_world.create_body(settings);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_filtering_between_characters"><a class="anchor" href="#_filtering_between_characters"></a>Filtering Between Characters</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The bitmask design above handles self-collision for a single character. But what about multiple characters? If two characters are fighting, you probably want their ragdolls to interact—one character’s falling body should be able to knock the other character’s body. But you still don’t want Character A’s arm to collide with Character A’s own torso.</p>
+</div>
+<div class="paragraph">
+<p>The standard technique for multi-character filtering is to add a <strong>character instance layer</strong> on top of the body-part groups. Each character instance gets a unique numeric ID, and the collision mask for Character A’s body parts explicitly excludes Character A’s own other body parts, while including the corresponding body parts of all other characters.</p>
+</div>
+<div class="paragraph">
+<p>For small numbers of characters, the simplest approach is to just not worry about it. With proper joint limits, self-collision from adjacent constrained segments is prevented by the constraints themselves—only distant self-collisions (like the arm crossing to the far side of the body) would need explicit filtering, and those are relatively rare. The important filtering is between adjacent segments that are connected by constraints, which we always want to filter out.</p>
+</div>
+<div class="paragraph">
+<p>For large numbers of characters—a crowd simulation, for example—you will need a more sophisticated filtering system. One common approach is to allocate a block of 8 or 16 bits per character and assign one bit per body region within that block. This allows the broadphase to quickly cull collisions between same-character body parts at the layer level, without requiring per-pair contact filtering.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_verifying_your_filters"><a class="anchor" href="#_verifying_your_filters"></a>Verifying Your Filters</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After setting up collision filtering, it is worth taking a few minutes to test it deliberately. The easiest test is to spawn a single character, trigger the ragdoll, and watch it fall. Signs of filtering problems:</p>
+</div>
+<div class="paragraph">
+<p>If the ragdoll immediately explodes on the first frame, adjacent body parts are generating penetration contacts—you have a filtering gap between constrained neighbors. Check that the groups and masks for adjacent bones (e.g., upper arm and forearm) exclude each other.</p>
+</div>
+<div class="paragraph">
+<p>If the character’s arms pass straight through walls or floors, a mask is too restrictive—the body part is not colliding with WORLD geometry. Check that <code>WORLD</code> is included in every body part’s collision mask.</p>
+</div>
+<div class="paragraph">
+<p>If two characters' ragdolls merge together and pass through each other when they fall on top of each other, the mask does not include the opposing character’s body part groups. This is expected if you filtered out all character-vs-character collision, but undesirable if you wanted characters to interact.</p>
+</div>
+<div class="paragraph">
+<p>The debug drawer we will build in Chapter 8 will be invaluable for visualizing collision shapes and their assigned layers, making these issues much easier to diagnose visually.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_ragdoll_handoff.html" class="xref page">Previous: The Ragdoll Handoff</a> | <a href="06_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Frames in flight :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Frames in flight</h1>
+<div class="paragraph">
+<p>Right now our render loop has one glaring flaw.
+We are required to wait on the previous frame to finish before we can start rendering the next which results in unnecessary idling of the host.</p>
+</div>
+<div class="paragraph">
+<p>The way to fix this is to allow multiple frames to be <em>in-flight</em> at once, that  is to say, allow the rendering of one frame to not interfere with the recording of the next.
+How do we do this?
+Any resource that is accessed and modified during rendering must be duplicated.
+Thus, we need multiple command buffers, semaphores, and fences.
+In later chapters, we will also add multiple instances of other resources, so we will see this concept reappear.</p>
+</div>
+<div class="paragraph">
+<p>Start by adding a constant at the top of the program that defines how many frames should be processed concurrently:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">int</span> MAX_FRAMES_IN_FLIGHT = <span class="hljs-number">2</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We choose the number 2 because we don’t want the CPU to get <em>too</em> far ahead of the GPU.
+With two frames in flight, the CPU and the GPU can be working on their own tasks at the same time.
+If the CPU finishes early, it will wait till the GPU finishes rendering before submitting more work.
+With three or more frames in flight, the CPU could get ahead of the GPU, adding frames of latency.
+Generally, extra latency isn’t desired.
+But giving the application control over the number of frames in flight is another example of Vulkan being explicit.</p>
+</div>
+<div class="paragraph">
+<p>Each frame should have its own command buffer, set of semaphores, and fence.
+Rename and then change them to be <code>std::vector</code>s of the objects. The single
+fence, previously called <code>drawFence</code>, becomes <code>inFlightFences</code> here rather
+than just gaining an <code>s</code>, since we now have one fence per frame in flight:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::CommandBuffer&gt; commandBuffers;
+
+...
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Semaphore&gt; presentCompleteSemaphores;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Semaphore&gt; renderFinishedSemaphores;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Fence&gt; inFlightFences;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Then we need to create multiple command buffers.
+Rename <code>createCommandBuffer</code> to <code>createCommandBuffers</code>.
+Next we need to resize the command buffers vector to the size of <code>MAX_FRAMES_IN_FLIGHT</code>, alter the <code>vk::CommandBufferAllocateInfo</code> to contain that many command buffers, and then change the destination to our vector of command buffers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createCommandBuffers</span><span class="hljs-params">()</span>
+</span>{
+		vk::CommandBufferAllocateInfo allocInfo{.commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = MAX_FRAMES_IN_FLIGHT};
+    commandBuffers = vk::raii::CommandBuffers( device, allocInfo );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>createSyncObjects</code> function should be changed to create all the objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSyncObjects</span><span class="hljs-params">()</span>
+</span>{
+		assert(presentCompleteSemaphores.empty() &amp;&amp; renderFinishedSemaphores.empty() &amp;&amp; inFlightFences.empty());
+
+		<span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; swapChainImages.size(); i++)
+		{
+			renderFinishedSemaphores.emplace_back(device, vk::SemaphoreCreateInfo());
+		}
+
+		<span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++)
+		{
+			presentCompleteSemaphores.emplace_back(device, vk::SemaphoreCreateInfo());
+			inFlightFences.emplace_back(device, vk::FenceCreateInfo{.flags = vk::FenceCreateFlagBits::eSignaled});
+		}
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Notice that <code>renderFinishedSemaphores</code> is sized by <code>swapChainImages.size()</code>, not <code>MAX_FRAMES_IN_FLIGHT</code> like <code>presentCompleteSemaphores</code> and <code>inFlightFences</code> are.
+This looks inconsistent with the "duplicate everything per frame in flight" principle used everywhere else in this chapter, but it’s intentional.</p>
+</div>
+<div class="paragraph">
+<p>Every one of our synchronization objects has <strong>two</strong> sides: something that signals it, and something that waits on it.
+For <code>presentCompleteSemaphores</code> and <code>inFlightFences</code>, both sides are driven by our own <code>frameIndex</code>, so sizing them by <code>MAX_FRAMES_IN_FLIGHT</code> and indexing with <code>frameIndex</code> is correct and sufficient.</p>
+</div>
+<div class="paragraph">
+<p><code>renderFinishedSemaphores</code> is different: it’s signaled when the graphics queue finishes rendering into a particular swap chain image, and waited on by the presentation engine before it presents that same image.
+The presentation engine doesn’t know about our <code>frameIndex</code> - it only knows the <code>imageIndex</code> that <code>vk::raii::SwapchainKHR::acquireNextImage</code> handed us, and that’s the index we have to use to look up which <code>renderFinishedSemaphores</code> entry to signal and which one presentation will wait on.
+Because a swap chain can (and, depending on the present mode, often does) have more images than <code>MAX_FRAMES_IN_FLIGHT</code>, and because there’s no guarantee that consecutive <code>acquireNextImage</code> calls return image indices in the same repeating pattern as <code>frameIndex</code>, a semaphore sized and indexed by <code>frameIndex</code> could end up being signaled again by a new frame while the presentation engine is still waiting on it from a previous one.
+Sizing <code>renderFinishedSemaphores</code> by the actual number of swap chain images sidesteps that entirely: there’s always one semaphore per image, so the image index alone is enough to keep signaling and waiting correctly paired, no matter how the driver happens to hand out images.</p>
+</div>
+<div class="paragraph">
+<p>To use the right objects every frame, we need to keep track of the current frame.
+We will use a frame index for that purpose:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">uint32_t</span> frameIndex = <span class="hljs-number">0</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><code>commandBuffer</code> is now a vector too, so <code>recordCommandBuffer</code> can no longer
+use it directly - add a local reference to the buffer for the current frame
+at the top of the function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">recordCommandBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> imageIndex)</span>
+</span>{
+    <span class="hljs-keyword">auto</span> &amp;commandBuffer = commandBuffers[frameIndex];
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>drawFrame</code> function can now be modified to use the right objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+		<span class="hljs-keyword">auto</span> fenceResult = device.waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
+		<span class="hljs-keyword">if</span> (fenceResult != vk::Result::eSuccess)
+		{
+			<span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"failed to wait for fence!"</span>);
+		}
+		device.resetFences(*inFlightFences[frameIndex]);
+
+		<span class="hljs-keyword">auto</span> [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *presentCompleteSemaphores[frameIndex], <span class="hljs-literal">nullptr</span>);
+
+		commandBuffers[frameIndex].reset();
+		recordCommandBuffer(imageIndex);
+
+		<span class="hljs-function">vk::PipelineStageFlags <span class="hljs-title">waitDestinationStageMask</span><span class="hljs-params">(vk::PipelineStageFlagBits::eColorAttachmentOutput)</span></span>;
+		<span class="hljs-keyword">const</span> vk::SubmitInfo   submitInfo{.waitSemaphoreCount   = <span class="hljs-number">1</span>,
+		                                  .pWaitSemaphores      = &amp;*presentCompleteSemaphores[frameIndex],
+		                                  .pWaitDstStageMask    = &amp;waitDestinationStageMask,
+		                                  .commandBufferCount   = <span class="hljs-number">1</span>,
+		                                  .pCommandBuffers      = &amp;*commandBuffers[frameIndex],
+		                                  .signalSemaphoreCount = <span class="hljs-number">1</span>,
+		                                  .pSignalSemaphores    = &amp;*renderFinishedSemaphores[imageIndex]};
+		<span class="hljs-built_in">queue</span>.submit(submitInfo, *inFlightFences[frameIndex]);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Of course, we shouldn’t forget to advance to the next frame every time:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    ...
+
+    frameIndex = (frameIndex + <span class="hljs-number">1</span>) % MAX_FRAMES_IN_FLIGHT;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By using the modulo (%) operator, we ensure that the frame index loops around after every <code>MAX_FRAMES_IN_FLIGHT</code> enqueued frames.</p>
+</div>
+<div class="paragraph">
+<p>We’ve now implemented all the necessary synchronization to ensure that there
+are no more than <code>MAX_FRAMES_IN_FLIGHT</code> frames of work enqueued and that
+these frames are not stepping over each other.
+Note that it is fine for other parts of the code, like the final cleanup, to rely on more rough synchronization like <code>vk::raii::Device::waitIdle</code>.
+You should decide on which approach to use based on performance requirements.</p>
+</div>
+<div class="paragraph">
+<p>Additionally, we could use timeline semaphores instead of the binary
+semaphores presented here.  To see an example of how to use timeline
+semaphores, look at <a href="../../11_Compute_Shader.html" class="xref page">compute shader chapter</a>
+.  Note that timeline semaphores are especially useful for dealing with a
+compute and a graphics queue as in that example.  This method of simple
+binary semaphores could be thought of as the more traditional approach to
+synchronization.</p>
+</div>
+<div class="paragraph">
+<p>To learn more about synchronization through examples, have a look at <a href="https://github.com/KhronosGroup/Vulkan-Docs/wiki/Synchronization-Examples#swapchain-image-acquire-and-present">this extensive overview</a> by Khronos.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="../04_Swap_chain_recreation.html" class="xref page">next
+chapter</a> we’ll deal with one more small thing required for a well-behaved Vulkan program.</p>
+</div>
+<div class="paragraph">
+<p><a href="../../_attachments/16_frames_in_flight.cpp">C++ code</a> /
+<a href="../../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../../_attachments/09_shader_base.slang">Slang shader</a> /
+<a href="../../_attachments/09_shader_base.vert">GLSL Vertex shader</a> /
+<a href="../../_attachments/09_shader_base.frag">GLSL Fragment shader</a></p>
+</div>
+</article>
+</body>
+</html>

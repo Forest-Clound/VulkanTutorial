@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Display Time Prediction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Display Time Prediction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_1_locating_the_user_xrlocateviews">1. Locating the User (xrLocateViews)</a></li><li data-level="1"><a href="#_2_simulation_alignment_syncing_physics">2. Simulation Alignment: Syncing Physics</a></li><li data-level="1"><a href="#_advanced_correlating_gpu_time_and_physics_poses">Advanced: Correlating GPU Time and Physics Poses</a></li><li data-level="1"><a href="#_the_danger_of_clock_drift">The Danger of Clock Drift</a></li><li data-level="1"><a href="#_next_steps_minimizing_latency">Next Steps: Minimizing Latency</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The key to a stable and immersive spatial experience is aligning our engine’s internal state with the future point in time when the user will actually see the frame. This is where <code>predictedDisplayTime</code> from <code>XrFrameState</code> comes into play. We must use this timestamp for two critical tasks: <strong>Locating the User’s Head (the View)</strong> and <strong>Calculating our Simulation (Physics and Animation)</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Correctly utilizing the predicted display time is a mandatory requirement for XR applications. Failing to align your simulation and rendering with this timestamp will lead to "swim" and motion sickness.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_locating_the_user_xrlocateviews"><a class="anchor" href="#_1_locating_the_user_xrlocateviews"></a>1. Locating the User (<code>xrLocateViews</code>)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we render our views, we need to know exactly where the user’s eyes will be. If we use the "current" head pose, the frame will appear to lag. We use <code>xrLocateViews</code> to ask the runtime to predict the user’s pose for the future <code>displayTime</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Predicting where the user will be at the moment of display</span>
+XrViewLocateInfo viewLocateInfo{
+    .type = XR_TYPE_VIEW_LOCATE_INFO,
+    .viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+    .displayTime = frameState.predictedDisplayTime,
+    .space = xrAppSpace
+};
+
+XrViewState viewState{XR_TYPE_VIEW_STATE};
+<span class="hljs-keyword">uint32_t</span> viewCountOutput;
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrView&gt; <span class="hljs-title">views</span><span class="hljs-params">(viewCount, {XR_TYPE_VIEW})</span></span>;
+xrLocateViews(xrSession, &amp;viewLocateInfo, &amp;viewState, viewCount, &amp;viewCountOutput, views.data());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The resulting <code>XrView</code> array contains the predicted <strong>Pose</strong> and <strong>FOV</strong>. Note that FOV can change—some headsets use dynamic lenses that shift based on focus, so we must update our projection matrices <strong>every frame</strong> using these values.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_simulation_alignment_syncing_physics"><a class="anchor" href="#_2_simulation_alignment_syncing_physics"></a>2. Simulation Alignment: Syncing Physics</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It’s not just the camera that must be predicted; our entire world simulation (physics, animations, and particle systems) must be aligned with <code>predictedDisplayTime</code>.</p>
+</div>
+<div class="paragraph">
+<p>If we use a different delta time for our simulation (like a fixed 60Hz update) than for our view prediction, objects in the world will appear to "jitter" relative to the user’s head movement. In our engine, we calculate our simulation’s delta time based on the difference between the predictions of the current and previous frames.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">double</span> deltaTime = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">double</span>&gt;(currentPredictedTime - lastPredictedTime) / <span class="hljs-number">1e9</span>; <span class="hljs-comment">// Convert nanoseconds to seconds</span>
+engine.update(deltaTime);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_correlating_gpu_time_and_physics_poses"><a class="anchor" href="#_advanced_correlating_gpu_time_and_physics_poses"></a>Advanced: Correlating GPU Time and Physics Poses</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While the runtime provides the best-guess pose, Vulkan allows you to refine the alignment further:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Correlating GPU Execution Time</strong>: You can correlate GPU-side execution time with the OpenXR system clock. This enables you to measure exactly how long your vertex shaders take to transform the scene, allowing for "Dynamic Complexity" scaling to keep your engine’s render time perfectly within the predicted display window.</p>
+</li>
+<li>
+<p><strong>Physics-Aware Pose Adjustments</strong>: If the user’s head is about to clip through a virtual wall, you can use Vulkan <strong>Compute Shaders</strong> to perform real-time "Pose Clamping," adjusting the OpenXR prediction based on your engine’s physics data before the final rendering pass.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_danger_of_clock_drift"><a class="anchor" href="#_the_danger_of_clock_drift"></a>The Danger of Clock Drift</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A common mistake in XR development is to use <code>std::chrono::now()</code> or <code>glfwGetTime()</code> to drive simulation. These clocks are decoupled from the XR runtime’s heartbeat.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>System Clock</strong>: Measures real-world wall time.</p>
+</li>
+<li>
+<p><strong>XR Clock</strong>: Measures the display strobes of the headset hardware.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Even if they start at the same time, they will eventually <strong>Drift</strong>. After 30 minutes of gameplay, your physics engine might be 5ms ahead or behind the display’s actual refresh cycle. This drift is what causes "random" stutters and hitches that are impossible to debug if you don’t use the <code>predictedDisplayTime</code> consistently.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on time prediction, check out the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrLocateViews">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_next_steps_minimizing_latency"><a class="anchor" href="#_next_steps_minimizing_latency"></a>Next Steps: Minimizing Latency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that our frame loop is correctly paced and our simulation is aligned with the future, we have established the foundation for a high-quality spatial experience. In the next chapter, we will explore <strong>Late Latching</strong> and how <strong>Timeline Semaphores</strong> can help us shave off those final microseconds of "swim."</p>
+</div>
+<div class="paragraph">
+<p><a href="02_xr_lifecycle.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

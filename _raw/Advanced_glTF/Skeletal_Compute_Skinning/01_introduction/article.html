@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Advanced Skeletal & Compute Skinning :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Advanced Skeletal &amp; Compute Skinning</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_skinning_actually_is">What Skinning Actually Is</a></li><li data-level="1"><a href="#_what_you_need_to_know_first">What You Need to Know First</a></li><li data-level="1"><a href="#_the_plan_for_this_chapter">The Plan for This Chapter</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_skinning_actually_is"><a class="anchor" href="#_what_skinning_actually_is"></a>What Skinning Actually Is</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you have worked through the "Building a Simple Engine" series, you have already seen skeletal animation in action. We loaded a glTF file, parsed its animation channels, and updated the bone matrices each frame to move the model’s joints. But in that tutorial, we deliberately kept things straightforward: the mesh deformation—the actual process of making the vertices <strong>follow</strong> the bones—happened in the vertex shader, one vertex at a time, as part of the normal rasterization pipeline.</p>
+</div>
+<div class="paragraph">
+<p>That approach works. For simple scenes with a handful of animated characters, it is perfectly acceptable. But it carries a hidden cost that only becomes apparent at scale: every system that needs access to the deformed mesh has to do the math itself, in isolation.</p>
+</div>
+<div class="paragraph">
+<p>Think about what happens when you add physics to your scene. Your character’s ragdoll needs to know where the mesh surface is so that environmental objects collide with the <strong>animated</strong> body, not with the original T-pose. But your physics engine doesn’t know about your vertex shader. It can’t see the deformed positions. So either you run an entire second skinning calculation on the CPU for the physics system, or you accept that your physics colliders will be in the wrong place—an approximation that looks increasingly bad the more dramatic the animation.</p>
+</div>
+<div class="paragraph">
+<p>Add ray tracing to that picture and the problem compounds. A Vulkan Ray Tracing Acceleration Structure—the data structure that enables effects like reflections, ambient occlusion, and ray-traced shadows—is built from the mesh’s vertex positions. If those positions are still in T-pose because the skinning only happens in the rasterization vertex shader, then your shadows and reflections will be cast by a lifeless mannequin instead of your animated character.</p>
+</div>
+<div class="paragraph">
+<p>The solution to all of these problems is a strategy we call <strong>"Skin Once, Use Everywhere."</strong> Instead of skinning the mesh as a side effect of rendering it, we skin the mesh <strong>first</strong>, as a dedicated step, and store the resulting deformed vertex positions in a GPU buffer. The rasterizer, the ray tracer, and the physics system all then read from that <strong>same</strong> buffer. Every system sees the correct, animated mesh, and we only do the expensive deformation math once per frame.</p>
+</div>
+<div class="paragraph">
+<p>Implementing this strategy requires moving the skinning work from the vertex shader into a <strong>Vulkan Compute Shader</strong>. This chapter is about building that compute-based skinning pipeline from the ground up.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_you_need_to_know_first"><a class="anchor" href="#_what_you_need_to_know_first"></a>What You Need to Know First</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before diving into the implementation, it is worth being explicit about what this chapter assumes you already understand, and what it will teach you from scratch.</p>
+</div>
+<div class="paragraph">
+<p>You should be comfortable with the basics of glTF skeletal animation from the "Building a Simple Engine" series. Specifically, you should understand what <strong>joints</strong> and <strong>skins</strong> are in a glTF file, how animation channels drive bone transformations over time, and how the <code>AnimationSampler</code> and <code>AnimationChannel</code> structures work together to produce a pose. If any of those terms are unfamiliar, you should revisit that material before continuing here.</p>
+</div>
+<div class="paragraph">
+<p>You should also have a solid grasp of the <strong>Scene Graph</strong> system we built in the previous chapter of this series. The skinning system we are about to build is deeply integrated with that hierarchy. We will be reading joint world matrices directly from our <code>Node</code> array, so understanding how those matrices are calculated and cached using the Dirty Flag pattern is essential.</p>
+</div>
+<div class="paragraph">
+<p>What this chapter <strong>will</strong> teach you is the mathematical relationship between a vertex’s rest position and its animated position—specifically, the role of the <strong>Inverse Bind Matrix</strong> and how it anchors the skinning calculation to the original T-pose. It will then show you how to encode that math in a Vulkan Compute shader, how to manage the input and output buffers, and how to structure the pipeline so that the output can be consumed by multiple downstream systems simultaneously.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_plan_for_this_chapter"><a class="anchor" href="#_the_plan_for_this_chapter"></a>The Plan for This Chapter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We will build this system in layers. First, we will establish the mathematical foundation—exactly what computation we need to perform on each vertex, and why. Without understanding the math, the shader code is just a sequence of matrix multiplications that produce magic. With it, every line of the shader becomes a deliberate, principled step.</p>
+</div>
+<div class="paragraph">
+<p>Second, we will design and implement the Vulkan Compute pipeline. This involves creating shader storage buffers for the input vertices, the joint matrices, and the output vertices, writing the compute shader in Slang, and dispatching it correctly each frame.</p>
+</div>
+<div class="paragraph">
+<p>Third, we will wire up the output buffer as a shared resource. We will show how the rasterization pipeline reads from it instead of the original vertex buffer, how to use it as the geometry source for a ray tracing Bottom-Level Acceleration Structure (BLAS), and how to expose it to a physics system for accurate collision queries.</p>
+</div>
+<div class="paragraph">
+<p>Finally, we will tackle the more sophisticated aspects of animation: <strong>cubic spline interpolation</strong> for smooth, natural movement, and <strong>cross-fade blending</strong> for transitioning between animation clips—including the critical case of blending from a scripted animation into a physics-driven ragdoll.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_skinning_math.html" class="xref page">Next: The Mathematics of Skinning</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synchronization and Streaming :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Synchronization and Streaming</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_idea">The idea</a></li><li data-level="1"><a href="#_the_background_uploader">The background uploader</a></li><li data-level="1"><a href="#_the_safe_point_for_descriptor_updates">The safe point for descriptor updates</a></li><li data-level="1"><a href="#_synchronization_2_in_practice">Synchronization 2 in practice</a></li><li data-level="1"><a href="#_a_typical_textures_journey">A typical texture’s journey</a></li><li data-level="1"><a href="#_tips_and_pitfalls">Tips and pitfalls</a></li><li data-level="1"><a href="#_where_to_look_in_the_code">Where to look in the code</a></li><li data-level="1"><a href="#_future_work_ideas">Future work ideas</a></li><li data-level="1"><a href="#_what_to_read_next">What to read next</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Modern Vulkan gives us powerful tools to keep the GPU busy while assets stream in. This engine uses a background uploader, a dedicated transfer queue, and Synchronization 2 to avoid stalls and flicker. Let’s walk through the moving parts and how they fit together.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_idea"><a class="anchor" href="#_the_idea"></a>The idea</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>File I/O and staging happen off the render thread.</p>
+</li>
+<li>
+<p>GPU copies and layout transitions run on a transfer queue, not the graphics queue.</p>
+</li>
+<li>
+<p>A timeline semaphore lets graphics wait for “the latest finished upload” without micro‑managing per‑resource fences.</p>
+</li>
+<li>
+<p>We only update descriptors at a safe point (right after waiting for the in‑flight frame’s fence) so we never write into sets that the GPU is still using.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This keeps the frame loop simple and responsive—even while large textures stream in.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_background_uploader"><a class="anchor" href="#_the_background_uploader"></a>The background uploader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We enqueue texture jobs (transcode/IO → staging buffer → device image). A dedicated thread:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Batches pending copies into a command buffer on the transfer queue.</p>
+</li>
+<li>
+<p>Records layout transitions from <code>TRANSFER_DST_OPTIMAL</code> to <code>SHADER_READ_ONLY_OPTIMAL</code> using Synchronization 2.</p>
+</li>
+<li>
+<p>Submits once, signaling a monotonically increasing timeline value.</p>
+</li>
+<li>
+<p>Notifies the renderer which textures are now “ready to sample.”</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The render submit includes a wait on the latest uploads timeline value, so textures are available by the time we draw.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_safe_point_for_descriptor_updates"><a class="anchor" href="#_the_safe_point_for_descriptor_updates"></a>The safe point for descriptor updates</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan won’t let us mutate a descriptor set that’s currently in use. The engine does this instead:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>At the start of each frame, we wait for the fence associated with that frame‑in‑flight.</p>
+</li>
+<li>
+<p>Now it’s safe to update this frame’s descriptor sets (they aren’t in use).</p>
+</li>
+<li>
+<p>We refresh image bindings with the uploaded texture’s view/sampler at this point.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>As a result there’s no texture “flip‑flop” or flicker: once a real texture replaces a placeholder, it stays.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronization_2_in_practice"><a class="anchor" href="#_synchronization_2_in_practice"></a>Synchronization 2 in practice</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Uploads path uses <code>vkCmdPipelineBarrier2</code> with clear, minimal scopes:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Staging → image copy: make the destination image <code>TRANSFER_DST_OPTIMAL</code>.</p>
+</li>
+<li>
+<p>After the final copy: transition to <code>SHADER_READ_ONLY_OPTIMAL</code> (src stage = <code>eTransfer</code>, dst stage = <code>eFragmentShader</code>).</p>
+</li>
+<li>
+<p>Ownership transfers only if the transfer and graphics queues use different families (most desktop drivers share families).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>On the graphics side, we keep attachment layout transitions outside of any dynamic render pass instance and also use <code>vkCmdPipelineBarrier2</code> for readability.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_a_typical_textures_journey"><a class="anchor" href="#_a_typical_textures_journey"></a>A typical texture’s journey</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Job enqueued with a file path.</p>
+</li>
+<li>
+<p>Background thread: load/transcode to staging, allocate device image, record copies.</p>
+</li>
+<li>
+<p>Submit to transfer queue; signal timeline.</p>
+</li>
+<li>
+<p>Renderer’s next frame begins; the per‑frame fence unblocks.</p>
+</li>
+<li>
+<p>Descriptor for this frame updates to point at the uploaded image (safe point).</p>
+</li>
+<li>
+<p>Draw: fragment shader samples the new texture without stalls.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tips_and_pitfalls"><a class="anchor" href="#_tips_and_pitfalls"></a>Tips and pitfalls</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Keep descriptor updates at the safe point. Avoid updating in‑use sets.</p>
+</li>
+<li>
+<p>Use the transfer queue for bulk copies; keep the graphics queue focused on drawing.</p>
+</li>
+<li>
+<p>Prefer Synchronization 2 for clarity (stage/access pairs are explicit, transitions stand out).</p>
+</li>
+<li>
+<p>Batch uploads: the fewer submits, the lower the CPU overhead.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>That’s all it takes to make streaming feel “invisible” to the player—and tidy to maintain.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>High-level scene load and job enqueue:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>scene_loading.cpp</code></p>
+</li>
+<li>
+<p><code>resource_manager.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Texture/image creation + upload path:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_resources.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Transfer queue submission + synchronization helpers:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_utils.cpp</code></p>
+</li>
+<li>
+<p><code>vulkan_device.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Frame “safe point” (per-frame fence wait) and descriptor refresh:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Descriptor update patterns (why we update at the safe point):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>Descriptor_Indexing_UpdateAfterBind.adoc</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_future_work_ideas"><a class="anchor" href="#_future_work_ideas"></a>Future work ideas</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to push streaming further:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Stream by mip level (low mips first), then refine in the background.</p>
+</li>
+<li>
+<p>Add a small streaming HUD (bytes queued, bytes uploaded, textures ready) behind a development build flag.</p>
+</li>
+<li>
+<p>Add per-resource priorities (camera distance, importance tags) so the most noticeable assets arrive first.</p>
+</li>
+<li>
+<p>Add “hot reload” for textures to validate descriptor lifetime rules under rapid churn.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next"><a class="anchor" href="#_what_to_read_next"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><code>Synchronization_2_Frame_Pacing.adoc</code></p>
+</li>
+<li>
+<p><code>Descriptor_Indexing_UpdateAfterBind.adoc</code></p>
+</li>
+<li>
+<p><code>Ray_Query_Rendering.adoc</code></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

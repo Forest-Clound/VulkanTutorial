@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Post-Process Warping and Lens Distortion :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Post-Process Warping and Lens Distortion</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_physics_of_the_lens_why_warp">The Physics of the Lens: Why Warp?</a></li><li data-level="1"><a href="#_mathematical_models_of_distortion">Mathematical Models of Distortion</a></li><li data-level="1"><a href="#_advanced_dlss_and_custom_distortion_kernels">Advanced: DLSS and Custom Distortion Kernels</a></li><li data-level="1"><a href="#_chromatic_aberration_the_rainbow_effect">Chromatic Aberration: The Rainbow Effect</a></li><li data-level="1"><a href="#_rendering_1_2x_the_oversampling_tax">Rendering 1.2x: The Oversampling Tax</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Warping is fundamental to head-mounted displays (HMDs) to counteract the physical <strong>Pin-Cushion Distortion</strong> of the lenses.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>What your OpenXR Runtime is Probably Doing</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While we teach the underlying mathematics and Vulkan implementation of lens warping, for most commercial HMDs, these operations are handled internally by the runtime’s compositor. Understanding this process is critical for developing custom hardware or implementing advanced post-warp effects that go beyond the standard runtime pipeline.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_physics_of_the_lens_why_warp"><a class="anchor" href="#_the_physics_of_the_lens_why_warp"></a>The Physics of the Lens: Why Warp?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>VR lenses are designed to take a tiny display and magnify it to cover your entire field of view. This magnification is not uniform, introducing <strong>Pin-Cushion Distortion</strong>.</p>
+</div>
+<div class="paragraph">
+<p>To counteract this, the engine must apply a <strong>Barrel Distortion</strong> post-process. By "squeezing" the corners in our shader, the lens’s physical stretch pulls them back into their correct rectilinear positions.</p>
+</div>
+<div class="paragraph">
+<p>While most runtimes apply this distortion implicitly, you can implement your own for custom hardware or advanced effects like <strong>Chromatic Aberration Correction</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_mathematical_models_of_distortion"><a class="anchor" href="#_mathematical_models_of_distortion"></a>Mathematical Models of Distortion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Most lens distortion can be modeled using a radial polynomial (like the <strong>Brown-Conrady</strong> model). This model uses coefficients ($k_1, k_2, k_3$) to shift the $(u, v)$ coordinates based on their distance from the optical center.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Applying a simple radial distortion model in Slang</span>
+<span class="hljs-type">float2</span> ApplyDistortion(<span class="hljs-type">float2</span> uv, <span class="hljs-type">float2</span> k)
+{
+    <span class="hljs-type">float2</span> center = <span class="hljs-type">float2</span>(<span class="hljs-number">0.5</span>, <span class="hljs-number">0.5</span>);
+    <span class="hljs-type">float2</span> d = uv - center;
+    <span class="hljs-type">float</span> r2 = <span class="hljs-built_in">dot</span>(d, d);
+
+    <span class="hljs-comment">// Barrel distortion: shifts pixels towards the center based on distance</span>
+    <span class="hljs-type">float2</span> distortedD = d * (<span class="hljs-number">1.0</span> + k.x * r2 + k.y * r2 * r2);
+
+    <span class="hljs-keyword">return</span> center + distortedD;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>On the C++ side, we use designated initializers to bind our source renders for these post-process passes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Binding the source render for post-process warping using designated initializers</span>
+vk::DescriptorImageInfo sourceInfo{
+    .sampler = *linearSampler,
+    .imageView = *sourceView,
+    .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal
+};
+
+vk::WriteDescriptorSet write{
+    .dstSet = *postProcessSet,
+    .dstBinding = <span class="hljs-number">0</span>,
+    .descriptorCount = <span class="hljs-number">1</span>,
+    .descriptorType = vk::DescriptorType::eSampledImage,
+    .pImageInfo = &amp;sourceInfo
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_dlss_and_custom_distortion_kernels"><a class="anchor" href="#_advanced_dlss_and_custom_distortion_kernels"></a>Advanced: DLSS and Custom Distortion Kernels</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allow us to push the boundaries of HMD post-processing:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>DLSS and Super Resolution</strong>: You can implement your own <strong>Deep Learning Super Sampling</strong> pass before the runtime’s warp. This ensures the compositor receives a high-detail image even from a lower-resolution source, providing visual clarity beyond standard OpenXR pipelines.</p>
+</li>
+<li>
+<p><strong>Custom Post-Warp Effects</strong>: Using Vulkan’s <strong>Shader Objects</strong>, you can dynamically inject effects like localized lens flare or optical film grain directly into the final composition pass, bypassing the runtime’s "black box" compositor.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_chromatic_aberration_the_rainbow_effect"><a class="anchor" href="#_chromatic_aberration_the_rainbow_effect"></a>Chromatic Aberration: The Rainbow Effect</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Lenses also refract different wavelengths of light at different angles, creating "color fringing." To fix this, we apply a slightly different warp to each color channel.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-type">float4</span> color;
+<span class="hljs-comment">// We sample the source image three times with different distortion coefficients</span>
+color.r = sourceRender.SampleLevel(s, ApplyDistortion(uv, k_red), <span class="hljs-number">0</span>).r;
+color.g = sourceRender.SampleLevel(s, ApplyDistortion(uv, k_green), <span class="hljs-number">0</span>).g;
+color.b = sourceRender.SampleLevel(s, ApplyDistortion(uv, k_blue), <span class="hljs-number">0</span>).b;
+color.a = <span class="hljs-number">1.0</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_rendering_1_2x_the_oversampling_tax"><a class="anchor" href="#_rendering_1_2x_the_oversampling_tax"></a>Rendering 1.2x: The Oversampling Tax</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because warping "squeezes" the image, some areas are scaled down while others are scaled up. To prevent blurring in the center of your view, you must render your 3D scene at a <strong>Higher Resolution</strong> than the display (typically 1.2x to 1.4x).</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on post-process warping, check out the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#distortion">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_geometric_correction.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

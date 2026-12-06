@@ -1,0 +1,109 @@
+b001 h1       L10    | IREE (OpenXLA): Ahead‑of‑Time and JIT Compilation for ML
+b002 h2       L12    | Overview
+b003 p        L14    | IREE is an ML compiler and runtime that lowers models to highly efficient executables for multiple backends—Vulkan, Metal, CUDA, and CPU—with a strong focus on portability and small runtime footprint. Conceptually, IREE takes a high‑level model (commonly in StableHLO or other MLIR dialects), applies graph‑level and kernel‑level optimizations, and emits backend‑specific code (SPIR‑V for Vulkan). You ship the compiled artifact alongside a tiny runtime and call functions like regular library APIs.
+b004 p        L16    | If you want “hand‑written shader” performance without actually writing shaders, this is the path. It fits perfectly as the third path in this tutorial: compiler‑driven ML on Vulkan.
+b005 h3       L18    | If MLIR/StableHLO/XLA are new to you (60‑second primer)
+b006 p        L20    | You’ll see the terms MLIR, StableHLO, XLA, and OpenXLA in this chapter. Quick definitions so you’re not lost:
+b007 li       L22    | MLIR: a compiler infrastructure for building intermediate representations (IRs) and transformations. MLIR organizes concepts into “dialects” (collections of ops and types) that represent different stages or domains. IREE uses MLIR internally to lower ML graphs toward targets like Vulkan (via SPIR‑V). StableHLO itself is an MLIR dialect. See [Glossary](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html).
+b008 li       L23    | StableHLO: a standardized intermediate representation (IR) for ML graphs. Think of it as a portable “assembly language” for neural nets after export from frameworks. Many tools can produce/consume it.
+b009 li       L24    | XLA: a mature compiler (from the OpenXLA project) used primarily by TensorFlow/JAX to lower StableHLO/HLO to CPU/GPU backends.
+b010 li       L25    | IREE: another OpenXLA project focused on producing deployable artifacts for targets like Vulkan (via SPIR‑V), Metal, CUDA, and CPU—with a small runtime.
+b011 p        L27    | For Vulkan, the typical path is: StableHLO → IREE → SPIR‑V (runs on Vulkan). If your model isn’t in StableHLO yet, don’t worry—you can start from ONNX or TFLite and convert. We cover the background in [OpenXLA: XLA and StableHLO](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html), and concise definitions (including MLIR) live in the [Glossary](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html).
+b012 h2       L29    | What You’ll Build in This Chapter
+b013 p        L31    | By the end, you’ll have a repeatable pipeline and application code that:
+b014 li       L33    | Converts/export a trained model into StableHLO/MLIR that IREE understands
+b015 li       L34    | Compiles that model to a `.vmfb` artifact targeting Vulkan
+b016 li       L35    | Loads the module from C++ and executes it repeatedly with new inputs
+b017 li       L36    | Packages the artifact with your app (desktop and Android/embedded)
+b018 li       L37    | Knows where to look when something goes wrong (unsupported ops, shapes, device)
+b019 h2       L39    | When to Use IREE
+b020 p        L41    | For most games and apps, ONNX Runtime or TensorFlow Lite will get you to production faster. Choose IREE when:
+b021 li       L43    | You want a small runtime with AOT compilation for tight deployments (embedded/mobile/desktop tools).
+b022 li       L44    | You need Vulkan as a first‑class target (ship SPIR‑V and run on any vendor that supports Vulkan compute).
+b023 li       L45    | You want portable performance across vendors without vendor SDK dependencies.
+b024 li       L46    | You’re comfortable running a compile step in your build/CI and shipping the compiled module.
+b025 h2       L48    | End‑to‑End Workflow (Practical)
+b026 p        L50    | The simplest path today is: export to StableHLO (or import via upstream tools), compile with `iree-compile` targeting Vulkan, then load and invoke the compiled module from C/C++.
+b027 h3       L52    | 0) Tools You’ll Need
+b028 p        L54    | Before we talk concepts or show commands, let’s make sure you can actually run them. You’ll use two pieces: the IREE command‑line tools (the compiler and a few helpers) and the IREE runtime that your C/C++ application links against. For day‑to‑day desktop development the quickest path is to install the CLI with Python wheels, then verify things are on your PATH.
+b029 code bash     L57    (5 lines, kept as is)
+b030 p        L64    | For your application, you’ll link to IREE’s small C runtime. On some platforms you can consume prebuilt packages; on others you’ll build from source and install CMake packages/headers into a known prefix that your project can find. We’ll show CMake notes later in this chapter when we wire up a minimal C++ program.
+b031 p        L66    | That’s the whole toolbox for getting started: a compiler you’ll run in your build or CI, and a lightweight runtime you’ll link into your app.
+b032 h2       L68    | The idea before the commands
+b033 p        L70    | Here’s the mental model. You start with a trained model in a compiler‑friendly form (most commonly StableHLO, which is an MLIR dialect). IREE takes that model, optimizes it, and lowers it to target code—SPIR‑V for Vulkan—then packages it into a single file (`.vmfb`). At runtime, your app loads that file, points IREE at your Vulkan device, and invokes functions by name. No shader authoring, no driver‑specific SDKs—just a tiny runtime recording Vulkan compute work on your behalf.
+b034 p        L72    | If MLIR or StableHLO are new terms, treat MLIR as the compiler framework and StableHLO as “portable ML assembly.” XLA and IREE are both part of OpenXLA: XLA is commonly used by TensorFlow/JAX; IREE is the deploy‑focused path we use to reach Vulkan. You’ll find crisp definitions in the [Glossary](https://docs.vulkan.org/tutorial/latest/ML_Inference/glossary.html) and a short explainer in [OpenXLA](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/15_openxla.html). The only thing you need to remember for this chapter is the flow: StableHLO → IREE → SPIR‑V (runs on Vulkan).
+b035 h2       L74    | What you’ll build in this chapter
+b036 p        L76    | We’ll build a repeatable pipeline you can drop into any project: export a trained model to a form IREE understands, compile it to a `.vmfb` that targets Vulkan, load it from C++, and call it in a loop with new inputs. Along the way we’ll talk about packaging the artifact next to your app and how to diagnose the common “first run” problems (wrong function name, unsupported ops, shape mismatches, device issues).
+b037 h2       L78    | When to use IREE
+b038 p        L80    | For many applications, ONNX Runtime or TensorFlow Lite is the quickest path to production. Reach for IREE when you want a small runtime and ahead‑of‑time compilation, you need Vulkan as a first‑class target across vendors, and you’re happy to run a compile step in your build or CI and ship the compiled module as part of your app.
+b039 h2       L82    | End‑to‑end workflow
+b040 p        L84    | The normal day‑to‑day flow is: export to StableHLO (or convert from your framework), compile with `iree-compile` for Vulkan, then load and call the compiled module from C/C++.
+b041 h3       L86    | 1) Export or prepare the model
+b042 p        L88    | Start by exporting your trained model to something the compiler can understand. StableHLO is the most direct route. If you’re starting from ONNX or TFLite, convert to StableHLO using the current tools in your framework’s ecosystem—the exact command evolves, but the path is well‑worn. We’ll keep Python to a minimum here; the goal is simply to produce StableHLO (or MLIR) that `iree-compile` can consume.
+b043 p        L90    | While you’re here, lock down shapes and layouts. If your function has dynamic dimensions, decide what you’ll actually use at runtime and be consistent between export and invocation. And pick a tensor layout (NCHW or NHWC) that matches your Vulkan preprocessing so you’re not shuffling data later.
+b044 h3       L92    | 2) Compile for Vulkan
+b045 p        L94    | Now compile to a deployable module (`.vmfb`):
+b046 code bash     L97    (3 lines, kept as is)
+b047 p        L102   | That `--iree-hal-target-backends=vulkan` flag selects the Vulkan backend (IREE will emit SPIR‑V under the hood). You can add flags for numerics and layouts—fp16 is often a good step once you’ve verified correctness—but start simple and measure first.
+b048 p        L104   | Verifying the compiled module without writing any code:
+b049 code bash     L107   (8 lines, kept as is)
+b050 p        L117   | If your function name isn’t `main`, use whatever your export produced.
+b051 h3       L119   | 3) Minimal Runtime: Load and Invoke
+b052 p        L121   | IREE’s runtime is a small C API. Here’s a minimal, self‑contained skeleton that loads a compiled module, creates a Vulkan device, and runs an entry function. It’s written in C++ for brevity but uses the C API types.
+b053 code cpp      L124   (96 lines, kept as is)
+b054 p        L222   | This is intentionally minimal. Real apps pool devices/queues, reuse lists, and pre‑allocate buffers. The HAL module bridges the compiled program with your Vulkan device so dispatches are recorded and executed on Vulkan under the hood.
+b055 h4       L224   | Reusing Inputs/Outputs Efficiently
+b056 p        L226   | For real-time apps, you’ll call the same function many times. Reuse your `iree_vm_context_t`, keep a pre-allocated input `iree_hal_buffer_view_t` that you update in place each frame, and keep the `iree_vm_list_t` containers around. Avoid recreating the VM, driver, device, and context per call.
+b057 h4       L228   | Function Names and Signatures
+b058 p        L230   | Exported functions are identified by name (e.g., `module.my_inference`). List them with `--list-functions` as shown above. If your model has multiple inputs or dynamic shapes, prepare a `iree_vm_list_t` with items in the expected order and shapes. Mismatched ranks/dtypes will return a descriptive `iree_status_t` at invocation.
+b059 h3       L232   | 4) Integrate With Your Vulkan App
+b060 p        L234   | The easiest integration is to let IREE own its Vulkan device and run on a dedicated compute queue. If you need tighter control (sharing an existing `VkInstance/VkDevice`), IREE’s Vulkan HAL supports wrapping externally‑created Vulkan handles. Start with the simple path; move to shared devices when you need explicit interop or synchronization with your renderer.
+b061 p        L236   | Two practical patterns you can ship today:
+b062 p        L238   | 1\) Simple host copies at the boundary (recommended first):
+b063 li       L240   | Preprocess in Vulkan → copy results to a host-visible buffer → upload into IREE input buffer
+b064 li       L241   | Run IREE → copy output back to host if needed → upload/consume in Vulkan This is easy to validate and isolates concerns while you’re proving correctness.
+b065 p        L243   | 2\) Single-owner device (advanced):
+b066 li       L245   | Allow IREE to create the Vulkan device and run inference; keep your own Vulkan work on separate queues (or time-sliced) and pass data via transfers. When you’re bounded by copies, explore sharing/wrapping your device so IREE records into the same VkDevice you use for rendering. This requires careful synchronization and version-matching with IREE’s HAL—do this after you have a working app.
+b067 p        L247   | We keep preprocessing/postprocessing in Vulkan for consistency with the rest of this tutorial: your graphics/compute code handles images and visualization; IREE handles the model math.
+b068 h2       L249   | Build & Packaging Notes (CMake)
+b069 p        L251   | How you link the runtime depends on how you obtained IREE:
+b070 li       L253   | If you installed IREE with CMake packages: use `find_package` and link the runtime and Vulkan HAL targets provided by your installation.
+b071 li       L254   | If you built from source and have headers/libs locally: add include paths and libraries directly.
+b072 p        L256   | Sketch (adjust target names to your installation):
+b073 code cmake    L259   (13 lines, kept as is)
+b074 p        L274   | Package the `.vmfb` next to your executable or inside your game/app assets folder. Load it by relative path or your engine’s virtual file system.
+b075 h2       L276   | Pre/Post‑Processing
+b076 p        L278   | IREE focuses on the model itself. Keep your image preprocessing and postprocessing in Vulkan (or CPU) as described elsewhere in this tutorial. A common pattern is:
+b077 p        L280   | 1\) Vulkan compute pass to resize/normalize into a tensor buffer 2) IREE invocation on that tensor 3) Vulkan pass (or CPU) for post‑processing/visualization
+b078 p        L282   | This keeps copies to a minimum and lets you overlap work with async compute.
+b079 h2       L284   | Validating Your Pipeline
+b080 p        L286   | Before integrating deeply, prove correctness quickly:
+b081 p        L288   | 1\) Run the model with your actual input tensors via `iree-run-module` and capture outputs to disk. 2) Run the same model via PyTorch/ONNX Runtime on CPU and save outputs. 3) Compare numerically (MAE/MSE). If they differ significantly, fix export/normalization first.
+b082 h2       L290   | Numerics and Performance Tips
+b083 li       L292   | Prefer fp16 when your model allows it. Compile with flags enabling fp16 math and measure.
+b084 li       L293   | Batch where it helps; IREE handles fused kernels well, but you still pay memory traffic costs.
+b085 li       L294   | Profile with your GPU tools. Even compiler‑generated kernels are bound by memory patterns.
+b086 p        L296   | Other practical knobs that often matter:
+b087 li       L298   | Avoid gratuitous layout conversions. Keep preprocessing layout aligned with what your exported graph expects.
+b088 li       L299   | Keep tensors device‑local and reuse allocations. Recreate as little as possible per frame.
+b089 li       L300   | Measure end‑to‑end latency (including copies). A perfectly fast kernel can still lose to bad plumbing.
+b090 h2       L302   | Android and Embedded Notes
+b091 li       L304   | Cross‑compile IREE runtime for your target (Android NDK or your embedded toolchain) and ship `.vmfb` with your assets.
+b092 li       L305   | Use the same `--iree-hal-target-backends=vulkan` module on desktop and mobile; Vulkan keeps it portable.
+b093 li       L306   | Keep binaries small by only linking backends you need (e.g., Vulkan + VM bytecode).
+b094 p        L308   | Practical deployment steps on Android:
+b095 p        L310   | 1\) Compile the `.vmfb` on your build machine and place it under `app/src/main/assets/`. 2) Build IREE runtime for your ABIs (e.g., `arm64-v8a`) and link it via your NDK project. 3) Load the asset at startup, create the VM/context/device once, and reuse them across frames. 4) Use asynchronous compute and timeline semaphores to overlap transfers and inference with rendering.
+b096 h2       L312   | NNEF Interop
+b097 p        L314   | If your source format is NNEF, convert to ONNX or StableHLO first. From there, the pipeline is the same: `iree-compile` to Vulkan, load with the runtime, and invoke. We’ll show a concrete end‑to‑end example in the Embedded NNEF chapter.
+b098 h2       L316   | Troubleshooting
+b099 li       L318   | “Function not found” at invoke: list functions with `--list-functions` and use the exported name. Ensure the module you ship is the one you compiled last.
+b100 li       L319   | “Unsupported op” during compile: simplify the model or change the export path; verify the op set is supported by StableHLO/IREE on your version.
+b101 li       L320   | Shape/dtype mismatch: check that your runtime tensor ranks and element types match the compiled signature exactly. Print shapes at the call site.
+b102 li       L321   | Vulkan device/instance errors: try a simpler system first (desktop with one GPU), disable validation layers, and confirm a minimal Vulkan app works on the machine.
+b103 h2       L323   | Shipping Checklist
+b104 li       L325   | Model export is scripted and versioned (hash the `.vmfb` in CI)
+b105 li       L326   | `iree-run-module` parity check vs golden reference passes
+b106 li       L327   | App creates VM/context/device once and reuses buffers
+b107 li       L328   | Pre/post‑processing runs in Vulkan, copies minimized and overlapped
+b108 li       L329   | Android/embedded build uses only required backends to minimize size
+b109 p        L331   | [Previous: ML Compilers Overview](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/11_ML_Compilers.html) \| [Next: Apache TVM](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/13_apache_tvm.html)

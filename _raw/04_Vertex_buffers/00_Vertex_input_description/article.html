@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vertex input description :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vertex input description</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_vertex_shader">Vertex shader</a></li><li data-level="1"><a href="#_vertex_data">Vertex data</a></li><li data-level="1"><a href="#_binding_descriptions">Binding descriptions</a></li><li data-level="1"><a href="#_attribute_descriptions">Attribute descriptions</a></li><li data-level="1"><a href="#_pipeline_vertex_input">Pipeline vertex input</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the next few chapters, we’re going to replace the hardcoded vertex data in the vertex shader with a vertex buffer in memory.
+We’ll start with the easiest approach of creating a CPU visible buffer and using <code>memcpy</code> to copy the vertex data into it directly, and after that we’ll see how to use a staging buffer to copy the vertex data to high performance memory.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vertex_shader"><a class="anchor" href="#_vertex_shader"></a>Vertex shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>First, change the vertex shader to no longer include the vertex data in the shader code itself.
+The vertex shader takes input from a vertex buffer by being declared in a
+struct in the proper order.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-keyword">struct</span> VSInput {
+    <span class="hljs-type">float2</span> inPosition;
+    <span class="hljs-type">float3</span> inColor;
+};
+
+<span class="hljs-keyword">struct</span> VSOutput
+{
+    <span class="hljs-type">float4</span> pos : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float3</span> color;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VSOutput vertMain(VSInput input) {
+    VSOutput output;
+    output.pos = <span class="hljs-type">float4</span>(input.inPosition, <span class="hljs-number">0.0</span>, <span class="hljs-number">1.0</span>);
+    output.color = input.inColor;
+    <span class="hljs-keyword">return</span> output;
+}
+
+<span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+    <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(vertIn.color, <span class="hljs-number">1.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>inPosition</code> and <code>inColor</code> variables are <em>vertex attributes</em>.
+They’re properties that are specified per-vertex in the vertex buffer just like we manually specified a position and color per vertex using the two arrays.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vertex_data"><a class="anchor" href="#_vertex_data"></a>Vertex data</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’re moving the vertex data from the shader code to an array in the code of our program.
+Start by including the GLM library, which provides us with linear algebra related types like vectors and matrices.
+We’re going to use these types to specify the position and color vectors.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;glm/glm.hpp&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Create a new structure called <code>Vertex</code> with the two attributes that we’re going to use in the vertex shader inside it:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Vertex</span>
+{</span>
+    glm::vec2 pos;
+    glm::vec3 color;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>GLM conveniently provides us with C++ types that exactly match the vector types used in the shader language.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt; vertices = {
+    {{<span class="hljs-number">0.0f</span>, <span class="hljs-number">-0.5f</span>}, {<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>}},
+    {{<span class="hljs-number">0.5f</span>, <span class="hljs-number">0.5f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>}},
+    {{<span class="hljs-number">-0.5f</span>, <span class="hljs-number">0.5f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}}
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now use the <code>Vertex</code> structure to specify an array of vertex data.
+We’re using exactly the same position and color values as before, but now they’re combined into one array of vertices.
+This is known as <em>interleaving</em> vertex attributes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_binding_descriptions"><a class="anchor" href="#_binding_descriptions"></a>Binding descriptions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The next step is to tell Vulkan how to pass this data format to the vertex shader once it’s been uploaded into GPU memory.
+There are two types of structures needed to convey this information.</p>
+</div>
+<div class="paragraph">
+<p>The first structure is <code>vk::VertexInputBindingDescription</code> and we’ll add a member function to the <code>Vertex</code> struct to populate it with the right data.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Vertex</span> {</span>
+    glm::vec2 pos;
+    glm::vec3 color;
+
+    <span class="hljs-function"><span class="hljs-keyword">static</span> vk::VertexInputBindingDescription <span class="hljs-title">getBindingDescription</span><span class="hljs-params">()</span>
+    </span>{
+      <span class="hljs-keyword">return</span> {.binding = <span class="hljs-number">0</span>, .stride = <span class="hljs-keyword">sizeof</span>(Vertex), .inputRate = vk::VertexInputRate::eVertex};
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A vertex binding describes at which rate to load data from memory throughout the vertices.
+It specifies the number of bytes between data entries and whether to move to the next data entry after each vertex or after each instance.</p>
+</div>
+<div class="paragraph">
+<p>All of our per-vertex data is packed together in one array, so we’re only going to have one binding.
+The <code>binding</code> parameter specifies the index of the binding in the array of bindings.
+The <code>stride</code> parameter specifies the number of bytes from one entry to the next, and the <code>inputRate</code> parameter can have one of the following values:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::VertexInputRate::eVertex</code>  : Move to the next data entry after each vertex</p>
+</li>
+<li>
+<p><code>vk::VertexInputRate::eInstance</code>: Move to the next data entry after each instance</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>We’re not going to use instanced rendering, so we’ll stick to per-vertex data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_attribute_descriptions"><a class="anchor" href="#_attribute_descriptions"></a>Attribute descriptions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The second structure that describes how to handle vertex input is <code>vk::VertexInputAttributeDescription</code>.
+We’re going to add another helper function to <code>Vertex</code> to fill in these structs.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;array&gt;</span></span>
+
+...
+
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::VertexInputAttributeDescription, 2&gt; <span class="hljs-title">getAttributeDescriptions</span><span class="hljs-params">()</span>
+    </span>{
+      <span class="hljs-keyword">return</span> {{{.location = <span class="hljs-number">0</span>, .binding = <span class="hljs-number">0</span>, .format = vk::Format::eR32G32Sfloat, .offset = offsetof(Vertex, pos)},
+               {.location = <span class="hljs-number">1</span>, .binding = <span class="hljs-number">0</span>, .format = vk::Format::eR32G32B32Sfloat, .offset = offsetof(Vertex, color)}}};
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>As the function prototype indicates, there are going to be two of these structures.
+An attribute description struct describes how to extract a vertex attribute from a chunk of vertex data originating from a binding description.
+We have two attributes, position and color, so we need two attribute description structs.</p>
+</div>
+<div class="paragraph">
+<p>The <code>location</code> parameter is the index of the input in the vertex shader.
+Our Slang shader doesn’t write any explicit location annotations; the compiler assigns vertex input locations implicitly, in the order the fields are declared in <code>VSInput</code>.
+That makes <code>inPosition</code> location <code>0</code>, a <code>float2</code> with two 32-bit float components, and <code>inColor</code> location <code>1</code>.
+If you reorder the fields in the shader, the locations change with them, so the attribute descriptions in C++ must match.
+If you prefer to make the locations explicit, you can annotate a field with <code>[[vk::location(N)]]</code>, for example <code>[[vk::location(0)]] float2 inPosition;</code>.
+The <code>binding</code> parameter tells Vulkan from which binding the per-vertex data comes.</p>
+</div>
+<div class="paragraph">
+<p>The <code>format</code> parameter describes the type of data for the attribute.
+A bit confusingly, the formats are specified using the same enumeration as color formats.
+The following shader types and formats are commonly used together:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>float</code> : <code>vk::Format::eR32Sfloat</code></p>
+</li>
+<li>
+<p><code>float2</code>: <code>vk::Format::eR32G32Sfloat</code></p>
+</li>
+<li>
+<p><code>float3</code>: <code>vk::Format::eR32G32B32Sfloat</code></p>
+</li>
+<li>
+<p><code>float4</code>: <code>vk::Format::eR32G32B32A32Sfloat</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>As you can see, you should use the format where the amount of color channels matches the number of components in the shader data type.
+It is allowed to use more channels than the number of components in the shader, but they will be silently discarded.
+If the number of channels is lower than the number of components, then the BGA components will use default values of <code>(0, 0, 1)</code>.
+The color type (<code>Sfloat</code>, <code>Uint</code>, <code>Sint</code>) and bit width should also match the type of the shader input.
+See the following examples:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>int2</code>  : <code>vk::Format::eR32G32Sint</code>, a 2-component vector of 32-bit signed integers</p>
+</li>
+<li>
+<p><code>uint4</code> : <code>vk::Format::eR32G32B32A32Uint</code>, a 4-component vector of 32-bit unsigned integers</p>
+</li>
+<li>
+<p><code>double</code>: <code>vk::Format::eR64Sfloat</code>, a double-precision (64-bit) float</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <code>format</code> parameter implicitly defines the byte size of attribute data and the <code>offset</code> parameter has specified the number of bytes since the start of the per-vertex data to read from.
+The binding is loading one <code>Vertex</code> at a time and the position attribute (<code>pos</code>) is at an offset of <code>0</code> bytes from the beginning of this struct.
+This is automatically calculated using the <code>offsetof</code> macro.</p>
+</div>
+<div class="paragraph">
+<p>The color attribute is described in much the same way.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_pipeline_vertex_input"><a class="anchor" href="#_pipeline_vertex_input"></a>Pipeline vertex input</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We now need to set up the graphics pipeline to accept vertex data in this format by referencing the structures in <code>createGraphicsPipeline</code>.
+Find the <code>vertexInputInfo</code> struct and modify it to reference the two descriptions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-keyword">auto</span>                                     bindingDescription    = Vertex::getBindingDescription();
+<span class="hljs-keyword">auto</span>                                     attributeDescriptions = Vertex::getAttributeDescriptions();
+vk::PipelineVertexInputStateCreateInfo   vertexInputInfo{.vertexBindingDescriptionCount   = <span class="hljs-number">1</span>,
+                                                         .pVertexBindingDescriptions      = &amp;bindingDescription,
+                                                         .vertexAttributeDescriptionCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(attributeDescriptions.size()),
+                                                         .pVertexAttributeDescriptions    = attributeDescriptions.data()};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline is now ready to accept vertex data in the format of the <code>vertices</code> container and pass it on to our vertex shader.
+The <a href="01_Vertex_buffer_creation.html" class="xref page">next step</a> is to create a vertex buffer and move the vertex data to it so the GPU is able to access it.</p>
+</div>
+<div class="paragraph">
+<p><a href="../_attachments/19_vertex_buffer.cpp">C++ code</a> /
+<a href="../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../_attachments/19_shader_vertexbuffer.slang">slang shader</a> /
+<a href="../_attachments/19_shader_vertexbuffer.vert">GLSL Vertex shader</a> /
+<a href="../_attachments/19_shader_vertexbuffer.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

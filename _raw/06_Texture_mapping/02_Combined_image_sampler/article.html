@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Combined image sampler :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Combined image sampler</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_updating_the_descriptors">Updating the descriptors</a></li><li data-level="1"><a href="#_texture_coordinates">Texture coordinates</a></li><li data-level="1"><a href="#_shaders">Shaders</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We looked at descriptors for the first time in the uniform buffers part of the tutorial.
+In this chapter, we will look at a new type of descriptor: <em>combined image sampler</em>.
+This descriptor makes it possible for shaders to access an image resource through a sampler object like the one we created in the previous chapter.</p>
+</div>
+<div class="paragraph">
+<p>It’s worth noting that Vulkan provides flexibility in how textures are accessed in shaders through different descriptor types. While we’ll be using a <em>combined image sampler</em> in this tutorial, Vulkan also supports separate descriptors for samplers (<code>vk::DescriptorType::eSampler</code>) and sampled images (<code>vk::DescriptorType::eSampledImage</code>). Using separate descriptors allows you to reuse the same sampler with multiple images or access the same image with different sampling parameters. This can be more efficient in scenarios where you have many textures that use identical sampling configurations. However, the combined image sampler is often more convenient and can offer better performance on some hardware due to optimized cache usage.</p>
+</div>
+<div class="paragraph">
+<p>We’ll start by modifying the descriptor set layout, descriptor pool and descriptor set to include such a combined image sampler descriptor.
+After that, we’re going to add texture coordinates to <code>Vertex</code>, replacing the color value, and modify the fragment shader to read colors from the texture instead of just interpolating the vertex colors.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_descriptors"><a class="anchor" href="#_updating_the_descriptors"></a>Updating the descriptors</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Browse to the <code>createDescriptorSetLayout</code> function and add a <code>vk::DescriptorSetLayoutBinding</code> for a combined image sampler descriptor.
+We’ll simply put it in the binding after the uniform buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorSetLayoutBinding, 2&gt; bindings{
+    {{.binding = <span class="hljs-number">0</span>, .descriptorType = vk::DescriptorType::eUniformBuffer, .descriptorCount = <span class="hljs-number">1</span>, .stageFlags = vk::ShaderStageFlagBits::eVertex},
+     {.binding = <span class="hljs-number">1</span>, .descriptorType = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = <span class="hljs-number">1</span>, .stageFlags = vk::ShaderStageFlagBits::eFragment}}};
+
+vk::DescriptorSetLayoutCreateInfo layoutInfo{.bindingCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(bindings.size()), .pBindings = bindings.data()};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Make sure to set the <code>stageFlags</code> to indicate that we intend to use the combined image sampler descriptor in the fragment shader.
+That’s where the color of the fragment is going to be determined.
+It is possible to use texture sampling in the vertex shader, for example to dynamically deform a grid of vertices by a <a href="https://en.wikipedia.org/wiki/Heightmap">heightmap</a>.</p>
+</div>
+<div class="paragraph">
+<p>We must also create a larger descriptor pool to make room for the allocation of the combined image sampler by adding another <code>vk::PoolSize</code> of type <code>vk::DescriptorType::eCombinedImageSampler</code> to the <code>vk::DescriptorPoolCreateInfo</code>.
+Go to the <code>createDescriptorPool</code> function and modify it to include a <code>vk::DescriptorPoolSize</code> for this descriptor:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorPoolSize, 2&gt; poolSize{{{.type = vk::DescriptorType::eUniformBuffer, .descriptorCount = MAX_FRAMES_IN_FLIGHT},
+                                                {.type = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = MAX_FRAMES_IN_FLIGHT}}};
+vk::DescriptorPoolCreateInfo          poolInfo{.flags         = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
+                                               .maxSets       = MAX_FRAMES_IN_FLIGHT,
+                                               .poolSizeCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(poolSize.size()),
+                                               .pPoolSizes    = poolSize.data()};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Inadequate descriptor pools are a good example of a problem that the validation layers will not catch: As of Vulkan 1.1, <code>vk::raii::Device::allocateDescriptorSets</code> may fail and throw a <code>vk::OutOfPoolMemoryError</code> exception if the pool is not sufficiently large, but the driver may also try to solve the problem internally.
+This means that sometimes (depending on hardware, pool size and allocation size) the driver will let us get away with an allocation that exceeds the limits of our descriptor pool.
+Other times, <code>vk::raii::Device::allocateDescriptorSets</code> will fail and throw a <code>vk::OutOfPoolMemoryError</code> exception.
+This can be particularly frustrating if the allocation succeeds on some machines, but fails on others.</p>
+</div>
+<div class="paragraph">
+<p>Since Vulkan shifts the responsibility for the allocation to the driver, it is no longer a strict requirement to only allocate as many descriptors of a certain type (<code>vk::DescriptorType::eCombinedImageSampler</code>, etc.) as specified by the corresponding <code>descriptorCount</code> members for the creation of the descriptor pool.
+However, it remains best practice to do so, and in the future, <code>VK_LAYER_KHRONOS_validation</code> will warn about this type of problem if you enable <a href="https://vulkan.lunarg.com/doc/view/latest/windows/best_practices.html">Best Practice Validation</a>.</p>
+</div>
+<div class="paragraph">
+<p>The final step is to bind the actual image and sampler resources to the descriptors in the descriptor set.
+Go to the <code>createDescriptorSets</code> function.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++)
+{
+    vk::DescriptorBufferInfo bufferInfo{.buffer = uniformBuffers[i], .offset = <span class="hljs-number">0</span>, .range = <span class="hljs-keyword">sizeof</span>(UniformBufferObject)};
+    vk::DescriptorImageInfo  imageInfo{.sampler = textureSampler, .imageView = textureImageView, .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal};
+
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The resources for a combined image sampler structure must be specified in a <code>vk::DescriptorImageInfo</code> struct, just like the buffer resource for a uniform buffer descriptor is specified in a <code>vk::DescriptorBufferInfo</code> struct.
+This is where the objects from the previous chapter come together.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::WriteDescriptorSet, 2&gt; descriptorWrites{{{.dstSet          = descriptorSets[i],
+                                                         .dstBinding      = <span class="hljs-number">0</span>,
+                                                         .dstArrayElement = <span class="hljs-number">0</span>,
+                                                         .descriptorCount = <span class="hljs-number">1</span>,
+                                                         .descriptorType  = vk::DescriptorType::eUniformBuffer,
+                                                         .pBufferInfo     = &amp;bufferInfo},
+                                                        {.dstSet          = descriptorSets[i],
+                                                         .dstBinding      = <span class="hljs-number">1</span>,
+                                                         .dstArrayElement = <span class="hljs-number">0</span>,
+                                                         .descriptorCount = <span class="hljs-number">1</span>,
+                                                         .descriptorType  = vk::DescriptorType::eCombinedImageSampler,
+                                                         .pImageInfo      = &amp;imageInfo}}};
+device.updateDescriptorSets(descriptorWrites, {});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The descriptors must be updated with this image info, just like the buffer.
+This time we’re using the <code>pImageInfo</code> array instead of <code>pBufferInfo</code>.
+The descriptors are now ready to be used by the shaders!</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_texture_coordinates"><a class="anchor" href="#_texture_coordinates"></a>Texture coordinates</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There is one important ingredient for texture mapping that is still missing, and that’s the actual texture coordinates for each vertex, often called "uv coordinates".
+The texture coordinates determine how the image is actually mapped to the geometry.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">Vertex</span>
+{</span>
+    glm::vec2 pos;
+    glm::vec3 color;
+    glm::vec2 texCoord;
+
+    <span class="hljs-function"><span class="hljs-keyword">static</span> vk::VertexInputBindingDescription <span class="hljs-title">getBindingDescription</span><span class="hljs-params">()</span>
+    </span>{
+        <span class="hljs-keyword">return</span> { <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(Vertex), vk::VertexInputRate::eVertex };
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::VertexInputAttributeDescription, 3&gt; <span class="hljs-title">getAttributeDescriptions</span><span class="hljs-params">()</span>
+    </span>{
+        <span class="hljs-keyword">return</span> {{{.location = <span class="hljs-number">0</span>, .binding = <span class="hljs-number">0</span>, .format = vk::Format::eR32G32Sfloat, .offset = offsetof(Vertex, pos)},
+		         {.location = <span class="hljs-number">1</span>, .binding = <span class="hljs-number">0</span>, .format = vk::Format::eR32G32B32Sfloat, .offset = offsetof(Vertex, color)},
+		         {.location = <span class="hljs-number">2</span>, .binding = <span class="hljs-number">0</span>, .format = vk::Format::eR32G32Sfloat, .offset = offsetof(Vertex, texCoord)}}};
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Modify the <code>Vertex</code> struct to include a <code>vec2</code> for texture coordinates.
+Make sure to also add a <code>vk::VertexInputAttributeDescription</code> so that we can access texture coordinates as input in the vertex shader.
+That is necessary to be able to pass them to the fragment shader for interpolation across the surface of the square.
+The color is used in an additional example at the end of the Shaders section but is not needed to display the image and can be removed.
+Just be sure to also update the <code>vertices</code> array and shaders accordingly.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt; vertices = {
+    {{<span class="hljs-number">-0.5f</span>, <span class="hljs-number">-0.5f</span>}, {<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>}, {<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>}},
+    {{<span class="hljs-number">0.5f</span>, <span class="hljs-number">-0.5f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>}},
+    {{<span class="hljs-number">0.5f</span>, <span class="hljs-number">0.5f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}, {<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}},
+    {{<span class="hljs-number">-0.5f</span>, <span class="hljs-number">0.5f</span>}, {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>}, {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>}}
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In this tutorial, I will simply fill the square with the texture by using coordinates from <code>0, 0</code> in the top-left corner to <code>1, 1</code> in the bottom-right corner.
+Feel free to experiment with different coordinates.
+Try using coordinates below <code>0</code> or above <code>1</code> to see the addressing modes in action!</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_shaders"><a class="anchor" href="#_shaders"></a>Shaders</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The final step is modifying the shaders to sample colors from the texture.
+We first need to modify the vertex shader to pass through the texture coordinates to the fragment shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-keyword">struct</span> VSInput {
+    <span class="hljs-type">float2</span> inPos;
+    <span class="hljs-type">float3</span> inColor;
+    <span class="hljs-type">float2</span> inTexCoord;
+};
+
+<span class="hljs-keyword">struct</span> UniformBuffer {
+    <span class="hljs-type">float4x4</span> model;
+    <span class="hljs-type">float4x4</span> view;
+    <span class="hljs-type">float4x4</span> proj;
+};
+ConstantBuffer&lt;UniformBuffer&gt; ubo;
+
+<span class="hljs-keyword">struct</span> VSOutput
+{
+    <span class="hljs-type">float4</span> pos : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float3</span> fragColor;
+    <span class="hljs-type">float2</span> fragTexCoord;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VSOutput vertMain(VSInput input) {
+    VSOutput output;
+    output.pos = <span class="hljs-built_in">mul</span>(ubo.proj, <span class="hljs-built_in">mul</span>(ubo.view, <span class="hljs-built_in">mul</span>(ubo.model, <span class="hljs-type">float4</span>(input.inPos, <span class="hljs-number">0.0</span>, <span class="hljs-number">1.0</span>))));
+    output.fragColor = input.inColor;
+    output.fragTexCoord = input.inTexCoord;
+    <span class="hljs-keyword">return</span> output;
+}
+
+<span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+   <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(vertIn.fragTexCoord, <span class="hljs-number">0.0</span>, <span class="hljs-number">1.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You should see something like the image below.
+Remember to recompile the shaders!</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../_images/images/texcoord_visualization.png" alt="texcoord visualization">
+</div>
+</div>
+<div class="paragraph">
+<p>The green channel represents the horizontal coordinates and the red channel the vertical coordinates.
+The black and yellow corners confirm that the texture coordinates are correctly interpolated from <code>0, 0</code> to <code>1, 1</code> across the square.
+Visualizing data using colors is the shader programming equivalent of <code>printf</code> debugging, for lack of a better option!</p>
+</div>
+<div class="paragraph">
+<p>A sampler represents a combined image sampler descriptor in Slang.
+Add a reference to it in the fragment shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang">Sampler2D texture;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There are equivalent <code>sampler1D</code> and <code>sampler3D</code> types for other types of images.
+Make sure to use the correct binding here.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+   <span class="hljs-keyword">return</span> texture.Sample(vertIn.fragTexCoord);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Textures are sampled using the built-in <code>texture</code> function.
+It takes a <code>sampler</code> and coordinate as arguments.
+The sampler automatically takes care of the filtering and transformations in the background.
+You should now see the texture on the square when you run the application:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../_images/images/texture_on_square.png" alt="texture on square">
+</div>
+</div>
+<div class="paragraph">
+<p>Try experimenting with the addressing modes by scaling the texture coordinates to values higher than <code>1</code>.
+For example, the following fragment shader produces the result in the image below when using <code>VK_SAMPLER_ADDRESS_MODE_REPEAT</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl">[shader("fragment")]
+float4 fragMain(VSOutput vertIn) : SV_TARGET {
+   <span class="hljs-keyword">return</span> <span class="hljs-built_in">texture</span>.Sample(vertIn.fragTexCoord * <span class="hljs-number">2.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../_images/images/texture_on_square_repeated.png" alt="texture on square repeated">
+</div>
+</div>
+<div class="paragraph">
+<p>You can also manipulate the texture colors using the vertex colors:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+   <span class="hljs-keyword">return</span> <span class="hljs-type">float4</span>(vertIn.fragColor * texture.Sample(vertIn.fragTexCoord).rgb, <span class="hljs-number">1.0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>I’ve separated the RGB and alpha channels here to not scale the alpha channel.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../_images/images/texture_on_square_colorized.png" alt="texture on square colorized">
+</div>
+</div>
+<div class="paragraph">
+<p>You now know how to access images in shaders!
+This is a very powerful technique when combined with images that are also written to in framebuffers.
+You can use these images as inputs to implement cool effects like post-processing and camera displays within the 3D world.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="../07_Depth_buffering.html" class="xref page">next chapter</a> we’ll learn how to add depth buffering for properly sorting objects.</p>
+</div>
+<div class="paragraph">
+<p><a href="../_attachments/26_texture_mapping.cpp">C++ code</a> /
+<a href="../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../_attachments/26_shader_textures.slang">slang shader</a> /
+<a href="../_attachments/26_shader_textures.vert">GLSL Vertex shader</a> /
+<a href="../_attachments/26_shader_textures.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,54 @@
+# 03_Drawing_a_triangle/01_Presentation/00_Window_surface
+
+@@ b001
+窗口表面
+@@ b002
+Vulkan 是一个与平台无关的 API，它本身并不是为了直接和窗口系统打交道而设计的。要在 Vulkan 和窗口系统之间建立连接、把结果呈现到屏幕上，我们需要使用窗口系统集成（Window System Integration，WSI）扩展。本章将讨论其中的第一个扩展：`VK_KHR_surface`。它暴露了一个 `VkSurfaceKHR` 对象，表示一种抽象类型的表面，渲染好的图像就呈现到这个表面上。我们程序中的表面将由我们已经用 GLFW 打开的窗口来支撑。
+@@ b003
+`VK_KHR_surface` 扩展是一个实例级扩展，而实际上我们已经启用了它，因为它包含在 `glfwGetRequiredInstanceExtensions` 返回的列表里。这个列表还包括接下来几章要用到的其他一些 WSI 扩展。
+@@ b004
+窗口表面需要在创建实例之后立刻创建，因为它实际上会影响物理设备的选择。我们之所以把它推迟到现在，是因为窗口表面属于渲染目标（render target）和呈现这个更大的话题，在当时就解释它会把基础环境的搭建搅得杂乱。还要注意的是，如果你只需要离屏渲染（off-screen rendering），那么窗口表面在 Vulkan 中就是一个完全可选的组件。Vulkan 允许你做到这一点，而无需诸如创建一个不可见的窗口（OpenGL 中必须这么做）之类的变通手段。Vulkan 还允许你从一台不做呈现的 GPU 上进行远程渲染，或者通过互联网远程渲染，又或者在没有渲染或呈现目标的情况下为 AI 运行计算加速。
+@@ b005
+虽然这里用 GLFW 来演示，但 Vulkan 向表面渲染这一概念同样适用于任何其他窗口 API。这个概念也适用于移动平台，以及直接访问窗口管理器的工作。话虽如此，我们现在先把精力集中在 GLFW 上，看看它在本教程中具体是如何工作的。
+@@ b006
+创建窗口表面
+@@ b007
+首先在调试回调的正下方添加一个 `surface` 类成员。
+@@ b009
+虽然 `VkSurfaceKHR` 对象及其用法是与平台无关的，但它的创建却不是，因为它依赖于窗口系统的细节。例如，在 Windows 上它需要 `HWND` 和 `HMODULE` 句柄。因此，这个扩展有一个针对特定平台的附加部分，在 Windows 上叫做 `VK_KHR_win32_surface`，它也会被自动包含进 `glfwGetRequiredInstanceExtensions` 返回的列表里。
+@@ b010
+我会演示如何在 Windows 上使用这个平台特定的扩展来创建表面，但本教程不会使用它。反正，用了 GLFW 这样的库之后再去写平台特定的代码是毫无意义的。GLFW 其实提供了 `glfwCreateWindowSurface`，它会替我们处理平台差异。不过，在开始依赖它之前，先看看它在幕后做了些什么还是有好处的。
+@@ b011
+要访问原生的平台函数，你需要更新文件顶部的 include 语句：
+@@ b013
+因为窗口表面是一个 Vulkan 对象，所以它配套有一个需要填写的 `vk::Win32SurfaceCreateInfoKHR` 结构体。它有两个重要的参数：`hwnd` 和 `hinstance`，分别是窗口和进程的句柄。
+@@ b015
+`glfwGetWin32Window` 函数用于从 GLFW 窗口对象获取原始的 `HWND`。`GetModuleHandle` 调用则返回当前进程的 `HINSTANCE` 句柄。
+@@ b016
+之后就可以用 `vk::raii::Instance::createWin32SurfaceKHR` 来创建表面了，它的参数包含表面创建的细节和自定义分配器。严格来说，这是一个 WSI 扩展函数，但它的使用非常普遍，以至于标准的 Vulkan 加载器（loader）中也包含了它，所以与其他扩展不同，你不需要显式地加载它。
+@@ b018
+在 Linux 等其他平台上，过程也类似：使用 X11 时，`vk::raii::Instance::createXcbSurfaceKHR` 接受一个 XCB 连接和窗口作为创建细节；如果你运行在 Wayland 下，则改用 `vk::raii::Instance::createWaylandSurfaceKHR`，它接受的是 `wl_display` 和 `wl_surface`。
+@@ b019
+`glfwCreateWindowSurface` 函数执行的正是这个操作，它在每个平台上都有不同的实现。现在我们把它集成到程序里。添加一个 `createSurface` 函数，由 `initVulkan` 在创建实例和 `setupDebugMessenger` 之后立刻调用。
+@@ b021
+这个 GLFW 调用接受简单的参数而不是结构体，这使得该函数的实现非常直截了当：
+@@ b023
+不过，正如你在上面看到的，GLFW 只会处理 Vulkan 的 C API，`VkSurfaceKHR` 对象就是一个 C API 对象。所幸它可以原生地提升为 C++ 封装，我们在这里正是这么做的。
+@@ b024
+参数是 `VkInstance`、GLFW 窗口指针、自定义分配器，以及指向 `VkSurfaceKHR` 变量的指针。它只是把相关平台调用返回的 `VkResult` 原样传递出来。GLFW 没有提供专门用于销毁表面的函数，但把它包装进我们的 RAII `SurfaceKHR` 对象之后，Vulkan RAII 会替我们处理好销毁这件事。
+@@ b025
+查询呈现支持
+@@ b026
+虽然 Vulkan 实现可能支持窗口系统集成，但这并不意味着系统中的每个设备都支持它。因此，我们需要扩展 `createLogicalDevice`，确保设备能够向我们创建的表面呈现图像。由于呈现是特定于队列的特性，这个问题实际上就是要找到一个支持向我们创建的表面进行呈现的队列族。
+@@ b027
+支持图形命令的队列族和支持呈现的队列族实际上有可能并不重叠，但这种可能性非常小。为了简单起见，我们假设存在这样一个队列族，如果不存在就直接报错退出。
+@@ b028
+也就是说，接下来我们要寻找一个既具备支持图形操作的能力、又能向我们的窗口表面进行呈现的队列族。用于检查呈现支持的函数是 `vk::raii::PhysicalDevice::getSurfaceSupportKHR`，它接受队列族索引和表面作为参数：
+@@ b030
+创建呈现队列
+@@ b031
+剩下的最后一件事，是修改逻辑设备的创建流程，让它创建队列并获取 `vk::raii::Queue` 句柄。我们需要修改筛选逻辑，以便在检测队列族的同时找出最适合使用的那些。下面是在设备创建函数里用一个函数完成这件事的做法：
+@@ b033
+在[下一章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/01_Presentation/01_Swap_chain.html)中，我们将学习交换链（swap chain），以及它如何让我们向表面呈现图像。
+@@ b034
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/05_window_surface.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

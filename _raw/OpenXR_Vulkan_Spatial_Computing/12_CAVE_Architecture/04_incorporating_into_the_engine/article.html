@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_joining_the_swap_barrier">Joining the Swap Barrier</a></li><li data-level="1"><a href="#_synchronized_present_call">Synchronized Present Call</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Scaling our <code>simple_game_engine</code> to support <strong>CAVE Architecture</strong> and <strong>Multi-GPU Synchronization</strong> requires a shift to hardware-level barriers in <code>renderer_rendering.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_joining_the_swap_barrier"><a class="anchor" href="#_joining_the_swap_barrier"></a>Joining the Swap Barrier</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we must update our <code>createSwapChain</code> logic to support the <code>VK_NV_present_barrier</code> extension for synchronized cluster rendering.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createSwapChain</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    vk::SwapchainPresentBarrierCreateInfoNV barrierInfo{
+        .presentBarrierEnable = vk::True,
+        .presentBarrierName = <span class="hljs-number">1</span> <span class="hljs-comment">// All nodes in the CAVE must use the same ID</span>
+    };
+
+    <span class="hljs-keyword">if</span> (hasPresentBarrierSupport) {
+        createInfo.pNext = &amp;barrierInfo;
+    }
+
+    <span class="hljs-comment">// Create the synchronized swapchain</span>
+    swapChain = vk::raii::SwapchainKHR(device, createInfo);
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronized_present_call"><a class="anchor" href="#_synchronized_present_call"></a>Synchronized Present Call</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our <code>Render</code> function, the <code>presentKHR</code> call now becomes a synchronized event. The GPU will automatically block until all other nodes in the swap group are ready to flip their buffers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ... record and submit ...</span>
+
+    <span class="hljs-comment">// This call now blocks at the hardware level if a Swap Barrier is active</span>
+    <span class="hljs-comment">// ensuring no tearing or "seams" between CAVE walls</span>
+    presentQueue.presentKHR(presentInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Hardware synchronization is the only way to ensure that the corners of a CAVE room look seamless. Without the <code>VK_NV_present_barrier</code>, the "seam" between projectors will always be visible as a line of tearing or stutter. By integrating this into our <code>createSwapChain</code> and <code>Render</code> logic, we transform the engine into a professional-grade simulation platform capable of driving multi-projector environments.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_hardware_sync.html" class="xref page">Previous</a> | <a href="../13_Warp_and_Blend/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

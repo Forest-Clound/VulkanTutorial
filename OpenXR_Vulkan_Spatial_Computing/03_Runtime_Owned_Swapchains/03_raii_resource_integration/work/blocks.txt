@@ -1,0 +1,26 @@
+b001 h1       L10    | RAII Resource Integration
+b002 p        L12    | Once we have our raw `VkImage` handles from OpenXR, we need to integrate them into our engine’s Resource Acquisition Is Initialization (**RAII**) framework. Our engine uses the `vk::raii` namespace, which provides high-level C++ wrappers that automatically manage the lifetime of Vulkan objects.
+b003 h2       L14    | Ecosystem Perspective
+b004 p        L16    | This chapter falls under the category: **Using Vulkan with an OpenXR Runtime**.
+b005 p        L18    | Integrating external runtime-owned resources into a modern RAII framework requires careful handling of ownership and destruction contracts. This is a common pattern when interfacing Vulkan with external systems.
+b006 h2       L20    | The Ownership Contract: "Lent, Not Given"
+b007 p        L22    | When we receive a `VkImage` from OpenXR, we are entering into a legal contract with the XR runtime. The runtime provides the raw image because it doesn’t know your engine’s specific needs—for example, if you are using **Multiview**, you might need an `e2DArray` view, whereas a simple engine might just want a standard `e2D` view.
+b008 li       L24    | **We can**: Bind the image as a color attachment, transition its layout, and create our own views.
+b009 li       L25    | **We cannot**: Destroy the image, change its allocation flags, or attempt to free its memory.
+b010 li       L26    | **Reference Counting**: The runtime keeps an internal reference count for each image, waiting for you to signal completion via the frame lifecycle.
+b011 li       L27    | **Memory Residency**: The runtime ensures the memory stays resident on the GPU, handling any necessary OS-level "pinning."
+b012 h2       L29    | Non-Owning Image Wrappers
+b013 p        L31    | The simplest way to handle this in `vulkan-hpp` is to treat the `VkImage` handles as non-owning `vk::Image` objects and create our own `vk::raii::ImageView` for each one using designated initializers.
+b014 code cpp      L34    (25 lines, kept as is)
+b015 h2       L61    | Integrating with Dynamic Rendering
+b016 p        L63    | Because we are using **Dynamic Rendering** (introduced in Vulkan 1.3), we don’t need to wrap these images into legacy `VkFramebuffer` objects. Instead, we can directly reference the `vk::raii::ImageView` in our `vk::RenderingAttachmentInfo`.
+b017 code cpp      L66    (17 lines, kept as is)
+b018 h2       L85    | Advanced: Interoperability with External APIs
+b019 p        L87    | While OpenXR handles the image handles, Vulkan’s **External Memory** and **Foreign Queue** extensions allow you to go beyond the spatial standard:
+b020 li       L89    | **Cross-API Sharing**: You can share these swapchain images with other APIs, such as **CUDA** for high-speed vision processing or a hardware video decoder for 360-degree playback.
+b021 li       L90    | **Custom Compositing**: This level of interoperability allows your engine to perform complex, non-spatial processing on the exact same physical memory being used by the XR runtime.
+b022 h2       L92    | Handling the Lifetime: Hybrid Destruction
+b023 p        L94    | In our engine architecture, we keep these `XrFrameBuffer` objects alive for the duration of the ``XrSwapchain’s existence. When the user closes the application or switches environments, we destroy the `XrSwapchain`` via `xrDestroySwapchain`.
+b024 p        L96    | This leads to a **Hybrid Destruction** flow: 1. **Manual Destruction**: `xrDestroySwapchain` signals to the runtime that it can reclaim its VRAM. 2. **RAII Destruction**: Our `XrFrameBuffer` structures go out of scope, causing their `vk::raii::ImageView` members to automatically call `vkDestroyImageView`. 3. **Safety**: The non-owning `vk::Image` handles disappear without any Vulkan call, fulfilling our contract with the runtime.
+b025 p*       L99    | For more details, consult the official [OpenXR Specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#swapchain_images), the [Vulkan Guide](https://docs.vulkan.org/guide/latest/index.html), and our [main tutorial series](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/00_introduction.adoc).
+b026 p        L102   | [Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/02_external_image_negotiation.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/04_memory_ownership_lifecycle.html)

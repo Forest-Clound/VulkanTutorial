@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hardware Synchronization: Swap Groups and Barriers :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Hardware Synchronization: Swap Groups and Barriers</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_swap_groups_intra_machine_sync">Swap Groups: Intra-Machine Sync</a></li><li data-level="1"><a href="#_swap_barriers_inter_machine_sync">Swap Barriers: Inter-Machine Sync</a></li><li data-level="1"><a href="#_implementing_the_barrier_in_vulkan">Implementing the Barrier in Vulkan</a></li><li data-level="1"><a href="#_genlock_vs_swaplock">Genlock vs. Swaplock</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a networked cluster driving a <strong>CAVE</strong>, "close enough" is not good enough for synchronization. If Node A (the left wall) swaps its buffers even one millisecond before Node B (the front wall), the user will see a distracting horizontal line or a "misaligned" object across the corner where the two walls meet. This is known as <strong>Cluster Tearing</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_swap_groups_intra_machine_sync"><a class="anchor" href="#_swap_groups_intra_machine_sync"></a>Swap Groups: Intra-Machine Sync</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A <strong>Swap Group</strong> synchronizes multiple GPUs or multiple displays connected to a <strong>single</strong> workstation.</p>
+</div>
+<div class="paragraph">
+<p>When one GPU in the group is ready to present, the hardware holds the "Swap" signal until all other GPUs in that same machine are also ready. This ensures that the two outputs of a single dual-GPU workstation always update their pixels at the exact same refresh cycle.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_swap_barriers_inter_machine_sync"><a class="anchor" href="#_swap_barriers_inter_machine_sync"></a>Swap Barriers: Inter-Machine Sync</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A <strong>Swap Barrier</strong> is the network extension of a swap group. This works across <strong>multiple</strong> workstations.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Hardware Connection</strong>: A physical cable (often a BNC or RJ45 sync cable) connects the GPUs across the cluster.</p>
+</li>
+<li>
+<p><strong>The Handshake</strong>: When Node A finishes its frame, it sends a "Ready" signal over the cable.</p>
+</li>
+<li>
+<p><strong>The Wait</strong>: Node A blocks its execution.</p>
+</li>
+<li>
+<p><strong>The Release</strong>: Only when <strong>every</strong> node in the cluster has sent its "Ready" signal does the hardware release the barrier, allowing every GPU to swap their buffers simultaneously.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_barrier_in_vulkan"><a class="anchor" href="#_implementing_the_barrier_in_vulkan"></a>Implementing the Barrier in Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We use the <strong>VK_NV_present_barrier</strong> extension to join these hardware groups.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Checking for Present Barrier support and joining a group</span>
+<span class="hljs-keyword">auto</span> features2 = physicalDevice.getFeatures2&lt;vk::PhysicalDeviceFeatures2, vk::PhysicalDevicePresentBarrierFeaturesNV&gt;();
+<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; barrierFeatures = features2.get&lt;vk::PhysicalDevicePresentBarrierFeaturesNV&gt;();
+
+<span class="hljs-keyword">if</span> (barrierFeatures.presentBarrier) {
+    <span class="hljs-comment">// When creating the swapchain, we join Barrier 1</span>
+    <span class="hljs-comment">// This barrier is managed by the physical sync cable between machines</span>
+    vk::SwapchainPresentBarrierCreateInfoNV barrierInfo{};
+    barrierInfo.presentBarrierEnable = VK_TRUE;
+    barrierInfo.barrierID = <span class="hljs-number">1</span>;
+
+    vk::SwapchainCreateInfoKHR createInfo{};
+    createInfo.pNext = &amp;barrierInfo;
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_genlock_vs_swaplock"><a class="anchor" href="#_genlock_vs_swaplock"></a>Genlock vs. Swaplock</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Genlock (Generator Lock)</strong>: Syncs the <strong>beginning</strong> of the video signal (the start of the scanline). This prevents "rolling" artifacts.</p>
+</li>
+<li>
+<p><strong>Swaplock (Swap Barrier)</strong>: Syncs the <strong>moment</strong> the front and back buffers are swapped. This prevents "stale frame" artifacts.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>By combining Genlock (signal timing) with Swap Barriers (frame timing), we achieve the "Gold Standard" of spatial synchronization: <strong>Frame-Perfect Cluster Rendering</strong>. The entire room updates as if it were a single piece of digital paper.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_projector_based_spatial_tech.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

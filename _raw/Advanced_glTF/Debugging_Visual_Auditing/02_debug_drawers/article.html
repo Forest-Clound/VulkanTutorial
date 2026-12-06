@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Debug Drawers: Visualizing Physics and Skeleton :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Debug Drawers: Visualizing Physics and Skeleton</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_principle_of_debug_visualization">The Principle of Debug Visualization</a></li><li data-level="1"><a href="#_the_debug_line_buffer">The Debug Line Buffer</a><ul><li data-level="2"><a href="#_creating_the_debug_renderer_pipeline">Creating the Debug Renderer Pipeline</a></li></ul></li><li data-level="1"><a href="#_drawing_the_skeleton">Drawing the Skeleton</a></li><li data-level="1"><a href="#_drawing_collision_shapes_and_constraints">Drawing Collision Shapes and Constraints</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_principle_of_debug_visualization"><a class="anchor" href="#_the_principle_of_debug_visualization"></a>The Principle of Debug Visualization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before writing any debug drawing code, it is worth understanding the design principle: a debug drawer is not a permanent part of the rendering pipeline. It is a mode-switched overlay that is compiled away in release builds and active in debug or development builds. It should be:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Simple.</strong> Debug geometry is rendered with a minimal pipeline—no lighting, no textures, no shadows. Solid or wireframe colored lines and shapes.</p>
+</li>
+<li>
+<p><strong>Always on top.</strong> Debug geometry is typically rendered with depth testing disabled (or with a very biased depth offset) so it is never hidden by opaque geometry. If a collision capsule is inside a mesh, you still want to see it.</p>
+</li>
+<li>
+<p><strong>Zero-overhead when inactive.</strong> In release builds, all debug draw calls should compile to nothing. Use a preprocessor flag or a compile-time constant to eliminate them entirely.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The implementation pattern is a <strong>deferred line buffer</strong>: instead of issuing draw calls immediately for each debug shape, accumulate all the line segments for the frame into a CPU-side buffer, upload the buffer once at the end of the frame, and draw it in a single indexed draw call with a simple unlit shader. This is fast, simple, and GPU-friendly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_debug_line_buffer"><a class="anchor" href="#_the_debug_line_buffer"></a>The Debug Line Buffer</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">DebugLine</span> {</span>
+    glm::vec3 start;
+    glm::vec3 end;
+    glm::vec3 color;
+};
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">DebugDrawer</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_line</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; start, <span class="hljs-keyword">const</span> glm::vec3&amp; end, <span class="hljs-keyword">const</span> glm::vec3&amp; color)</span>
+    </span>{
+        lines_.push_back({ start, end, color });
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_sphere</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; center, <span class="hljs-keyword">float</span> radius, <span class="hljs-keyword">const</span> glm::vec3&amp; color,
+                     <span class="hljs-keyword">int</span> segments = <span class="hljs-number">16</span>)</span>
+    </span>{
+        <span class="hljs-comment">// Draw three orthogonal circles to represent a sphere</span>
+        draw_circle(center, radius, glm::vec3(<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">0</span>), glm::vec3(<span class="hljs-number">0</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>), color, segments);
+        draw_circle(center, radius, glm::vec3(<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">0</span>), glm::vec3(<span class="hljs-number">0</span>,<span class="hljs-number">0</span>,<span class="hljs-number">1</span>), color, segments);
+        draw_circle(center, radius, glm::vec3(<span class="hljs-number">0</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>), glm::vec3(<span class="hljs-number">0</span>,<span class="hljs-number">0</span>,<span class="hljs-number">1</span>), color, segments);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_capsule</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; base, <span class="hljs-keyword">const</span> glm::vec3&amp; tip,
+                      <span class="hljs-keyword">float</span> radius, <span class="hljs-keyword">const</span> glm::vec3&amp; color, <span class="hljs-keyword">int</span> segments = <span class="hljs-number">12</span>)</span>
+    </span>{
+        glm::vec3 axis = tip - base;
+        <span class="hljs-keyword">float</span> height   = glm::length(axis);
+        <span class="hljs-keyword">if</span> (height &lt; <span class="hljs-number">1e-6</span>f) { draw_sphere(base, radius, color, segments); <span class="hljs-keyword">return</span>; }
+        glm::vec3 dir = axis / height;
+
+        <span class="hljs-comment">// Draw the cylindrical body</span>
+        draw_circle(base, radius, get_perpendicular(dir), glm::cross(dir, get_perpendicular(dir)), color, segments);
+        draw_circle(tip,  radius, get_perpendicular(dir), glm::cross(dir, get_perpendicular(dir)), color, segments);
+
+        <span class="hljs-comment">// Draw connecting lines</span>
+        glm::vec3 perp = get_perpendicular(dir);
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">4</span>; ++i) {
+            <span class="hljs-keyword">float</span> angle = glm::radians(<span class="hljs-number">90.0f</span> * i);
+            glm::vec3 offset = radius * (<span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(angle) * perp +
+                                         <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(angle) * glm::cross(dir, perp));
+            draw_line(base + offset, tip + offset, color);
+        }
+
+        <span class="hljs-comment">// Draw hemispherical caps (simplified as 3/4 circles at each end)</span>
+        draw_hemisphere(base, radius, -dir, get_perpendicular(dir), color, segments);
+        draw_hemisphere(tip,  radius,  dir, get_perpendicular(dir), color, segments);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_box</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::mat4&amp; transform, <span class="hljs-keyword">const</span> glm::vec3&amp; half_extents,
+                  <span class="hljs-keyword">const</span> glm::vec3&amp; color)</span>
+    </span>{
+        <span class="hljs-comment">// Generate 8 corners in local space and transform to world space</span>
+        <span class="hljs-keyword">const</span> glm::vec3 e = half_extents;
+        glm::vec3 corners[<span class="hljs-number">8</span>] = {
+            { -e.x, -e.y, -e.z }, {  e.x, -e.y, -e.z },
+            {  e.x,  e.y, -e.z }, { -e.x,  e.y, -e.z },
+            { -e.x, -e.y,  e.z }, {  e.x, -e.y,  e.z },
+            {  e.x,  e.y,  e.z }, { -e.x,  e.y,  e.z }
+        };
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; c : corners) c = glm::vec3(transform * glm::vec4(c, <span class="hljs-number">1.0f</span>));
+
+        <span class="hljs-comment">// Draw 12 edges</span>
+        <span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> edges[<span class="hljs-number">12</span>][<span class="hljs-number">2</span>] = {
+            {<span class="hljs-number">0</span>,<span class="hljs-number">1</span>},{<span class="hljs-number">1</span>,<span class="hljs-number">2</span>},{<span class="hljs-number">2</span>,<span class="hljs-number">3</span>},{<span class="hljs-number">3</span>,<span class="hljs-number">0</span>}, <span class="hljs-comment">// bottom face</span>
+            {<span class="hljs-number">4</span>,<span class="hljs-number">5</span>},{<span class="hljs-number">5</span>,<span class="hljs-number">6</span>},{<span class="hljs-number">6</span>,<span class="hljs-number">7</span>},{<span class="hljs-number">7</span>,<span class="hljs-number">4</span>}, <span class="hljs-comment">// top face</span>
+            {<span class="hljs-number">0</span>,<span class="hljs-number">4</span>},{<span class="hljs-number">1</span>,<span class="hljs-number">5</span>},{<span class="hljs-number">2</span>,<span class="hljs-number">6</span>},{<span class="hljs-number">3</span>,<span class="hljs-number">7</span>}  <span class="hljs-comment">// side edges</span>
+        };
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [a, b] : edges) draw_line(corners[a], corners[b], color);
+    }
+
+    <span class="hljs-comment">// Upload this frame's lines to the GPU and return the draw info.</span>
+    <span class="hljs-comment">// Call this once per frame after all debug draws are issued.</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">flush</span><span class="hljs-params">(VkCommandBuffer cmd, VkPipelineLayout layout)</span>
+    </span>{
+        <span class="hljs-keyword">if</span> (lines_.empty()) <span class="hljs-keyword">return</span>;
+        upload_to_gpu_and_draw(cmd, layout);
+        lines_.clear();
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;DebugLine&gt; lines_;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_circle</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; center, <span class="hljs-keyword">float</span> radius,
+                     <span class="hljs-keyword">const</span> glm::vec3&amp; x_axis, <span class="hljs-keyword">const</span> glm::vec3&amp; y_axis,
+                     <span class="hljs-keyword">const</span> glm::vec3&amp; color, <span class="hljs-keyword">int</span> segments)</span>
+    </span>{
+        glm::vec3 prev = center + radius * x_axis;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">1</span>; i &lt;= segments; ++i) {
+            <span class="hljs-keyword">float</span> angle = glm::two_pi&lt;<span class="hljs-keyword">float</span>&gt;() * i / segments;
+            glm::vec3 curr = center + radius * (<span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(angle) * x_axis +
+                                                <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(angle) * y_axis);
+            draw_line(prev, curr, color);
+            prev = curr;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">static</span> glm::vec3 <span class="hljs-title">get_perpendicular</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; v)</span>
+    </span>{
+        <span class="hljs-comment">// Find a vector not parallel to v, then cross to get a perpendicular</span>
+        glm::vec3 candidate = (<span class="hljs-built_in">std</span>::<span class="hljs-built_in">abs</span>(v.x) &lt; <span class="hljs-number">0.9f</span>) ? glm::vec3(<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">0</span>) : glm::vec3(<span class="hljs-number">0</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>);
+        <span class="hljs-keyword">return</span> glm::normalize(glm::cross(v, candidate));
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_hemisphere</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::vec3&amp; center, <span class="hljs-keyword">float</span> radius, <span class="hljs-keyword">const</span> glm::vec3&amp; axis,
+                         <span class="hljs-keyword">const</span> glm::vec3&amp; perp, <span class="hljs-keyword">const</span> glm::vec3&amp; color, <span class="hljs-keyword">int</span> segments)</span>
+    </span>{
+        glm::vec3 cross = glm::cross(axis, perp);
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> ring = <span class="hljs-number">0</span>; ring &lt; segments / <span class="hljs-number">4</span>; ++ring) {
+            <span class="hljs-keyword">float</span> phi0 = glm::half_pi&lt;<span class="hljs-keyword">float</span>&gt;() * ring / (segments / <span class="hljs-number">4</span>);
+            <span class="hljs-keyword">float</span> phi1 = glm::half_pi&lt;<span class="hljs-keyword">float</span>&gt;() * (ring + <span class="hljs-number">1</span>) / (segments / <span class="hljs-number">4</span>);
+            <span class="hljs-keyword">float</span> r0 = radius * <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(phi0), h0 = radius * <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(phi0);
+            <span class="hljs-keyword">float</span> r1 = radius * <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(phi1), h1 = radius * <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(phi1);
+            draw_circle(center + h0 * axis, r0, perp, cross, color, segments);
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> j = <span class="hljs-number">0</span>; j &lt; segments; ++j) {
+                <span class="hljs-keyword">float</span> angle = glm::two_pi&lt;<span class="hljs-keyword">float</span>&gt;() * j / segments;
+                glm::vec3 p0 = center + h0*axis + r0*(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(angle)*perp + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(angle)*cross);
+                glm::vec3 p1 = center + h1*axis + r1*(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">cos</span>(angle)*perp + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">sin</span>(angle)*cross);
+                draw_line(p0, p1, color);
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">upload_to_gpu_and_draw</span><span class="hljs-params">(VkCommandBuffer cmd, VkPipelineLayout layout)</span>
+    </span>{
+        <span class="hljs-comment">// 1. Create/Update the Vertex Buffer</span>
+        <span class="hljs-keyword">size_t</span> buffer_size = lines_.size() * <span class="hljs-keyword">sizeof</span>(DebugLine);
+
+        <span class="hljs-comment">// In a real engine, you would use a persistent mapped buffer or a staging pool.</span>
+        <span class="hljs-comment">// For this example, we assume we have a host-visible buffer we can map.</span>
+        <span class="hljs-keyword">void</span>* data;
+        vmaMapMemory(allocator, debug_buffer_allocation, &amp;data);
+        <span class="hljs-built_in">memcpy</span>(data, lines_.data(), buffer_size);
+        vmaUnmapMemory(allocator, debug_buffer_allocation);
+
+        <span class="hljs-comment">// 2. Bind the Debug Pipeline (lines, no depth write, unlit)</span>
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, debug_pipeline);
+
+        <span class="hljs-comment">// 3. Bind the buffer as a vertex buffer</span>
+        VkDeviceSize offset = <span class="hljs-number">0</span>;
+        vkCmdBindVertexBuffers(cmd, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, &amp;debug_buffer, &amp;offset);
+
+        <span class="hljs-comment">// 4. Draw!</span>
+        <span class="hljs-comment">// Each DebugLine contains 2 vertices, so we draw lines_.size() * 2 vertices.</span>
+        vkCmdDraw(cmd, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(lines_.size() * <span class="hljs-number">2</span>), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_creating_the_debug_renderer_pipeline"><a class="anchor" href="#_creating_the_debug_renderer_pipeline"></a>Creating the Debug Renderer Pipeline</h3>
+<div class="paragraph">
+<p>Rendering colored lines requires a specialized graphics pipeline. Because we want debug geometry to be visible even through walls, we typically disable depth testing or use a very large depth bias. Here is the complete configuration for a debug line pipeline:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create_debug_pipeline</span><span class="hljs-params">(VkDevice device, VkPipelineLayout layout, VkPipeline&amp; out_pipeline)</span>
+</span>{
+    <span class="hljs-comment">// 1. Shaders: Simple unlit color pass</span>
+    <span class="hljs-comment">// Vertex shader takes vec3 pos, vec3 color and multiplies by ViewProj.</span>
+    <span class="hljs-comment">// Fragment shader simply outputs the color.</span>
+
+    <span class="hljs-comment">// 2. Primitive Topology: Line List</span>
+    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
+    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+
+    <span class="hljs-comment">// 3. Vertex Input Description</span>
+    VkVertexInputBindingDescription bindingDescription{};
+    bindingDescription.binding = <span class="hljs-number">0</span>;
+    bindingDescription.stride = <span class="hljs-keyword">sizeof</span>(DebugLine) / <span class="hljs-number">2</span>; <span class="hljs-comment">// Stride is per vertex (Pos+Color)</span>
+    bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;VkVertexInputAttributeDescription&gt; <span class="hljs-title">attributeDescriptions</span><span class="hljs-params">(<span class="hljs-number">2</span>)</span></span>;
+    attributeDescriptions[<span class="hljs-number">0</span>].binding = <span class="hljs-number">0</span>;
+    attributeDescriptions[<span class="hljs-number">1</span>].binding = <span class="hljs-number">0</span>;
+    attributeDescriptions[<span class="hljs-number">0</span>].location = <span class="hljs-number">0</span>; <span class="hljs-comment">// Position</span>
+    attributeDescriptions[<span class="hljs-number">1</span>].location = <span class="hljs-number">1</span>; <span class="hljs-comment">// Color</span>
+    attributeDescriptions[<span class="hljs-number">0</span>].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[<span class="hljs-number">1</span>].format = VK_FORMAT_R32G32B32_SFLOAT;
+    attributeDescriptions[<span class="hljs-number">0</span>].offset = offsetof(DebugLine, start); <span class="hljs-comment">// Start and color are interleaved</span>
+    attributeDescriptions[<span class="hljs-number">1</span>].offset = offsetof(DebugLine, color);
+
+    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
+    vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertexInputInfo.vertexBindingDescriptionCount = <span class="hljs-number">1</span>;
+    vertexInputInfo.pVertexBindingDescriptions = &amp;bindingDescription;
+    vertexInputInfo.vertexAttributeDescriptionCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(attributeDescriptions.size());
+    vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
+
+    <span class="hljs-comment">// 4. Rasterizer: Line width</span>
+    VkPipelineRasterizationStateCreateInfo rasterizer{};
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.polygonMode = VK_POLYGON_MODE_LINE;
+    rasterizer.lineWidth = <span class="hljs-number">1.0f</span>;
+    rasterizer.cullMode = VK_CULL_MODE_NONE;
+
+    <span class="hljs-comment">// 5. Disable Depth Testing (to see lines through geometry)</span>
+    VkPipelineDepthStencilStateCreateInfo depthStencil{};
+    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthStencil.depthTestEnable = VK_FALSE;
+    depthStencil.depthWriteEnable = VK_FALSE;
+
+    <span class="hljs-comment">// ... Create the pipeline ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_drawing_the_skeleton"><a class="anchor" href="#_drawing_the_skeleton"></a>Drawing the Skeleton</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The skeleton is the most important debug overlay. It makes the scene graph transform hierarchy visible, showing exactly where each joint is in world space and which joint is which bone’s parent:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">const</span> glm::vec3 BONE_COLOR = { <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span> };  <span class="hljs-comment">// Yellow for bones</span>
+<span class="hljs-keyword">const</span> glm::vec3 JOINT_COLOR = { <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.5f</span>, <span class="hljs-number">0.0f</span> }; <span class="hljs-comment">// Orange for joint spheres</span>
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_skeleton</span><span class="hljs-params">(
+    DebugDrawer&amp;              drawer,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp;  nodes,
+    <span class="hljs-keyword">const</span> Skin&amp;               skin)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> joint_idx = <span class="hljs-number">0</span>; joint_idx &lt; skin.joints.size(); ++joint_idx) {
+        <span class="hljs-keyword">uint32_t</span> node_idx = skin.joints[joint_idx];
+        <span class="hljs-keyword">const</span> Node&amp; node  = nodes[node_idx];
+
+        glm::vec3 joint_world = glm::vec3(node.world_matrix[<span class="hljs-number">3</span>]);
+
+        <span class="hljs-comment">// Draw a small sphere at the joint location</span>
+        drawer.draw_sphere(joint_world, <span class="hljs-number">0.015f</span>, JOINT_COLOR);
+
+        <span class="hljs-comment">// Draw a line from this joint to its parent</span>
+        <span class="hljs-keyword">if</span> (node.parent_index != INVALID_NODE_INDEX) {
+            glm::vec3 parent_world = glm::vec3(nodes[node.parent_index].world_matrix[<span class="hljs-number">3</span>]);
+            drawer.draw_line(joint_world, parent_world, BONE_COLOR);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_drawing_collision_shapes_and_constraints"><a class="anchor" href="#_drawing_collision_shapes_and_constraints"></a>Drawing Collision Shapes and Constraints</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Drawing collision shapes requires querying the physics engine for the current transform of each body, then using the stored <code>ColliderDef</code> to determine the shape parameters:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-keyword">const</span> glm::vec3 KINEMATIC_COLOR = { <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span> };  <span class="hljs-comment">// Green: animation-driven</span>
+<span class="hljs-keyword">const</span> glm::vec3 DYNAMIC_COLOR   = { <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span> };  <span class="hljs-comment">// Red: physics-driven</span>
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_bone_bodies</span><span class="hljs-params">(
+    DebugDrawer&amp;                    drawer,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp;    bodies,
+    <span class="hljs-keyword">const</span> PhysicsWorld&amp;             physics_world,
+    RagdollState                    ragdoll_state)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        PhysicsPose pose = physics_world.get_body_pose(bone_body.physics_body);
+
+        glm::vec3 color = (ragdoll_state == RagdollState::RAGDOLL)
+                        ? DYNAMIC_COLOR
+                        : KINEMATIC_COLOR;
+
+        glm::mat4 body_transform = pose.to_matrix();
+
+        <span class="hljs-keyword">const</span> ColliderDef&amp; def = bone_body.collider_def;
+        <span class="hljs-keyword">if</span> (def.shape == ColliderDef::Shape::CAPSULE) {
+            <span class="hljs-comment">// Compute capsule base and tip in world space</span>
+            <span class="hljs-comment">// (assumes capsule local axis is Y)</span>
+            glm::vec3 local_base = glm::vec3(<span class="hljs-number">0</span>, -def.half_height, <span class="hljs-number">0</span>);
+            glm::vec3 local_tip  = glm::vec3(<span class="hljs-number">0</span>,  def.half_height, <span class="hljs-number">0</span>);
+            glm::vec3 world_base = glm::vec3(body_transform * glm::vec4(local_base, <span class="hljs-number">1</span>));
+            glm::vec3 world_tip  = glm::vec3(body_transform * glm::vec4(local_tip,  <span class="hljs-number">1</span>));
+            drawer.draw_capsule(world_base, world_tip, def.radius, color);
+
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (def.shape == ColliderDef::Shape::BOX) {
+            drawer.draw_box(body_transform, def.box_half_extents, color);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For physics constraints, the <code>PhysicsWorld</code> interface does not expose a generic constraint query API, since constraint introspection is highly engine-specific in Jolt. The code below is <strong>pseudocode</strong> showing the pattern you would implement by casting your constraint handles to the concrete Jolt type (<code>JPH::Constraint*</code>) and reading <code>mPoint1</code>, <code>mHingeAxis1</code>, etc. directly:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// PSEUDOCODE — illustrates the pattern; get_constraint_debug_info() is not part</span>
+<span class="hljs-comment">// of the PhysicsWorld interface. Implement by casting to JPH::SwingTwistConstraint*</span>
+<span class="hljs-comment">// or JPH::HingeConstraint* and reading Jolt-specific members directly.</span>
+
+<span class="hljs-keyword">const</span> glm::vec3 CONSTRAINT_COLOR = { <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.5f</span>, <span class="hljs-number">1.0f</span> }; <span class="hljs-comment">// Blue for constraints</span>
+<span class="hljs-keyword">const</span> glm::vec3 LIMIT_COLOR      = { <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span> }; <span class="hljs-comment">// Magenta for limits</span>
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_constraints</span><span class="hljs-params">(
+    DebugDrawer&amp;              drawer,
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">void</span>*&gt;&amp; constraint_handles)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">void</span>* constraint : constraint_handles) {
+        <span class="hljs-comment">// Cast to the concrete Jolt type and extract anchor/axis data</span>
+        <span class="hljs-comment">// (ConstraintDebugInfo is a project-specific helper struct, not part of Jolt)</span>
+        ConstraintDebugInfo info = extract_constraint_debug_info(constraint);
+
+        <span class="hljs-comment">// Draw a line connecting the two constraint anchor points</span>
+        drawer.draw_line(info.anchor_a, info.anchor_b, CONSTRAINT_COLOR);
+
+        <span class="hljs-comment">// For hinge constraints, draw the hinge axis as a small arrow</span>
+        <span class="hljs-keyword">if</span> (info.type == ConstraintType::HINGE) {
+            glm::vec3 axis_end = info.anchor_a + info.hinge_axis_world * <span class="hljs-number">0.05f</span>;
+            drawer.draw_line(info.anchor_a, axis_end, LIMIT_COLOR);
+        }
+
+        <span class="hljs-comment">// For ball-socket constraints, draw a small sphere at the pivot</span>
+        <span class="hljs-keyword">if</span> (info.type == ConstraintType::BALL_SOCKET) {
+            drawer.draw_sphere(info.anchor_a, <span class="hljs-number">0.01f</span>, LIMIT_COLOR);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>When the ragdoll handoff from Chapter 4 goes wrong and bodies explode apart, these overlays will immediately show you whether the problem is the constraints failing to hold (the capsules are no longer touching, and the connecting lines are very long) or the bodies being in the wrong initial position (the capsules are offset from the rendered mesh).</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_skinning_heatmaps.html" class="xref page">Next: Skinning Heatmaps</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

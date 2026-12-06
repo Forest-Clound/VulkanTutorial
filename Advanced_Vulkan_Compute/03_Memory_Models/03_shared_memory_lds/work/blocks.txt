@@ -1,0 +1,30 @@
+b001 h1       L10    | Shared Memory (LDS): High-Speed Data Exchange
+b002 p        L12    | The GPU’s main memory (VRAM) is large but relatively slow. For many compute tasks, fetching data from VRAM is the primary bottleneck. To solve this, GPUs provide a small, ultra-fast memory that is local to each workgroup.
+b003 p        L14    | In Vulkan, this is called **Shared Memory**. On physical hardware, it is often referred to as **LDS (Local Data Store)** or **Scratchpad Memory** (a fast, temporary memory for local data).
+b004 h2       L16    | Why Shared Memory?
+b005 p        L18    | Shared memory is your most powerful tool for optimizing memory-bound kernels. It is typically used for:
+b006 li       L20    | **Manual Caching**: Reading a block of data from VRAM once, storing it in shared memory, and then having all threads in the workgroup read from that fast local copy multiple times.
+b007 li       L21    | **Data Exchange**: Passing data between threads in the same workgroup (e.g., for calculating a **prefix sum**—where each element is the sum of all previous elements—or a **reduction**).
+b008 li       L22    | **Workgroup-Level Reductions**: Finding the maximum or minimum value in a large dataset by first reducing it (combining multiple values into one) within each workgroup.
+b009 h2       L24    | Using Shared Memory in Slang
+b010 p        L26    | In Slang (and HLSL), you declare shared memory using the `groupshared` keyword. Because it is physically local to a Compute Unit, it is shared by all threads in a workgroup but is invisible to other workgroups.
+b011 code slang    L29    (15 lines, kept as is)
+b012 h3       L46    | Breaking Down the Cryptic Name
+b013 p        L48    | The function `GroupMemoryBarrierWithGroupSync()` might seem like a mouthful, but its name tells you exactly what it’s doing across two different types of synchronization:
+b014 li       L50    | **GroupMemoryBarrier**: This is a **Memory Barrier**. It ensures that any writes a thread has made to `groupshared` memory are "pushed" out and made visible to all other threads in the workgroup. Without this, a neighbor might read an old or uninitialized value from your slot in shared memory.
+b015 li       L51    | **WithGroupSync**: This is an **Execution Barrier**. It forces every thread in the workgroup to stop and wait at this exact line. No thread can proceed to the next instruction until **every** thread in the group has reached this point.
+b016 p        L53    | By combining them, you guarantee that when a thread moves past this line, all its neighbors have finished their work and their data is ready to be read.
+b017 h3       L55    | GLSL: shared and barrier()
+b018 p        L57    | In GLSL, you use the `shared` keyword to declare your workgroup-local memory. The synchronization is handled by the `barrier()` function, which acts as both an execution barrier and a memory barrier for `shared` memory.
+b019 code glsl     L60    (15 lines, kept as is)
+b020 p        L77    | The main difference here is Slang’s `GroupMemoryBarrierWithGroupSync()`, which is a more descriptive name for the common pattern of combining a memory barrier with an execution sync.
+b021 h2       L79    | Bank Conflicts: The Speed Trap
+b022 p        L81    | Shared memory is organized into **Banks** (parallel memory modules, typically 32 banks). Each bank can handle one request per clock cycle. If your threads access memory in a way that maps to different banks, the operation is performed in parallel at full speed.
+b023 p        L83    | However, if two or more threads in a bundle (subgroup) try to access different addresses that fall within the **same bank**, you get a **Bank Conflict**. The hardware must then serialize these requests, which can double or triple the execution time of that instruction.
+b024 code text     L86    (8 lines, kept as is)
+b025 p        L96    | To avoid bank conflicts, aim for linear access patterns where `thread_id` matches `index`. Using a **stride** of 1 (accessing elements one after another) is usually the safest way to ensure full speed.
+b026 h2       L98    | Lifecycle and Scope
+b027 p        L100   | Shared memory is only valid for the lifetime of a single workgroup. When the workgroup completes, its shared memory is discarded.
+b028 p        L102   | Crucially, **shared memory is not coherent between workgroups**. If you need to send data from Workgroup A to Workgroup B, you must write it back to global VRAM and use a proper Vulkan memory barrier as described in the previous section.
+b029 p        L104   | In the next section, we’ll see how to balance these barriers to keep your pipeline as full as possible.
+b030 p        L106   | [Previous: The Vulkan Memory Model](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/02_vulkan_memory_model.html) \| [Next: Memory Consistency](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/04_memory_consistency.html)

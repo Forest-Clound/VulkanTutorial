@@ -1,0 +1,129 @@
+b001 h1       L10    | Data Management
+b002 h2       L12    | Introduction
+b003 p        L14    | Neural network inference involves moving large amounts of data: input tensors, weights, intermediate activations, and outputs. A typical ResNet-50 model has 25 million parameters (100 MB of weights) and processes images through dozens of layers, each producing intermediate results. Managing this data efficiently—how you organize it in memory, when you allocate and free it, how you transfer it between CPU and GPU—directly impacts performance.
+b004 p        L16    | Poor data management can bottleneck even the most optimized compute shaders. If your shaders are fast but you’re constantly waiting for data transfers or running out of memory, overall performance suffers. This chapter covers the practical aspects of managing tensor data in Vulkan: memory layouts, allocation strategies, memory reuse, and transfer optimization.
+b005 h2       L18    | Tensor Layouts: How Data Is Organized
+b006 p        L20    | Tensors are multi-dimensional arrays, but GPU memory is linear (one-dimensional). We need a mapping from multi-dimensional indices to linear memory addresses. The choice of mapping—the tensor layout—affects memory access patterns and performance.
+b007 h3       L22    | Understanding Dimensions
+b008 p        L24    | Neural network tensors typically have 4 dimensions for image data:
+b009 li       L26    | **N (Batch)**: Number of images processed together
+b010 li       L27    | **C (Channels)**: Number of feature maps (3 for RGB input, 64/128/256/etc. for intermediate layers)
+b011 li       L28    | **H (Height)**: Spatial dimension
+b012 li       L29    | **W (Width)**: Spatial dimension
+b013 p        L31    | For a batch of 8 RGB images of size 224×224, the tensor shape is \[8, 3, 224, 224\], containing 8 × 3 × 224 × 224 = 1,204,224 elements.
+b014 h3       L33    | NCHW vs NHWC Layout
+b015 p        L35    | The two most common layouts differ in how dimensions are ordered in memory:
+b016 p        L37    | **NCHW (Channels First)**: Dimensions ordered as \[Batch, Channels, Height, Width\]. All values for channel 0 come first, then all values for channel 1, etc.
+b017 p        L39    | Memory layout for a 2×2 image with 3 channels:
+b018 code none     L42    (3 lines, kept as is)
+b019 p        L47    | **NHWC (Channels Last)**: Dimensions ordered as \[Batch, Height, Width, Channels\]. All channels for one pixel come together.
+b020 p        L49    | Memory layout for the same image:
+b021 code none     L52    (4 lines, kept as is)
+b022 h3       L58    | Which Layout to Use?
+b023 p        L60    | The choice depends on your operations:
+b024 p        L62    | **NCHW advantages**:
+b025 li       L64    | Better for operations that process entire channels (batch normalization, channel-wise operations)
+b026 li       L65    | Historically preferred by many ML frameworks and high-performance computing APIs
+b027 li       L66    | Can enable better vectorization for channel-wise operations
+b028 p        L68    | **NHWC advantages**:
+b029 li       L70    | Better for convolutions on some hardware (especially mobile GPUs and tensor cores)
+b030 li       L71    | More cache-friendly for spatial operations
+b031 li       L72    | Matches image formats (pixels with RGB values together)
+b032 p        L74    | Modern GPUs often perform better with NHWC for convolutions, but NCHW for other operations. The optimal choice is hardware-dependent. Profile both on your target GPU.
+b033 h3       L76    | Index Calculation
+b034 p        L78    | To access element \[n, c, h, w\] in a linear buffer:
+b035 p        L80    | **NCHW**:
+b036 code none     L83    (1 lines, kept as is)
+b037 p        L86    | **NHWC**:
+b038 code none     L89    (1 lines, kept as is)
+b039 p        L92    | In Slang:
+b040 code slang    L95    (9 lines, kept as is)
+b041 h3       L106   | Layout Conversion
+b042 p        L108   | Sometimes you need to convert between layouts. This requires reading the entire tensor in one layout and writing it in another:
+b043 code slang    L111   (30 lines, kept as is)
+b044 p        L143   | Layout conversion is expensive (requires reading and writing the entire tensor), so minimize conversions. Choose one layout and stick with it throughout your pipeline when possible.
+b045 h2       L145   | Memory Allocation Strategies
+b046 p        L147   | Neural networks require allocating memory for weights, inputs, outputs, and intermediate activations. How you manage these allocations affects both performance and memory usage.
+b047 h3       L149   | Static vs Dynamic Allocation
+b048 p        L151   | **Static Allocation**: Allocate all memory upfront based on the model architecture. You know the size of every tensor before inference starts.
+b049 p        L153   | Advantages:
+b050 li       L155   | No allocation overhead during inference
+b051 li       L156   | Predictable memory usage
+b052 li       L157   | Can optimize memory layout for the entire model
+b053 p        L159   | Disadvantages:
+b054 li       L161   | Requires knowing all tensor sizes in advance
+b055 li       L162   | Can’t handle dynamic shapes (variable batch sizes, variable-length sequences)
+b056 p        L164   | **Dynamic Allocation**: Allocate memory as needed during inference.
+b057 p        L166   | Advantages:
+b058 li       L168   | Handles dynamic shapes
+b059 li       L169   | Can adapt to available memory
+b060 p        L171   | Disadvantages:
+b061 li       L173   | Allocation overhead during inference
+b062 li       L174   | Potential fragmentation
+b063 li       L175   | Harder to optimize
+b064 p        L177   | For most inference scenarios, static allocation is preferred. You know the model architecture and typical input sizes, so allocate everything upfront.
+b065 h3       L179   | Memory Pools
+b066 p        L181   | Instead of allocating a separate buffer for each tensor, use memory pools: large buffers that multiple tensors share.
+b067 code cpp      L184   (30 lines, kept as is)
+b068 p        L216   | Benefits: - Fewer Vulkan allocations (which have overhead) - Better memory locality - Easier to manage memory limits
+b069 h3       L218   | Memory Reuse
+b070 p        L220   | The key optimization: reuse memory for intermediate tensors that don’t overlap in lifetime.
+b071 p        L222   | Consider this network fragment:
+b072 code none     L225   (4 lines, kept as is)
+b073 p        L231   | Once Layer 2 finishes, Tensor A is no longer needed. Tensor C can reuse A’s memory. Similarly, once Layer 4 starts, Tensor B is no longer needed.
+b074 p        L233   | Memory reuse algorithm: 1. Analyze the model graph to determine each tensor’s lifetime (first use to last use) 2. Find tensors whose lifetimes don’t overlap 3. Assign non-overlapping tensors to the same memory
+b075 code cpp      L236   (41 lines, kept as is)
+b076 p        L279   | This can reduce memory usage by 5-10x for deep networks.
+b077 h3       L281   | Alignment Requirements
+b078 p        L283   | Vulkan has alignment requirements for buffer offsets. Typically:
+b079 li       L285   | Storage buffers: 256-byte alignment (check `minStorageBufferOffsetAlignment`)
+b080 li       L286   | Uniform buffers: 256-byte alignment (check `minUniformBufferOffsetAlignment`)
+b081 p        L288   | Always align allocations:
+b082 code cpp      L291   (1 lines, kept as is)
+b083 p        L294   | Misaligned accesses can cause crashes or undefined behavior.
+b084 h2       L296   | Data Transfer Optimization
+b085 p        L298   | Transferring data between CPU and GPU is expensive. Minimize transfers and make necessary transfers as efficient as possible.
+b086 h3       L300   | Staging Buffers
+b087 p        L302   | For host-to-device transfers, use staging buffers:
+b088 li       L304   | Allocate a host-visible buffer (staging buffer)
+b089 li       L305   | Map it and write data from CPU
+b090 li       L306   | Copy from staging buffer to device-local buffer via `vkCmdCopyBuffer`
+b091 li       L307   | Use device-local buffer in compute shaders
+b092 code cpp      L310   (24 lines, kept as is)
+b093 p        L336   | Device-local memory is much faster for GPU access than host-visible memory, so this two-step process is worth it for data that’s accessed frequently.
+b094 h3       L338   | Persistent Staging Buffers
+b095 p        L340   | For data transferred every frame (like input images), keep staging buffers allocated and reuse them:
+b096 code cpp      L343   (19 lines, kept as is)
+b097 p        L364   | This eliminates map/unmap overhead for frequent transfers.
+b098 h3       L366   | Asynchronous Transfers
+b099 p        L368   | Use a separate transfer queue for data uploads, overlapping transfers with compute:
+b100 code cpp      L371   (10 lines, kept as is)
+b101 p        L383   | This hides transfer latency behind computation.
+b102 h3       L385   | Minimizing Transfers
+b103 p        L387   | The best transfer is no transfer:
+b104 p        L389   | **Keep weights on GPU**: Upload weights once at initialization, not every frame.
+b105 p        L391   | **Batch processing**: Process multiple inputs together to amortize transfer overhead.
+b106 p        L393   | **Ping-pong buffers**: For streaming data, use two buffers. While GPU processes buffer A, CPU fills buffer B.
+b107 h2       L395   | Practical Example: Managing ResNet-50 Memory
+b108 p        L397   | Let’s walk through memory management for ResNet-50 inference:
+b109 h3       L399   | Model Analysis
+b110 p        L401   | ResNet-50 has:
+b111 li       L403   | 25 million parameters (100 MB)
+b112 li       L404   | \~50 layers
+b113 li       L405   | Peak activation memory: \~200 MB (without reuse)
+b114 li       L406   | With reuse: \~20 MB
+b115 h3       L408   | Memory Setup
+b116 code cpp      L411   (46 lines, kept as is)
+b117 h3       L459   | Tensor Offsets
+b118 p        L461   | Each layer’s tensors are assigned offsets in the activation buffer:
+b119 code cpp      L464   (26 lines, kept as is)
+b120 p        L492   | This assigns memory offsets with reuse, keeping total memory low.
+b121 h2       L494   | Summary
+b122 p        L496   | Effective data management is crucial for neural network inference performance:
+b123 p        L498   | **Tensor layouts** (NCHW vs NHWC) affect memory access patterns. Choose based on your operations and hardware.
+b124 p        L500   | **Memory allocation** should be static when possible, using memory pools for efficiency.
+b125 p        L502   | **Memory reuse** dramatically reduces memory requirements by sharing memory between non-overlapping tensors.
+b126 p        L504   | **Data transfers** should be minimized and optimized using staging buffers, persistent mappings, and asynchronous transfers.
+b127 p        L506   | **Alignment** requirements must be respected to avoid crashes and undefined behavior.
+b128 p        L508   | With efficient data management, you ensure your compute shaders have the data they need when they need it, without wasting memory or bandwidth. The next chapter covers synchronization—ensuring operations execute in the correct order.
+b129 p        L510   | [Previous: Matrix Operations](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/04_matrix_operations.html) \| [Next: Synchronization](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/06_synchronization.html)

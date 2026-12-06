@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Barrier Batching: Consolidating Your Synchronization :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Barrier Batching: Consolidating Your Synchronization</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_cost_of_a_call">The Cost of a Call</a></li><li data-level="1"><a href="#_the_solution_batching">The Solution: Batching</a></li><li data-level="1"><a href="#_hardware_benefits">Hardware Benefits</a></li><li data-level="1"><a href="#_implementation_strategy">Implementation Strategy</a></li><li data-level="1"><a href="#_simple_engine_consolidation">Simple Engine: Consolidation</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_cost_of_a_call"><a class="anchor" href="#_the_cost_of_a_call"></a>The Cost of a Call</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Every time you call <code>commandBuffer.pipelineBarrier2</code>, you are making a trip from your CPU code into the Vulkan driver. The driver then has to parse your <code>vk::DependencyInfo</code>, validate your stage and access masks, and then record the actual hardware instructions into the command buffer.</p>
+</div>
+<div class="paragraph">
+<p>If you have ten different images to transition, and you record ten individual barriers, you are performing ten driver trips. This overhead can add up, especially in a complex frame with many passes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_solution_batching"><a class="anchor" href="#_the_solution_batching"></a>The Solution: Batching</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Barrier Batching</strong> is the practice of collecting all your global, image, and buffer barriers and submitting them in a single <code>pipelineBarrier2</code> call. This is one of the easiest ways to reduce the CPU overhead of your synchronization code.</p>
+</div>
+<div class="paragraph">
+<p>The <code>vk::DependencyInfo</code> structure is specifically designed for this. It allows you to provide an array of barriers of each type.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::ImageMemoryBarrier2&gt; imageBarriers = { <span class="hljs-comment">/* ... multiple image transitions ... */</span> };
+vk::MemoryBarrier2 globalBarrier = { <span class="hljs-comment">/* ... a broad memory dependency ... */</span> };
+
+<span class="hljs-keyword">auto</span> dependencyInfo = vk::DependencyInfo{
+    .memoryBarrierCount = <span class="hljs-number">1</span>,
+    .pMemoryBarriers = &amp;globalBarrier,
+    .imageMemoryBarrierCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(imageBarriers.size()),
+    .pImageMemoryBarriers = imageBarriers.data()
+};
+
+<span class="hljs-comment">// One call into the driver instead of many</span>
+commandBuffer.pipelineBarrier2(dependencyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_hardware_benefits"><a class="anchor" href="#_hardware_benefits"></a>Hardware Benefits</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Batching is not just about reducing CPU overhead; it also provides significant benefits on the GPU. When you provide multiple barriers in a single call, the driver can consolidate the cache flushes and the pipeline stalls.</p>
+</div>
+<div class="paragraph">
+<p>Instead of stalling the pipeline and flushing caches five different times, the hardware can potentially do it all at once. This reduces the total time the GPU spends waiting and increases the time it spends rendering.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_strategy"><a class="anchor" href="#_implementation_strategy"></a>Implementation Strategy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A good strategy for an engine is to have a "Barrier Manager" that collects barriers throughout a pass. When you reach a synchronization point—for example, at the end of a G-Buffer pass—the manager flushes all the collected barriers in a single batch.</p>
+</div>
+<div class="paragraph">
+<p>By thinking in terms of batches rather than individual barriers, you move toward a more "holistic" approach to synchronization, ensuring that your engine remains high-performance as you add more complexity to your renderer. In the next section, we’ll see how to use profiling tools to visualize the impact of these optimizations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_consolidation"><a class="anchor" href="#_simple_engine_consolidation"></a>Simple Engine: Consolidation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we apply this principle of barrier batching in our <code>Renderer::Render</code> loop. For example, during the <strong>Opaque Pass</strong> to <strong>Post-Processing</strong> transition, we collect all necessary image barriers—including those for the scene color and the depth buffer—into a single <code>vk::DependencyInfo</code>.</p>
+</div>
+<div class="paragraph">
+<p>One optimization we plan for a future version of <code>Simple Engine</code> is to centralize this further. By implementing a "Barrier Manager" that collects barriers across all systems (Renderer, Physics, Audio), we can reduce our total number of <code>pipelineBarrier2</code> calls per frame. This is a critical part of our roadmap toward a full <strong>Render Graph</strong> system, where all synchronization is calculated globally for each frame, ensuring that we never emit redundant barriers and that all transitions are batched for maximum hardware performance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_visualizing_stalls.html" class="xref page">Visualizing Stalls</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

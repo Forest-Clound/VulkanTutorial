@@ -1,0 +1,151 @@
+# Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute 译文 1/2（b001–b061）
+
+@@ b001
+Android 上的计算
+
+@@ b002
+搭建你的 Android 开发环境
+
+@@ b003
+在为 Android 写下第一行 Vulkan 计算代码之前，你需要一个能用的原生开发环境。本节会过一遍每一个组件，从 IDE 安装到构建系统里的着色器编译。
+
+@@ b004
+Android Studio
+
+@@ b005
+[Android Studio](https://developer.android.com/studio)（[https://developer.android.com/studio](https://developer.android.com/studio)）是 Android 开发的官方 IDE，也是唯一对 NDK 原生调试器有一流支持的 IDE。请下载适用于你主机操作系统的最新稳定版并安装。免费的 Community 版就够用了。
+
+@@ b006
+首次启动之后，打开 **Settings → Appearance & Behavior → System Settings → Android SDK → SDK Tools**，安装：
+
+@@ b007
+**NDK (Side by side)**——原生开发套件（NDK）。选择最新的稳定版本。NDK 内含 `aarch64-linux-android` Clang 工具链，编译面向 ARM64 Android 的 C++ 就靠它。
+
+@@ b008
+**CMake**——Android Studio 自带一个与 Gradle 构建集成的 CMake。安装 CMake 3.22 或更新版本。
+
+@@ b009
+要拿到一个符合规范的 Vulkan 1.0 实现，最低的 Android API 级别是 **API 24（Android 7.0）**。对于 Vulkan 1.1 和本教程假设的大多数特性，你需要 **API 28+**。至于 Vulkan 1.3 特性（包括这一系列教程通篇使用的 `VK_KHR_synchronization2` 屏障 API），则要以 **API 33+** 为目标。
+
+@@ b010
+Vulkan 计算应用的工程结构
+
+@@ b011
+Android Studio 的 “Native C++” 工程模板会给你一个合适的骨架。你的原生源代码和 CMake 构建脚本放在 `app/src/main/cpp/` 下：
+
+@@ b013
+你的 `CMakeLists.txt` 通过 NDK 找到系统 Vulkan 头文件，并链接系统 Vulkan 加载器：
+
+@@ b015
+`app/build.gradle`（Kotlin DSL）中与之对应的代码块让 Gradle 指向那个 CMakeLists：
+
+@@ b017
+把着色器编译纳入 Gradle 构建
+
+@@ b018
+最终进入 `assets/` 的那些 `.spv` 文件应该在构建时自动生成，而不是作为二进制大文件提交进版本库。请添加一个自定义 Gradle 任务，在 `preBuild` 阶段之前调用你的着色器编译器。
+
+@@ b019
+下面的例子使用 **Slang**（`slangc`），它是本系列教程的主要着色语言。从 [github.com/shader-slang/slang/releases](https://github.com/shader-slang/slang/releases) 下载一个发布版二进制文件，放到 `PATH` 里的某个位置（或者把路径硬编码进 Gradle 任务）。
+
+@@ b021
+如果你的团队改用 **GLSL**，把 `slangc` 换成 `glslangValidator -V` 即可。调用方式类似；关键在于编译出来的 `.spv` 要落到 `src/main/assets/` 里，这样 `AAssetManager` 才能在运行时打开它（参见下一节的着色器加载代码）。
+
+@@ b022
+部署到设备并使用 ADB
+
+@@ b023
+Android Debug Bridge（`adb`）随 Android SDK 一起提供（`platform-tools/adb`）。把它的目录加进你的 `PATH`。Vulkan 计算开发中的常用命令：
+
+@@ b025
+在 Android Studio 中用 LLDB 调试原生代码
+
+@@ b026
+以 **Debug** 模式运行时，Android Studio 会自动把 LLDB 调试器挂到你的原生代码上。在你的 `Run/Debug Configuration` 里，**Debugger** 一栏选择 **Dual**（Java + Native）；纯 NDK 应用则选 **Native**。从这以后，在 C++ 文件里设置断点、检查 `VkResult` 变量、单步执行分发代码，都和桌面上的 LLDB 会话完全一样。
+
+@@ b027
+至于 GPU 层面的调试——检查描述符集、跟踪显存（VRAM）使用、捕获命令缓冲区记录——请使用 **Android GPU Inspector（AGI）**，它与 Android Studio 是相互独立的。下载链接见下文的性能分析一节{{tn|性能分析一节实际位于本章下一页（针对移动 GPU 的优化）。}}。
+
+@@ b028
+从桌面分发到移动分发
+
+@@ b029
+好消息是，Vulkan 计算管线在 Android 上和在桌面上是**同一个东西**。你在前几章里写的 `VkPipeline`、`VkDescriptorSet`、`vkCmdDispatch` 和屏障代码原样编译、原样运行。变化的是分发**周围**的一切：如何创建设备、如何获得 SPIR-V、如何查询能力，以及在统一内存架构（UMA）上如何读回结果。
+
+@@ b030
+如果你还没有为 Android 构建过 Vulkan 应用，请先过一遍主教程的 [Android](https://docs.vulkan.org/tutorial/latest/14_Android.html) 一章。它讲了 `VK_KHR_android_surface` 扩展、`ANativeWindow`，以及 Gradle/NDK 构建流程。这里我们假设你已经有一个能跑的 Android Vulkan 应用，想给它加上计算功能。
+
+@@ b031
+加载驱动：Android 上的 Vulkan 加载器
+
+@@ b032
+在大多数 Android 8.0+ 的设备上，系统会自带 Vulkan 加载器，但为了最大的兼容性（也为了在开发期用上最新的验证层），常见的做法是把 NDK 里的 **Vulkan Loader** 打包进应用，并用 `volk` 这样的函数指针加载器来动态加载 `libvulkan.so`。这正是本教程其他地方使用的模式：
+
+@@ b034
+真正上架的应用，对没有符合规范 Vulkan 驱动的设备，始终应该准备一个优雅的回退方案。
+
+@@ b035
+把 SPIR-V 带到设备上
+
+@@ b036
+在桌面上，你通常在构建期把 Slang 或 GLSL 着色器编译成 SPIR-V，然后从磁盘加载 `.spv` 文件。在 Android 上，同一个 `.spv` 原样可用——唯一的区别是它**放在哪里**以及你**怎么读它**。标准做法是在 Gradle 构建期间编译着色器（通过 Gradle 任务调用 `slangc` 或 `glslangValidator`），并把得到的 `.spv` 打包成 APK **资产**（asset）。运行时则通过 `AAssetManager` 而不是 `std::ifstream` 来读它：
+
+@@ b038
+这个 `std::vector<uint32_t>` 会原封不动地喂给 `VkShaderModuleCreateInfo`，和在桌面上完全一样。SPIR-V 本身没有任何移动端特有的东西；**不要**单独维护一个“移动版”着色器，除非查询到的限制迫使你使用不同的工作组大小。
+
+@@ b039
+查询手机实际能做到什么
+
+@@ b040
+移动驱动在暴露的限制和特性上差异巨大。分发之前，先查询对计算重要的那些限制，并**把你的工作组配置钳制到这些限制之内**：
+
+@@ b042
+有两个限制坑起移动开发者来，比坑桌面开发者频繁得多：
+
+@@ b043
+**`maxComputeSharedMemorySize`** 在移动端常常**小得多**（常见的是 16 KB，桌面是 32–64 KB）。一个按桌面 LDS 预算调优的瓦片化或归约内核，在手机上可能干脆创建不出管线。
+
+@@ b044
+**`maxComputeWorkGroupInvocations`** 在某些芯片上可以低到 128。一个 `local_size_x = 256` 的着色器在你的笔记本上跑得好好的，在这里会被驱动拒绝。
+
+@@ b045
+做子组相关的工作时，要显式查询子组大小和支持的操作——很多移动 GPU 报告的 `subgroupSize` 是 4、8、16、32，**或者** 64，取决于供应商：
+
+@@ b047
+在移动端永远不要硬编码子组大小。如果你需要一个有保证的完整子组，就使用 `VK_EXT_subgroup_size_control`，或者先查询再分支处理。
+
+@@ b048
+启用你实际用到的特性
+
+@@ b049
+一个健壮的移动应用和一个在别人手机上崩溃的应用，最大的单点差别就是**防御式的特性启用**。桌面应用常常可以假设 FP16 和缓冲区设备地址（BDA）就在那里，而在移动端，你必须逐个检查特性，只启用设备报告支持的那些。把特性结构体串成链，查询它们，再把同一条链传给 `VkDeviceCreateInfo`：
+
+@@ b051
+如果 `useFp16` 返回 false，就回退到你的 FP32 管线，而不是直接失败。正是这一个模式——查询、决策、启用、回退——让计算应用能在碎片化的 Android 设备大军之间保持可移植。
+
+@@ b052
+基于瓦片的 GPU 改变了游戏规则
+
+@@ b053
+关于移动 GPU，最重要的架构事实只有一个：它们几乎全是**基于瓦片的延迟渲染**（Tile-Based Deferred Rendering，TBDR）或基于瓦片的立即模式设计。GPU 有一小块非常快的**片上瓦片内存**，而通往统一系统内存的主存带宽相对稀缺，而且**耗电**。
+
+@@ b054
+在图形方面，这催生了那条著名的指导原则：“避免帧中途的 `vkCmdLoadOp`/`storeOp` 往返”。对**计算**来说，这个结论同样重要：
+
+@@ b055
+你从设备内存里的 `VkBuffer` 读出或写入的每一个字节，都要付出实实在在的**能量**代价，而不只是时间。在移动端，DRAM 流量往往是你功耗预算里占主导的一项。
+
+@@ b056
+这让第 3、4 章的子组和共享内存技术比在桌面上**更加**有价值：把数据留在片上不只是一项速度优化，它直接延长电池续航，还能避免热节流。
+
+@@ b057
+一个把大块中间缓冲区来回倒腾进 DRAM 的朴素内核，在手机上也许能“跑起来”，但会在几秒内耗光电池并触发热节流。下一节我们会回到这个话题。
+
+@@ b058
+在统一内存上读回结果
+
+@@ b059
+几乎所有移动和嵌入式 GPU 都与 CPU 共享同一个物理内存池（即**统一内存架构**，UMA）。这对计算回读来说是一份礼物：通常存在一种既是 `DEVICE_LOCAL` 又是 `HOST_VISIBLE` 的内存类型，所以你常常可以省掉在独立桌面 GPU 上非做不可的暂存缓冲区复制。
+
+@@ b061
+你仍然需要正确的同步。分发之后，插入一个屏障，让着色器的写入对主机**可用**，然后在映射并读取缓冲区之前等待栅栏——这正是同步章节确立的纪律。UMA 省掉的是复制，而不是可见性操作。下面是完整的读回路径：

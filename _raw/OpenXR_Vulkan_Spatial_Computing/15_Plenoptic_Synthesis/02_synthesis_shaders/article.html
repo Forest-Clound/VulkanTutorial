@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Plenoptic Synthesis Shaders :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Plenoptic Synthesis Shaders</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_reconstructing_the_wavefront">The Concept: Reconstructing the Wavefront</a></li><li data-level="1"><a href="#_quadrilinear_interpolation_the_16_sample_lookup">Quadrilinear Interpolation: The 16-Sample Lookup</a></li><li data-level="1"><a href="#_advanced_cooperative_ray_casting_and_dynamic_occlusion">Advanced: Cooperative Ray-Casting and Dynamic Occlusion</a></li><li data-level="1"><a href="#_performance_coalescing_the_rays">Performance: Coalescing the Rays</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>To turn a 4D lightfield back into a 2D image, we use <strong>Image-Based Rendering (IBR)</strong> to selectively sample the rays that pass through our virtual camera lens.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR provides the exact eye poses for each frame, the complex process of reconstructing smooth wavefronts from plenoptic data via 4D quadrilinear interpolation is a Vulkan-driven synthesis technique. You use Vulkan’s high-speed memory access and subgroup operations to implement these advanced spatial effects that go beyond the standard runtime projection model.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_reconstructing_the_wavefront"><a class="anchor" href="#_the_concept_reconstructing_the_wavefront"></a>The Concept: Reconstructing the Wavefront</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To turn a 4D lightfield back into a 2D image, we use <strong>Image-Based Rendering (IBR)</strong>. Instead of drawing triangles, we treat our 4D buffer as a dense "cloud" of light rays and selectively pull the ones that would pass through our virtual camera lens.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Ray Tracing</strong>: For every pixel, we calculate a ray starting at the eye and passing through that pixel.</p>
+</li>
+<li>
+<p><strong>Intersection</strong>: We find where that ray hits the <strong>ST plane</strong> (position) and the <strong>UV plane</strong> (direction) of our lightfield.</p>
+</li>
+<li>
+<p><strong>Synthesis</strong>: We look up the color of the ray at those coordinates in our 4D buffer.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The runtime provides the exact <code>XrView</code> pose for each frame, which our synthesis shader uses to determine the origin and direction of the rays, ensuring the perspective is perfectly aligned with the headset.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_quadrilinear_interpolation_the_16_sample_lookup"><a class="anchor" href="#_quadrilinear_interpolation_the_16_sample_lookup"></a>Quadrilinear Interpolation: The 16-Sample Lookup</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because our lightfield is stored as a discrete grid, we must interpolate. In 4D, this requires <strong>Quadrilinear Interpolation</strong>, sampling 16 different rays (4 spatial $\times$ 4 directional) for every pixel.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Quadrilinear interpolation logic in Slang</span>
+<span class="hljs-type">float4</span> sampleLightField(<span class="hljs-type">float2</span> st, <span class="hljs-type">float2</span> uv) {
+    <span class="hljs-comment">// 1. Calculate floor and fractional parts for both planes</span>
+    <span class="hljs-type">uint2</span> st0 = <span class="hljs-type">uint2</span>(<span class="hljs-built_in">floor</span>(st));
+    <span class="hljs-type">uint2</span> uv0 = <span class="hljs-type">uint2</span>(<span class="hljs-built_in">floor</span>(uv));
+    <span class="hljs-type">float2</span> stF = <span class="hljs-built_in">frac</span>(st);
+    <span class="hljs-type">float2</span> uvF = <span class="hljs-built_in">frac</span>(uv);
+
+    <span class="hljs-comment">// 2. Perform ST-plane interpolation at the surrounding UV coordinates</span>
+    <span class="hljs-type">float4</span> c00 = <span class="hljs-built_in">lerp</span>(<span class="hljs-built_in">lerp</span>(fetch(st0, uv0), fetch(st0 + <span class="hljs-type">uint2</span>(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>), uv0), stF.x),
+                      <span class="hljs-built_in">lerp</span>(fetch(st0, <span class="hljs-type">uint2</span>(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>), uv0), fetch(st0 + <span class="hljs-type">uint2</span>(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>), uv0), stF.x),
+                      stF.y);
+    <span class="hljs-comment">// ... repeat for the other 3 UV neighbors ...</span>
+
+    <span class="hljs-comment">// 3. Perform the final UV-plane interpolation</span>
+    <span class="hljs-keyword">return</span> finalColor;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>On the C++ side, we use designated initializers to bind the lightfield resources for the synthesis pass:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Binding the lightfield for synthesis using designated initializers</span>
+vk::DescriptorBufferInfo lfBufferInfo{
+    .buffer = *lightFieldBuffer,
+    .offset = <span class="hljs-number">0</span>,
+    .range = VK_WHOLE_SIZE
+};
+
+vk::WriteDescriptorSet lfWrite{
+    .dstSet = *synthesisSet,
+    .dstBinding = <span class="hljs-number">0</span>,
+    .descriptorCount = <span class="hljs-number">1</span>,
+    .descriptorType = vk::DescriptorType::eStorageBuffer,
+    .pBufferInfo = &amp;lfBufferInfo
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_cooperative_ray_casting_and_dynamic_occlusion"><a class="anchor" href="#_advanced_cooperative_ray_casting_and_dynamic_occlusion"></a>Advanced: Cooperative Ray-Casting and Dynamic Occlusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allow us to optimize synthesis beyond standard view-dependent fetching:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Cooperative Ray-Casting</strong>: Using Vulkan’s <strong>Subgroup Operations</strong>, you can coordinate ray-casting across neighboring pixels, sharing the cost of the expensive 4D lookups and plane intersections.</p>
+</li>
+<li>
+<p><strong>Dynamic Occlusion</strong>: You can use Vulkan’s <strong>Depth-Stencil Testing</strong> to implement dynamic occlusion between your lightfield synthesis and traditional rasterized 3D geometry, ensuring virtual objects can realistically "sink" into the holographic scene.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_coalescing_the_rays"><a class="anchor" href="#_performance_coalescing_the_rays"></a>Performance: Coalescing the Rays</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because we are doing 16 lookups per pixel, we must be mindful of <strong>SIMT Coalescing</strong>. By using the <strong>4D Tiling</strong> we implemented in Chapter 14, we ensure that these 16 samples are geographically close in physical VRAM. This allows the GPU to satisfy all requests with just one or two cache line fetches, keeping our plenoptic synthesis running at high frame rates.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on image-based rendering and quadrilinear filtering, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#textures-interpolation">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_ray_traced_synthesis.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

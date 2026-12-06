@@ -1,0 +1,151 @@
+# ML_Inference/Third_Party_Libraries/02_onnx_runtime 译文 1/3（b001–b050）
+
+@@ b001
+ONNX Runtime
+
+@@ b002
+简介
+
+@@ b003
+当你准备在生产环境中部署机器学习模型时，ONNX Runtime 是眼下最通用、最强大的选择之一。它由微软开发，背后有一个广泛的行业联盟支持，专为解决一个根本问题而设计：怎样把用不同框架训练出来的模型，高效地跑在各种不同的硬件上？
+
+@@ b004
+想想典型的机器学习工作流程。你的研究团队可能因为 PyTorch 灵活、便于实验而更青睐它。你的生产基础设施可能是围绕另一套工具搭建的。你的部署目标可能从配备 NVIDIA GPU 的高端服务器，到配备 AMD 或 Intel 显卡的 Windows 台式机，再到资源受限的嵌入式设备。ONNX Runtime 能弥合所有这些鸿沟。
+
+@@ b005
+本章将深入探讨 ONNX Runtime——它是什么、为什么是我们对 Vulkan 应用的首选建议、如何搭建，以及如何把它有效地集成到你的渲染管线中。
+
+@@ b006
+ONNX Runtime 是什么？
+
+@@ b007
+ONNX Runtime 是一个面向机器学习模型的高性能推理引擎（inference engine）。但这个简单的描述还体现不出它的特别之处。我们来逐条拆解它的关键特性。
+
+@@ b008
+框架无关的设计
+
+@@ b009
+ONNX Runtime 里的“ONNX”代表 Open Neural Network Exchange（开放神经网络交换格式）——一种表示神经网络的标准格式。这个格式充当机器学习框架之间的通用翻译器。
+
+@@ b010
+你可以在 PyTorch 里训练模型，把它导出为 ONNX 格式，再用 ONNX Runtime 运行；也可以在 TensorFlow 里训练、导出为 ONNX、再用 ONNX Runtime 运行；还可以用 Keras、scikit-learn 或任何其他支持 ONNX 导出的框架。训练框架变成了一个你可以根据“什么对开发最有效”来做出的选择，而不是把你锁死在某条部署路径上的约束。
+
+@@ b011
+这种框架上的独立性让人无拘无束。你的研究团队想用什么工具就用什么工具，你的生产系统用 ONNX Runtime，两者解耦，仅靠 ONNX 格式连接。
+
+@@ b012
+跨平台支持
+
+@@ b013
+ONNX Runtime 可以运行在 Windows、Linux、macOS、Android、iOS 和各种嵌入式平台上。同一个模型文件、同一套 API，在所有这些平台上都能工作。集成代码只需写一次，随处部署。
+
+@@ b014
+这种跨平台的一致性在机器学习领域并不多见。许多框架有平台特有的怪癖、在不同平台上 API 不同，或者对某些操作系统的支持很有限。ONNX Runtime 提供了统一的体验。
+
+@@ b015
+多种执行提供程序
+
+@@ b016
+这正是 ONNX Runtime 真正大放异彩的地方：它支持多种“执行提供程序”（execution provider，EP）——真正执行推理的后端。我们的首选建议是使用 **WebGPU** 来获得“一次编写，到处运行”的体验，而在需要特定硬件的提速时再选择特定的提供程序：
+
+@@ b017
+**WebGPU 执行提供程序**：通用跨平台 GPU 计算的现代标准。它会自动选择最佳的底层 API，从而在 Windows、Linux、Android 和 macOS 上都能工作。在 Windows 上它利用 **DirectML**（DirectX 12），在 Linux 和 Android 上则使用 **Vulkan**。如果你想让应用通用地跑在几乎任何现代硬件上，这是最佳选择。
+
+@@ b018
+**DirectML 执行提供程序**：在 Windows 上使用微软的 DirectML API 进行硬件加速的机器学习。虽然 WebGPU 在 Windows 上的幕后用的就是它，但如果你的应用只面向 Windows，而且想更直接地利用其原生性能，可以选择显式使用 DirectML 提供程序。
+
+@@ b019
+**CPU 执行提供程序**：借助 Intel MKL-DNN 或 ARM Compute Library 等库实现优化的 CPU 推理。在任何地方都可用，是 GPU 不可用时可靠的兜底选择。
+
+@@ b020
+**CUDA / TensorRT 执行提供程序**：利用 Tensor Cores 这类 NVIDIA 特有的硬件特性。虽然它们会把你绑定在 NVIDIA 硬件上，但能带来显著的加速；如果你要面向服务器端部署或 Jetson 这类 NVIDIA 专用嵌入式设备进行开发，推荐使用。
+
+@@ b021
+**OpenVINO 执行提供程序**：专门针对 Intel 硬件（CPU、集成显卡、VPU）做了优化。
+
+@@ b022
+**CoreML 执行提供程序**：利用 Apple 的 CoreML 框架，访问 Apple Silicon 上的 Neural Engine，在 iOS 和 macOS 上获得最大效率。
+
+@@ b023
+关键要点：如果你想通用地跑在所有地方，就用 **WebGPU**；只有当你需要特定厂商硬件带来的额外性能提升时，才切换到 **DirectML** 或 **CUDA** 这样的特定提供程序。
+
+@@ b024
+为什么 Vulkan 应用要用 ONNX Runtime？
+
+@@ b025
+既然本教程聚焦于基于 Vulkan 的图形应用，我们为什么推荐 ONNX Runtime 作为首选的机器学习推理方案？
+
+@@ b026
+互补的优势
+
+@@ b027
+Vulkan 给你的是对 GPU 渲染的底层控制，ONNX Runtime 给你的是高层次、优化过的机器学习推理。两者相得益彰。
+
+@@ b028
+对大多数机器学习工作负载来说，你不需要 Vulkan 为渲染提供的那种程度的控制。你不需要管理每一次缓冲区分配、每一个同步点、每一次着色器分发。你只需要推理跑得快、结果正确。ONNX Runtime 会替你处理这些复杂度。
+
+@@ b029
+这让你可以把工程精力集中在最重要的地方：你的应用中独一无二的部分——渲染管线、用户体验、游戏机制、创意特性。把机器学习推理交给 ONNX Runtime。
+
+@@ b030
+通过 WebGPU 获得跨厂商的 GPU 支持
+
+@@ b031
+与把你锁死在 NVIDIA 硬件上的以 CUDA 为中心的工作流程不同，将 ONNX Runtime 与 WebGPU 执行提供程序搭配使用，可以借助你所在平台的原生 API，确保应用能跑在任何现代 GPU 上。
+
+@@ b032
+**覆盖面广**：你的 AMD、Intel 和 NVIDIA 用户都能获得 GPU 加速的 AI，不需要平台特定的代码。
+
+@@ b033
+**后端**：在 Windows 上，WebGPU 使用 **DirectML**（DirectX 12）；在 Linux 和 Android 上，它利用 **Vulkan**。你既得到本地 API 的性能，又只需维护一条集成路径。
+
+@@ b034
+**对开发者友好**：你只需要请求 `webgpu` 提供程序，选择正确后端以适应当前环境的繁重工作由 ONNX Runtime 替你完成。
+
+@@ b035
+**零拷贝的潜力**：由于你的渲染（Vulkan）和推理（在 Linux 上经由使用 Vulkan 后端的 WebGPU）可以共享相同的底层驱动资源，你可以把昂贵的 PCIe 数据搬运降到最少。
+
+@@ b036
+广泛的模型支持
+
+@@ b037
+ONNX Runtime 开箱即支持数以百计的算子。如果你从模型库（model zoo）下载一个预训练模型，它几乎肯定不经修改就能在 ONNX Runtime 上运行。这种广泛的兼容性意味着你可以试验不同的模型、尝试前沿架构、利用最新的研究成果，而不用担心实现细节。
+
+@@ b038
+生产级的可靠性
+
+@@ b039
+ONNX Runtime 在生产环境中被微软（用于 Bing、Office、Azure 等产品）、Facebook 以及许多其他公司使用。它经过了大规模的检验，每天处理数十亿次推理请求。bug 已经被发现并修复，边界情况已经被处理，性能已经被优化。
+
+@@ b040
+当你使用 ONNX Runtime 时，你是在一个已被证明能在真实世界正常运转的基础上构建。
+
+@@ b041
+获取 ONNX Runtime
+
+@@ b042
+我们来点实际的。你究竟如何为你的项目获取并配置 ONNX Runtime？
+
+@@ b043
+官方发布版
+
+@@ b044
+主要的获取渠道是 GitHub 官方发布页面：[https://github.com/microsoft/onnxruntime/releases](https://github.com/microsoft/onnxruntime/releases)
+
+@@ b045
+每个发布版本都为多个平台提供了预构建的二进制文件。你会发现：
+
+@@ b046
+Windows（x64、ARM64）
+
+@@ b047
+Linux（x64、ARM64）
+
+@@ b048
+macOS（x64、ARM64）
+
+@@ b049
+每个平台的包里包含：
+
+@@ b050
+头文件（`include/` 目录）

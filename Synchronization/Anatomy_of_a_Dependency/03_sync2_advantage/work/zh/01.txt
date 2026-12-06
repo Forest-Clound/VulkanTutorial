@@ -1,0 +1,115 @@
+# Synchronization/Anatomy_of_a_Dependency/03_sync2_advantage 译文 1/1（b001–b043）
+
+@@ b001
+同步 2 的优势
+
+@@ b002
+简介
+
+@@ b003
+在 Vulkan 1.0 的早期，定义依赖是一件支离破碎、常常令人沮丧的事情。你得同时应付 `VkMemoryBarrier`、`VkBufferMemoryBarrier` 和 `VkImageMemoryBarrier` 好几个结构体。这些结构体不仅数量多，而且在功能上彼此割裂，这意味着你同步逻辑被分散在了代码的几个不同部分。
+
+@@ b004
+**同步 2**（VK_KHR_synchronization2）如今已是 Vulkan 1.3 的核心特性，它从根本上改变了这一点。它把这些各自为政的屏障统一到一个内聚的结构体中：`vk::DependencyInfo`。
+
+@@ b005
+支离破碎的过去：旧系统为什么难用
+
+@@ b006
+要想体会同步 2 的优势，我们得先看看我们要抛弃的东西。在旧版 Vulkan 1.0 API 中，管线屏障是一个函数调用，它接收三个独立的屏障数组：全局（global）、缓冲区（buffer）和图像（image）。
+
+@@ b008
+发现问题了吗？`srcStageMask` 和 `dstStageMask` 是作为参数传给**函数**的，而不是包含在各个屏障结构体里。这意味着如果同一次调用里有两种不同的图像转换——比如说，一个从 `Transfer`（传输）到 `Fragment Shader`（片元着色器），另一个从 `Compute`（计算）到 `Vertex Shader`（顶点着色器）——你就不得不把所有这些阶段合并成一个宽泛的掩码。
+
+@@ b009
+这就导致了“过度同步”。通过在函数层面合并阶段，你实际上是在不知不觉地告诉 GPU：要等**所有**源阶段都完成之后，**任何**目标阶段才能开始。你凭空制造了一个本不需要存在的瓶颈。
+
+@@ b010
+旧式同步造成的“原木堵塞”（log jam）
+
+@@ b011
+“意图链”：用 `vk::DependencyInfo` 实现统一
+
+@@ b012
+同步 2 把阶段掩码移进了屏障结构体本身，从而解决了这个问题。在我们的引擎中，我们使用 `vk::DependencyInfo`，它充当承载我们所有同步需求的容器。
+
+@@ b013
+当我们统一同步时，不只是在清理语法。我们是把依赖的整个“意图”归拢到了一处。使用 `vk::DependencyInfo` 时，每个单独的 `vk::ImageMemoryBarrier2` 或 `vk::BufferMemoryBarrier2` 都带有自己的 `srcStageMask` 和 `dstStageMask`。
+
+@@ b015
+同步 2 的细粒度控制
+
+@@ b016
+这对人类可读性是一个巨大的胜利。看到那个 `imageBarrier` 代码块，你就看到了一次完整的“握手”。你确切地知道什么工作正在结束（`src`），也确切地知道什么工作正在等待（`dst`）。不需要再到函数参数或全局变量里翻找依赖的另一半。
+
+@@ b017
+用 64 位掩码实现细粒度控制
+
+@@ b018
+切换到新系统的另一个技术原因很简单：数学。Vulkan 1.0 原来的标志是 32 位位掩码。随着 Vulkan 的发展，我们加入了光线追踪（Ray Tracing）、网格着色（Mesh Shading）、视频编码等等。位真的快要不够用了。
+
+@@ b019
+借助 `vk::PipelineStageFlagBits2`，我们换用了 64 位掩码。这给了我们足够的余量，可以以外科手术般的精度瞄准特定硬件单元。
+
+@@ b020
+“None”的威力
+
+@@ b021
+在旧版 Vulkan 中，如果你不需要内存依赖（只需要执行依赖），常常不得不传 `0`，或者使用 `BOTTOM_OF_PIPE` 这种令人费解的标志。在同步 2 中，我们有了显式的 `vk::PipelineStageFlagBits2::eNone` 和 `vk::AccessFlagBits2::eNone`。
+
+@@ b022
+如果你要做一次不需要内存刷新的布局转换（非常罕见，但有可能），或者你只是想明确表示某个屏障对特定阶段没有影响，`eNone` 是你最好的朋友。它让代码自文档化。
+
+@@ b023
+作为心智模型的同步 2
+
+@@ b024
+不要把同步 2 当成一套新 API，把它当成一种与 GPU 对话的更好方式。在旧系统中，你是在朝硬件吼一些笼统的命令：“所有人统统停下，直到渲染完成！”
+
+@@ b025
+在同步 2 中，你进行的是一次更细致的对话：“嘿，颜色附件输出（Color Attachment Output），一旦你写完了这张特定的图像，就告诉片元着色器可以放心开始读取它了。”
+
+@@ b026
+正是这种“人与人对话”级别的清晰度，让我们把整个引擎都围绕这些结构来构建。它减轻了你作为开发者的认知负担，也让驱动程序拿到了让 GPU“管线”始终保持满负荷工作所需的准确信息。
+
+@@ b027
+在引擎中付诸实践
+
+@@ b028
+在真实的引擎里，同步不只是单个转换的事，而是要统筹各个通道之间完整的数据流。同步 2 的“胜利”一个绝佳例子就在我们的 `Renderer` 类里，特别是在反射通道（reflection pass）这类复杂操作期间。
+
+@@ b029
+渲染反射时，我们常常需要同时转换多个资源——例如一个颜色缓冲区和一个深度缓冲区。在旧 API 中，它们会被迫陷入“原木堵塞”：两者都得等待所有阶段的并集。有了同步 2，我们可以把它们合在一起提交，同时保持各自独特的要求。
+
+@@ b031
+要看懂这里的“胜利”，让我们看看同一个 `renderReflectionPass` 操作在旧式写法下是什么样。你将被迫在函数层面合并阶段掩码：
+
+@@ b033
+在这个旧式版本中，你被迫传入一个单独的 `srcStageMask`，它是 `eColorAttachmentOutput` 和 `eEarlyFragmentTests` 的并集。这意味着 GPU 必须等前面所有工作的颜色写入**和**深度测试都完成之后，才能**开始**转换其中任何一张图像。
+
+@@ b034
+而在同步 2 中，如果深度测试提前完成，驱动程序可以立即开始 `toDepth` 转换，哪怕颜色硬件还在忙。这就避免了 GPU 形成“原木堵塞”，让硬件的不同部分按自己的节奏工作。
+
+@@ b035
+这段代码通常位于你的帧录制逻辑中，往往在 `renderReflectionPass` 这样的专用通道函数里，就在调用 `beginRendering` 之前。把同步逻辑放在需要资源的地方，并把相关的转换归组到一个 `vk::DependencyInfo` 中，你就造出了一条“意图链”——你自己读起来轻松，硬件执行起来也最优。
+
+@@ b036
+实现：简单引擎的现代化改造
+
+@@ b037
+虽然简单引擎（`Simple Engine`）的渲染器已在很大程度上完成现代化，改用了我们讨论过的 `pipelineBarrier2` 调用，但代码库里仍有一些我们正在重构的“旧式孤岛”（legacy islands）。一个典型的例子是 `PhysicsSystem`（`physics_system.cpp`），它仍然在用旧式的 `pipelineBarrier` 来同步自己的计算调度。{{tn|原文这里反引号错位：While ``Simple Engine’s renderer has been largely modernized to use the `pipelineBarrier2`` calls we’ve discussed, the codebase still contains "legacy islands" that we are in the process of refactoring. A prime example is the `PhysicsSystem` (`physics_system.cpp`), which still uses the old-style `pipelineBarrier` for synchronizing its compute dispatches. 页面上开头一大段会被当成行内代码显示。}}
+
+@@ b038
+如果你查看 `PhysicsSystem::SimulatePhysicsOnGPU`，会看到这样的转换：
+
+@@ b040
+在简单引擎（`Simple Engine`）即将推出的“同步升级”（Synchronization Upgrade）分支中，我们会把这些替换成更整洁的 `vk::DependencyInfo` 和 `vk::BufferMemoryBarrier2`。这让我们得以摆脱全局内存屏障，直接瞄准特定的物理缓冲区，降低在缓存层级复杂的硬件架构上的性能损失。
+
+@@ b041
+在下一节中，我们将更深入地探讨如何挑选正确的阶段和标志，把硬件性能的最后一点一滴都榨出来。
+
+@@ b042
+导航
+
+@@ b043
+上一页：[执行依赖与内存依赖](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/02_execution_vs_memory.html) \| 下一页：[精细化的管线阶段](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/04_refined_pipeline_stages.html)

@@ -1,0 +1,98 @@
+@@ b001
+硬编码的前向传播
+
+@@ b002
+理解推理如何工作的最好办法，就是先构建一个尽可能简单的版本。没有抽象，没有灵活性，也不解析复杂的文件格式。就是把一个具体的网络硬编码出来，然后执行它。
+
+@@ b003
+这是我们的起点。它无法扩展到不同的模型，但它能跑通。更重要的是，它会把推理过程中真正发生的事情展现得一清二楚。
+
+@@ b004
+网络：MNIST 手写数字识别
+
+@@ b005
+我们要实现一个简单的神经网络，用来做 MNIST——手写数字识别。这个网络的架构如下：
+
+@@ b006
+**输入**：28×28 灰度图像（784 个像素）
+
+@@ b007
+**第一个全连接层（dense layer）**：784 个输入 → 128 个输出，ReLU 激活
+
+@@ b008
+**第二个全连接层**：128 个输入 → 64 个输出，ReLU 激活
+
+@@ b009
+**输出全连接层**：64 个输入 → 10 个输出（数字 0-9 各对应一个）
+
+@@ b010
+三个层，全部是全连接（dense）的。还没有卷积——我们先保持简单。
+
+@@ b011
+二进制权重格式
+
+@@ b012
+我们不去解析 ONNX 或 TensorFlow Lite，而是用一种极其简单的二进制格式。Python 训练脚本这样导出权重：
+
+@@ b014
+读取它的 C++ 代码很直接：打开文件、校验魔数（magic number）、读数量、读浮点数组。完整实现见 [weight_loader.hpp](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/weight_loader.hpp)——总共大约 50 行。
+
+@@ b015
+关键在于：我们清楚地知道这个文件里有什么，因为格式由我们掌控。没有模式（schema）协商，也没有版本兼容性问题，只有原始数据。
+
+@@ b016
+单层执行，一步一步来
+
+@@ b017
+我们来过一遍执行单个全连接层的过程。这就是我们接下来要重复三次的核心运算。
+
+@@ b018
+回想一下[机器学习推理流程](https://docs.vulkan.org/tutorial/latest/ML_Inference/ML_Inference_Pipeline/04_inference_explained.html)部分讲过的内容：全连接（dense）层执行的是矩阵乘法（matrix multiplication）——通过训练得到的权重，把每个输入连接到每个输出。它是神经网络的基本构件之一。
+
+@@ b019
+全连接层计算的是：**输出 = 输入 × 权重 + 偏置**
+
+@@ b020
+其中输入（input）是一个向量（N 个元素），权重（weights）是一个矩阵（M×N），偏置（bias）是一个向量（M 个元素），输出（output）也是一个向量（M 个元素）。这就是矩阵-向量乘法，后面再接一次向量加法。
+
+@@ b021
+缓冲区
+
+@@ b022
+我们需要四个 Vulkan 缓冲区：
+
+@@ b024
+每个缓冲区都需要绑定设备内存（device memory）。我们用的是主机可见（host-visible）内存，因为数据要从 CPU 上传，而且这是教学代码。生产代码为了更好的性能，会改用暂存缓冲区（staging buffer）和设备本地（device-local）内存。
+
+@@ b025
+计算着色器
+
+@@ b026
+全连接层的着色器很简单：
+
+@@ b028
+每个线程计算一个输出元素：读取整个输入向量，与权重矩阵中对应的那一行相乘，加上偏置，再应用 ReLU 激活。ReLU（Rectified Linear Unit，修正线性单元，在[神经网络基础](https://docs.vulkan.org/tutorial/latest/ML_Inference/ML_Inference_Pipeline/03_neural_networks_fundamentals.html)中讲过）其实就是 `max(0, x)`——正数原样通过，负数置零，正是它引入的非线性（non-linearity）让深度网络变得强大。
+
+@@ b029
+关键的一行是 `weights.data[outIdx * params.inputSize + i]`。权重矩阵按行主序（row-major）存储。计算 output\[j\] 的线程读取的是权重的第 j 行。
+
+@@ b030
+分发
+
+@@ b031
+要执行这个着色器，我们分发足够多的工作组（workgroup）来覆盖所有输出元素：
+
+@@ b033
+local_size_x 为 64 时，每个工作组处理 64 个输出。要算 128 个输出，就需要 2 个工作组。
+
+@@ b034
+同步
+
+@@ b035
+第一层执行完之后，它的输出缓冲区就成了第二层的输入。我们需要一个管线屏障（pipeline barrier），确保写操作在读操作开始之前完成。
+
+@@ b036
+Vulkan 计算运算在 GPU 上是异步执行的。如果没有显式的同步，第二层的着色器可能在第一层还没写完输出缓冲区时就开始读取它——导致错误的结果。管线屏障（在[Vulkan 计算：同步](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/06_synchronization.html)中有详细讲解）告诉 GPU：要等之前的运算完成，才能开始新的运算。
+
+@@ b038
+这等于告诉 Vulkan：“等所有计算着色器的写操作完成，然后让它们对后续计算着色器的读操作可见。”

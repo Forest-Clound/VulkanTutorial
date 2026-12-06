@@ -1,0 +1,100 @@
+# 03_Drawing_a_triangle/00_Setup/02_Validation_layers 译文（2/2）
+
+@@ b039
+调试信使扩展是按条件添加的。注意，我们这里用了 `vk::EXTDebugUtilsExtensionName` 宏，它等同于字面字符串“VK_EXT_debug_utils”。使用这个宏可以避免拼写错误。
+
+@@ b040
+现在来看看调试回调函数长什么样。添加一个名为 `debugCallback` 的新静态成员函数，原型是 `PFN_vkDebugUtilsMessengerCallbackEXT`。`VKAPI_ATTR` 和 `VKAPI_CALL` 确保这个函数具有正确的签名，Vulkan 才能调用它。
+
+@@ b042
+第一个参数指定消息的严重级别（severity），它是以下标志之一：
+
+@@ b043
+`vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose`：来自加载器（loader）、验证层和驱动程序等 Vulkan 组件的诊断消息
+
+@@ b044
+`vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo`：信息类消息，比如资源的创建
+
+@@ b045
+`vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning`：关于某种行为的消息，这种行为不一定是个错误，但很可能是你应用程序里的一个 bug
+
+@@ b046
+`vk::DebugUtilsMessageSeverityFlagBitsEXT::eError`：关于无效行为的消息，可能导致崩溃
+
+@@ b047
+这个枚举的值经过专门设置，你可以用一个比较操作来检查一条消息是否达到或超过某个严重级别，例如：
+
+@@ b049
+把这一点用到我们的 `debugCallback` 上，我们就能过滤掉所有不如警告严重的消息，这样冗长（verbose）消息和信息类消息就不会把输出弄得杂乱：
+
+@@ b051
+注意，这里的 `severity` 可以直接用 `==` 比较，而不需要按位与 `&`。它的类型是 `vk::DebugUtilsMessageSeverityFlagBitsEXT`，而不是 `vk::DebugUtilsMessageSeverityFlagsEXT`：`FlagBits` 这个后缀表明它是一个枚举，各个值是单独的位；Vulkan 会按每个严重级别位各调用一次回调，所以在任何一次调用里，`severity` 总是恰好持有其中的一个位。相比之下，`Flags` 类型的值是一个普通整数，可以同时持有多个组合在一起的 `FlagBits`——只有在这种情况下，才需要用 `&` 来测试其中某个位是否被置位。
+
+@@ b052
+`messageType` 参数可以取以下值：
+
+@@ b053
+`vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral`：发生了某种与规范或性能无关的事件
+
+@@ b054
+`vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation`：发生了违反规范、或表明可能存在错误的事情
+
+@@ b055
+`vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance`：可能存在非最优的 Vulkan 用法
+
+@@ b056
+`pCallbackData` 参数指向一个 `vk::DebugUtilsMessengerCallbackDataEXT` 结构体，里面是消息本身的细节，其中最重要的成员有：
+
+@@ b057
+`pMessage`：调试消息，以 null 结尾的字符串形式给出
+
+@@ b058
+`pObjects`：与这条消息相关的 Vulkan 对象句柄数组
+
+@@ b059
+`objectCount`：数组中对象的数量
+
+@@ b060
+最后，`pUserData` 参数包含一个在设置回调时指定的指针，让你可以把自己的数据传给回调。
+
+@@ b061
+回调返回一个布尔值，表明触发这条验证层消息的 Vulkan 调用是否应该中止。如果回调返回 true，该调用就会以 `vk::Result::eErrorValidationFailedEXT` 错误中止。这通常只用于测试验证层本身，所以你应该总是返回 `vk::False`。
+
+@@ b062
+现在剩下的就是把回调函数告诉 Vulkan。这样的回调是**调试信使**的一部分，你可以想要多少个就创建多少个。在 `instance` 的正下方为这个句柄添加一个类成员：
+
+@@ b064
+现在添加一个 `setupDebugMessenger` 函数，由 `initVulkan` 在 `createInstance` 之后立即调用：
+
+@@ b066
+我们需要填写一个结构体，写明这个信使及其回调的细节：
+
+@@ b068
+`messageSeverity` 字段允许你指定所有你希望触发回调调用的严重级别。我们只对那些暗示应用程序有问题、可能需要修复的消息感兴趣，所以请求 `eWarning` 和 `eError` 这两个标志。
+
+@@ b069
+类似地，`messageType` 字段让你筛选你的回调会收到哪些类型的通知消息。我们这里简单地启用了所有类型。如果某些类型对你没用，随时可以禁用它们。
+
+@@ b070
+最后，`pfnUserCallback` 字段指定回调函数的指针。你还可以选择给 `pUserData` 字段传一个指针，它会通过 `pUserData` 参数传递给回调函数。比如，你可以用它来传递指向 `HelloTriangleApplication` 类的指针。
+
+@@ b071
+注意，配置验证层消息和调试回调的方法还有很多，但对本教程来说，这样的设置已经是一个不错的起点。关于还有哪些可能性，参见[扩展规范](https://docs.vulkan.org/spec/latest/chapters/debugging.html#VK_EXT_debug_utils)。
+
+@@ b072
+完整的 `createInstance` 函数现在如下：
+
+@@ b074
+配置
+
+@@ b075
+验证层行为的设置远不止 `vk::DebugUtilsMessengerCreateInfoEXT` 结构体里指定的那些标志。打开 Vulkan SDK 所在的目录，进入 `Config` 目录，在那里你会找到一个 `vk_layer_settings.txt` 文件，它讲解了如何配置这些验证层。
+
+@@ b076
+要为自己的应用程序配置验证层设置，把这个文件复制到你项目的 `Debug` 和 `Release` 目录下，然后按照其中的说明设置想要的行为。不过，在本教程余下的部分里，我们假定你使用默认设置。
+
+@@ b077
+在本教程中，我们会故意犯几个错误，向你展示验证层在捕获它们方面多么有用，也让你体会确切知道自己用 Vulkan 在做什么有多重要。现在，可以接着看[系统中的 Vulkan 设备](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/03_Physical_devices_and_queue_families.html)了。
+
+@@ b078
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/02_validation_layers.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

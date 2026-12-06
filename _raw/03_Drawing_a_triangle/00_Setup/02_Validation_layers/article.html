@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Validation layers :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Validation layers</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_are_validation_layers">What are validation layers?</a></li><li data-level="1"><a href="#_using_validation_layers">Using validation layers</a></li><li data-level="1"><a href="#_using_extensions">Using extensions</a></li><li data-level="1"><a href="#_message_callback">Message callback</a></li><li data-level="1"><a href="#_configuration">Configuration</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_are_validation_layers"><a class="anchor" href="#_what_are_validation_layers"></a>What are validation layers?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The Vulkan API is designed around the idea of minimal driver overhead, and one of
+the manifestations of that goal is that there is very limited error checking in
+the API by default. Even mistakes as simple as setting enumerations to incorrect
+values or passing null pointers to required parameters are generally not
+explicitly handled beyond c++ type checking, and will simply result in
+crashes or undefined behavior.
+Because Vulkan requires you to be very explicit about everything you’re doing,
+it’s easy to make many small mistakes like using a new GPU feature and
+forgetting to request it at logical device creation time.</p>
+</div>
+<div class="paragraph">
+<p>However, that doesn’t mean that these checks can’t be added to the API. Vulkan
+introduces an elegant system for this known as <strong>validation layers</strong>. Validation
+layers are optional components that hook into Vulkan function calls to apply
+additional operations. Common operations in validation layers are:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Checking the values of parameters against the specification to detect misuse</p>
+</li>
+<li>
+<p>Tracking the creation and destruction of objects to find resource leaks</p>
+</li>
+<li>
+<p>Checking thread safety by tracking the threads that calls originate from</p>
+</li>
+<li>
+<p>Logging every call and its parameters to the standard output</p>
+</li>
+<li>
+<p>Tracing Vulkan calls for profiling and replaying</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Here’s an example of what the implementation of a function in a diagnostics
+validation layer could look like:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function">VkResult <span class="hljs-title">vkCreateInstance</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> VkInstanceCreateInfo* pCreateInfo,
+    <span class="hljs-keyword">const</span> VkAllocationCallbacks* pAllocator,
+    VkInstance* instance)</span> </span>{
+
+    <span class="hljs-keyword">if</span> (pCreateInfo == <span class="hljs-literal">nullptr</span> || instance == <span class="hljs-literal">nullptr</span>) {
+        <span class="hljs-built_in">log</span>(<span class="hljs-string">"Null pointer passed to required parameter!"</span>);
+        <span class="hljs-keyword">return</span> VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+    <span class="hljs-keyword">return</span> real_vkCreateInstance(pCreateInfo, pAllocator, instance);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These validation layers can be freely stacked to include all the debugging
+functionality that you’re interested in. You can enable validation layers
+for debug builds and completely disable them for release builds, which gives you
+the best of both worlds!</p>
+</div>
+<div class="paragraph">
+<p>Vulkan does not come with any validation layers built-in, but the LunarG Vulkan
+SDK provides a nice set of layers that check for common errors. They’re also
+completely <a href="https://github.com/KhronosGroup/Vulkan-ValidationLayers">open source</a>,
+so you can check which kind of mistakes they check for and contribute. Using the
+validation layers is the best way to avoid your application breaking on
+different drivers by accidentally relying on undefined behavior.</p>
+</div>
+<div class="paragraph">
+<p>Validation layers can only be used if they have been installed onto the system.
+For example, the LunarG validation layers are only available on PCs with the
+Vulkan SDK installed.</p>
+</div>
+<div class="paragraph">
+<p>Other layers exist, and we recommend making use of them. We’ll
+leave it as an exercise to the reader to discover and try out the other
+layers.  However, we recommend looking at BestPractices for more help and
+suggestions about how to use Vulkan in an updated way.</p>
+</div>
+<div class="paragraph">
+<p>There were formerly two different types of validation layers in Vulkan: instance
+and device specific. The idea was that instance layers would only check
+calls related to global Vulkan objects like instances, and device-specific layers
+would only check calls related to a specific GPU. Device-specific layers have now been
+deprecated, which means that instance validation layers apply to all Vulkan
+calls.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_validation_layers"><a class="anchor" href="#_using_validation_layers"></a>Using validation layers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ll see how to enable the standard diagnostics layers provided
+by the Vulkan SDK. Just like extensions, validation layers need to be enabled by
+specifying their name. All the useful standard validation is bundled into a
+layer included in the SDK that is known as <code>VK_LAYER_KHRONOS_validation</code>.</p>
+</div>
+<div class="paragraph">
+<p>Let’s first add two configuration variables to the program to specify the layers
+to enable and whether to enable them or not. We’ve chosen to base that value on
+whether the program is being compiled in debug mode or not. The <code>NDEBUG</code> macro
+is part of the c++ standard and means "not debug".</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> WIDTH = <span class="hljs-number">800</span>;
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> HEIGHT = <span class="hljs-number">600</span>;
+
+<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span> <span class="hljs-keyword">const</span>*&gt; validationLayers = {
+    <span class="hljs-string">"VK_LAYER_KHRONOS_validation"</span>
+};
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> NDEBUG</span>
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">bool</span> enableValidationLayers = <span class="hljs-literal">false</span>;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">bool</span> enableValidationLayers = <span class="hljs-literal">true</span>;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’ll check if all the requested layers are available. We need to iterate
+through the requested layers and validate that all the required layers are
+supported by the Vulkan implementation. This check is performed directly in the
+<code>createInstance</code> function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createInstance</span><span class="hljs-params">()</span>
+</span>{
+    ...
+
+    <span class="hljs-comment">// Get the required layers</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span> <span class="hljs-keyword">const</span>*&gt; requiredLayers;
+    <span class="hljs-keyword">if</span> (enableValidationLayers)
+    {
+        requiredLayers.assign(validationLayers.begin(), validationLayers.end());
+    }
+
+    <span class="hljs-comment">// Check if the required layers are supported by the Vulkan implementation.</span>
+    <span class="hljs-keyword">auto</span> layerProperties = context.enumerateInstanceLayerProperties();
+    <span class="hljs-keyword">auto</span> unsupportedLayerIt = <span class="hljs-built_in">std</span>::ranges::find_if(requiredLayers,
+		                                               [&amp;layerProperties](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;requiredLayer) {
+			                                               <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::ranges::none_of(layerProperties,
+                                                                [requiredLayer](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;layerProperty) { <span class="hljs-keyword">return</span> <span class="hljs-built_in">strcmp</span>(layerProperty.layerName, requiredLayer) == <span class="hljs-number">0</span>; });
+		                                               });
+    <span class="hljs-keyword">if</span> (unsupportedLayerIt != requiredLayers.end())
+    {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Required layer not supported: "</span> + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>(*unsupportedLayerIt));
+    }
+
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_extensions"><a class="anchor" href="#_using_extensions"></a>Using extensions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>As already mentioned above, extensions also need to be enabled by their name. But
+here, you have to distinguish between instance- and device-extensions.</p>
+</div>
+<div class="paragraph">
+<p>We’ll first create a getRequiredInstanceExtensions function that will return a
+list of the required instance extensions.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; <span class="hljs-title">getRequiredInstanceExtensions</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-keyword">uint32_t</span> glfwExtensionCount = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">auto</span> glfwExtensions = glfwGetRequiredInstanceExtensions(&amp;glfwExtensionCount);
+
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span> <span class="hljs-title">extensions</span><span class="hljs-params">(glfwExtensions, glfwExtensions + glfwExtensionCount)</span></span>;
+
+    <span class="hljs-keyword">return</span> extensions;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The extensions specified by GLFW are always required, as we’re working with
+the GLFW dependency for windowing.</p>
+</div>
+<div class="paragraph">
+<p>We’ll check if all the required extensions are available. We first get a list of all
+supported instance extensions by using the
+<code>vk::raii::Context::enumerateInstanceExtensionProperties</code> function and check that all
+required extensions are listed in that list. This check is also performed directly in the
+<code>createInstance</code> function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createInstance</span><span class="hljs-params">()</span>
+</span>{
+    ...
+
+    <span class="hljs-comment">// Get the required extensions.</span>
+    <span class="hljs-keyword">auto</span> requiredExtensions = getRequiredInstanceExtensions();
+
+    <span class="hljs-comment">// Check if the required extensions are supported by the Vulkan implementation.</span>
+    <span class="hljs-keyword">auto</span> extensionProperties = context.enumerateInstanceExtensionProperties();
+    <span class="hljs-keyword">auto</span> unsupportedPropertyIt =
+        <span class="hljs-built_in">std</span>::ranges::find_if(requiredExtensions,
+                                [&amp;extensionProperties](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;requiredExtension) {
+                                    <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::ranges::none_of(extensionProperties,
+                                                                [requiredExtension](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;extensionProperty) { <span class="hljs-keyword">return</span> <span class="hljs-built_in">strcmp</span>(extensionProperty.extensionName, requiredExtension) == <span class="hljs-number">0</span>; });
+                                });
+    <span class="hljs-keyword">if</span> (unsupportedPropertyIt != requiredExtensions.end())
+    {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Required extension not supported: "</span> + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>(*unsupportedPropertyIt));
+    }
+
+    ...
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now run the program in debug mode and ensure that the error does not occur. If
+it does, then have a look at the FAQ.</p>
+</div>
+<div class="paragraph">
+<p>Finally, modify the <code>vk::InstanceCreateInfo</code> struct instantiation to include the
+validation layer names and the extension names:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createInstance</span><span class="hljs-params">()</span>
+</span>{
+    ...
+
+    vk::InstanceCreateInfo createInfo{.pApplicationInfo        = &amp;appInfo,
+                                      .enabledLayerCount       = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(requiredLayers.size()),
+                                      .ppEnabledLayerNames     = requiredLayers.data(),
+                                      .enabledExtensionCount   = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(requiredExtensions.size()),
+                                      .ppEnabledExtensionNames = requiredExtensions.data()};
+    instance = vk::raii::Instance(context, createInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If the check was successful, the <code>vk::raii::Instance</code> constructor should not
+throw a <code>vk::Result::eErrorLayerNotPresent</code> error. However, the set of layers
+available on the system can change between the check and the call - or between
+separate runs of the program - so you should still run the program to make sure.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_message_callback"><a class="anchor" href="#_message_callback"></a>Message callback</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The validation layers will print debug messages to the standard output by
+default, but we can also handle them ourselves by providing an explicit
+callback in our program. This will also allow you to decide which kind of
+messages you would like to see, because not all are necessarily (fatal)
+errors. If you don’t want to do that right now, then you may skip to the
+last section in this chapter.</p>
+</div>
+<div class="paragraph">
+<p>To set up a callback in the program to handle messages and the associated
+details, we have to set up a debug messenger with a callback using the
+<code>VK_EXT_debug_utils</code> extension.</p>
+</div>
+<div class="paragraph">
+<p>We’ll first extent the <code>getRequiredInstanceExtensions</code> function based on whether
+validation layers are enabled or
+not:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; <span class="hljs-title">getRequiredInstanceExtensions</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-keyword">uint32_t</span> glfwExtensionCount = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">auto</span> glfwExtensions = glfwGetRequiredInstanceExtensions(&amp;glfwExtensionCount);
+
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span> <span class="hljs-title">extensions</span><span class="hljs-params">(glfwExtensions, glfwExtensions + glfwExtensionCount)</span></span>;
+    <span class="hljs-keyword">if</span> (enableValidationLayers)
+    {
+        extensions.push_back(vk::EXTDebugUtilsExtensionName);
+    }
+
+    <span class="hljs-keyword">return</span> extensions;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The debug messenger extension is conditionally added. Note that we’ve used the
+<code>vk::EXTDebugUtilsExtensionName</code> macro here which is equal to the literal
+string "VK_EXT_debug_utils". Using this macro lets you avoid typos.</p>
+</div>
+<div class="paragraph">
+<p>Now let’s see what a debug callback function looks like. Add a new static member
+function called <code>debugCallback</code> with the <code>PFN_vkDebugUtilsMessengerCallbackEXT</code>
+prototype. The <code>VKAPI_ATTR</code> and <code>VKAPI_CALL</code> ensure that the function has the
+right signature for Vulkan to call it.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">static</span> VKAPI_ATTR vk::Bool32 VKAPI_CALL <span class="hljs-title">debugCallback</span><span class="hljs-params">(vk::DebugUtilsMessageSeverityFlagBitsEXT       severity,
+                                                      vk::DebugUtilsMessageTypeFlagsEXT              type,
+                                                      <span class="hljs-keyword">const</span> vk::DebugUtilsMessengerCallbackDataEXT * pCallbackData,
+                                                      <span class="hljs-keyword">void</span> *                                         pUserData)</span>
+</span>{
+  <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"validation layer: type "</span> &lt;&lt; to_string(type) &lt;&lt; <span class="hljs-string">" msg: "</span> &lt;&lt; pCallbackData-&gt;pMessage &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+  <span class="hljs-keyword">return</span> vk::False;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The first parameter specifies the severity of the message, which is one of
+the following flags:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose</code>: Diagnostic message from Vulkan components like the loader, layers and drivers</p>
+</li>
+<li>
+<p><code>vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo</code>   : Informational message like the creation of a resource</p>
+</li>
+<li>
+<p><code>vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning</code>: Message about behavior that is not necessarily an error, but very likely a bug in your application</p>
+</li>
+<li>
+<p><code>vk::DebugUtilsMessageSeverityFlagBitsEXT::eError</code>  : Message about behavior that is invalid and may cause crashes</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The values of this enumeration are set up in such a way that you can use a
+comparison operation to check if a message is equal or worse compared to
+some level of severity, for example:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-keyword">if</span> (severity &gt;= vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning) {
+    <span class="hljs-comment">// Message is important enough to show</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Applying that to our <code>debugCallback</code>, we can filter out anything less severe
+than a warning so that verbose and informational messages don’t clutter the
+output:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">static</span> VKAPI_ATTR vk::Bool32 VKAPI_CALL <span class="hljs-title">debugCallback</span><span class="hljs-params">(vk::DebugUtilsMessageSeverityFlagBitsEXT       severity,
+                                                      vk::DebugUtilsMessageTypeFlagsEXT              type,
+                                                      <span class="hljs-keyword">const</span> vk::DebugUtilsMessengerCallbackDataEXT * pCallbackData,
+                                                      <span class="hljs-keyword">void</span> *                                         pUserData)</span>
+</span>{
+  <span class="hljs-keyword">if</span> (severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning ||
+      severity == vk::DebugUtilsMessageSeverityFlagBitsEXT::eError) {
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"validation layer: type "</span> &lt;&lt; to_string(type) &lt;&lt; <span class="hljs-string">" msg: "</span> &lt;&lt; pCallbackData-&gt;pMessage &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+  }
+
+  <span class="hljs-keyword">return</span> vk::False;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note that <code>severity</code> is comparable with <code>==</code> here rather than needing a
+bitwise <code>&amp;</code>. It’s typed as <code>vk::DebugUtilsMessageSeverityFlagBitsEXT</code>, not
+<code>vk::DebugUtilsMessageSeverityFlagsEXT</code>: the <code>FlagBits</code> suffix marks it as an
+enum whose values are individual bits, and Vulkan invokes the callback once
+per severity bit, so <code>severity</code> always holds exactly one of those bits on any
+given call. A <code>Flags</code> value, by contrast, is a plain integer that can hold
+several <code>FlagBits</code> combined together, which is when you’d need <code>&amp;</code> to test
+whether one of them is set.</p>
+</div>
+<div class="paragraph">
+<p>The <code>messageType</code> parameter can have the following values:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral</code>    : Some event has happened that is unrelated to the specification or performance</p>
+</li>
+<li>
+<p><code>vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation</code> : Something has happened that violates the specification or indicates a possible mistake</p>
+</li>
+<li>
+<p><code>vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance</code>: Potential non-optimal use of Vulkan</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <code>pCallbackData</code> parameter refers to a <code>vk::DebugUtilsMessengerCallbackDataEXT</code> struct containing the details of the message itself, with the most important members being:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>pMessage</code>   : The debug message as a null-terminated string</p>
+</li>
+<li>
+<p><code>pObjects</code>   : Array of Vulkan object handles related to the message</p>
+</li>
+<li>
+<p><code>objectCount</code>: Number of objects in the array</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Finally, the <code>pUserData</code> parameter contains a pointer specified during the
+setup of the callback and allows you to pass your own data to it.</p>
+</div>
+<div class="paragraph">
+<p>The callback returns a boolean that indicates if the Vulkan call that triggered
+the validation layer message should be aborted. If the callback returns true,
+then the call is aborted with the <code>vk::Result::eErrorValidationFailedEXT</code> error. This
+is normally only used to test the validation layers themselves, so you should
+always return <code>vk::False</code>.</p>
+</div>
+<div class="paragraph">
+<p>All that remains now is telling Vulkan about the callback function. Such a
+callback is part of a <strong>debug messenger</strong>, and you can have as many of them as
+you want. Add a class member for this handle right under <code>instance</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::DebugUtilsMessengerEXT debugMessenger = <span class="hljs-literal">nullptr</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now add a function <code>setupDebugMessenger</code> to be called from <code>initVulkan</code> right
+after <code>createInstance</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span>
+</span>{
+    createInstance();
+    setupDebugMessenger();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupDebugMessenger</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-keyword">if</span> (!enableValidationLayers) <span class="hljs-keyword">return</span>;
+
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’ll need to fill in a structure with details about the messenger and its callback:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupDebugMessenger</span><span class="hljs-params">()</span>
+</span>{
+    ...
+    <span class="hljs-function">vk::DebugUtilsMessageSeverityFlagsEXT <span class="hljs-title">severityFlags</span><span class="hljs-params">(vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+                                                        vk::DebugUtilsMessageSeverityFlagBitsEXT::eError)</span></span>;
+    <span class="hljs-function">vk::DebugUtilsMessageTypeFlagsEXT     <span class="hljs-title">messageTypeFlags</span><span class="hljs-params">(
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral | vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance | vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation)</span></span>;
+    vk::DebugUtilsMessengerCreateInfoEXT debugUtilsMessengerCreateInfoEXT{.messageSeverity = severityFlags,
+                                                                          .messageType     = messageTypeFlags,
+                                                                          .pfnUserCallback = &amp;debugCallback};
+    debugMessenger = instance.createDebugUtilsMessengerEXT( debugUtilsMessengerCreateInfoEXT );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>messageSeverity</code> field allows you to specify all the types of
+severities you would like your callback to be called for. We’re only interested in messages that hint at application issues and might need fixing. So we request the <code>eWarning</code> and <code>eError</code> flags.</p>
+</div>
+<div class="paragraph">
+<p>Similarly, the <code>messageType</code> field lets you filter which types of messages
+your callback is notified about. We’ve simply enabled all types here. You
+can always disable some if they’re not useful to you.</p>
+</div>
+<div class="paragraph">
+<p>Finally, the <code>pfnUserCallback</code> field specifies the pointer to the callback
+function. You can optionally pass a pointer to the <code>pUserData</code> field which
+will be passed along to the callback function via the <code>pUserData</code> parameter.
+You could use this to pass a pointer to the <code>HelloTriangleApplication</code>
+class, for example.</p>
+</div>
+<div class="paragraph">
+<p>Note that there are many more ways to configure validation layer messages
+and debug callbacks, but this is a good setup to get started with for this
+tutorial. See the <a href="https://docs.vulkan.org/spec/latest/chapters/debugging.html#VK_EXT_debug_utils">extension specification</a>
+for more info about the possibilities.</p>
+</div>
+<div class="paragraph">
+<p>The complete <code>createInstance</code> function now looks like:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createInstance</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-keyword">constexpr</span> vk::ApplicationInfo appInfo{ .pApplicationName   = <span class="hljs-string">"Hello Triangle"</span>,
+                .applicationVersion = VK_MAKE_VERSION( <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span> ),
+                .pEngineName        = <span class="hljs-string">"No Engine"</span>,
+                .engineVersion      = VK_MAKE_VERSION( <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span> ),
+                .apiVersion         = vk::ApiVersion14 };
+
+    <span class="hljs-comment">// Get the required layers</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span> <span class="hljs-keyword">const</span>*&gt; requiredLayers;
+    <span class="hljs-keyword">if</span> (enableValidationLayers)
+        {
+            requiredLayers.assign(validationLayers.begin(), validationLayers.end());
+        }
+
+    <span class="hljs-comment">// Check if the required layers are supported by the Vulkan implementation.</span>
+    <span class="hljs-keyword">auto</span> layerProperties = context.enumerateInstanceLayerProperties();
+    <span class="hljs-keyword">auto</span> unsupportedLayerIt = <span class="hljs-built_in">std</span>::ranges::find_if(requiredLayers,
+                                                   [&amp;layerProperties](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;requiredLayer) {
+                                                       <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::ranges::none_of(layerProperties,
+                                                                                   [requiredLayer](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;layerProperty) { <span class="hljs-keyword">return</span> <span class="hljs-built_in">strcmp</span>(layerProperty.layerName, requiredLayer) == <span class="hljs-number">0</span>; });
+                                                   });
+    <span class="hljs-keyword">if</span> (unsupportedLayerIt != requiredLayers.end())
+    {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Required layer not supported: "</span> + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>(*unsupportedLayerIt));
+    }
+
+    <span class="hljs-comment">// Get the required extensions.</span>
+    <span class="hljs-keyword">auto</span> requiredExtensions = getRequiredInstanceExtensions();
+
+    <span class="hljs-comment">// Check if the required extensions are supported by the Vulkan implementation.</span>
+    <span class="hljs-keyword">auto</span> extensionProperties = context.enumerateInstanceExtensionProperties();
+		<span class="hljs-keyword">auto</span> unsupportedPropertyIt =
+		    <span class="hljs-built_in">std</span>::ranges::find_if(requiredExtensions,
+		                         [&amp;extensionProperties](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;requiredExtension) {
+			                         <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::ranges::none_of(extensionProperties,
+			                                                     [requiredExtension](<span class="hljs-keyword">auto</span> <span class="hljs-keyword">const</span> &amp;extensionProperty) { <span class="hljs-keyword">return</span> <span class="hljs-built_in">strcmp</span>(extensionProperty.extensionName, requiredExtension) == <span class="hljs-number">0</span>; });
+		                         });
+		<span class="hljs-keyword">if</span> (unsupportedPropertyIt != requiredExtensions.end())
+		{
+			<span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Required extension not supported: "</span> + <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>(*unsupportedPropertyIt));
+		}
+
+    vk::InstanceCreateInfo createInfo{
+        .pApplicationInfo        = &amp;appInfo,
+        .enabledLayerCount       = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(requiredLayers.size()),
+        .ppEnabledLayerNames     = requiredLayers.data(),
+        .enabledExtensionCount   = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(requiredExtensions.size()),
+        .ppEnabledExtensionNames = requiredExtensions.data() };
+    instance = vk::raii::Instance(context, createInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_configuration"><a class="anchor" href="#_configuration"></a>Configuration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There are a lot more settings for the behavior of validation layers than just
+the flags specified in the <code>vk::DebugUtilsMessengerCreateInfoEXT</code> struct. Browse
+to the Vulkan SDK and go to the <code>Config</code> directory. There you will find a
+<code>vk_layer_settings.txt</code> file that explains how to configure the layers.</p>
+</div>
+<div class="paragraph">
+<p>To configure the layer settings for your own application, copy the file to the
+<code>Debug</code> and <code>Release</code> directories of your project and follow the instructions to
+set the desired behavior. However, for the remainder of this tutorial, We will
+assume that you’re using the default settings.</p>
+</div>
+<div class="paragraph">
+<p>Throughout this tutorial, we will be making a couple of intentional mistakes
+to show you how helpful the validation layers are with catching them and to teach you
+how important it is to know exactly what you’re doing with Vulkan. Now it’s time
+to look at <a href="03_Physical_devices_and_queue_families.html" class="xref page">Vulkan devices in the system</a>.</p>
+</div>
+<div class="paragraph">
+<p><a href="../../_attachments/02_validation_layers.cpp">C++ code</a> /
+<a href="../../_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

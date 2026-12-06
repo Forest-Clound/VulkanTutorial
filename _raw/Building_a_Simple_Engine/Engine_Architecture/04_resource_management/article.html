@@ -1,0 +1,1069 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine Architecture: Resource Management :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Engine Architecture: Resource Management</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_resource_management">Resource Management</a><ul><li data-level="2"><a href="#_resource_management_challenges">Resource Management Challenges</a></li><li data-level="2"><a href="#_resource_handles">Resource Handles</a></li><li data-level="2"><a href="#_basic_resource_manager">Basic Resource Manager</a></li><li data-level="2"><a href="#_resource_manager_base_resource_architecture_and_state_management">Resource Manager: Base Resource Architecture and State Management</a></li><li data-level="2"><a href="#_resource_manager_storage_architecture_and_type_safety">Resource Manager: Storage Architecture and Type Safety</a></li><li data-level="2"><a href="#_resource_manager_resource_loading_and_caching_logic">Resource Manager: Resource Loading and Caching Logic</a></li><li data-level="2"><a href="#_resource_manager_resource_access_and_validation_interface">Resource Manager: Resource Access and Validation Interface</a></li><li data-level="2"><a href="#_resource_manager_reference_counting_and_automatic_cleanup">Resource Manager: Reference Counting and Automatic Cleanup</a></li><li data-level="2"><a href="#_implementing_specific_resource_types">Implementing Specific Resource Types</a></li><li data-level="2"><a href="#_texture_resource_implementation">Texture Resource Implementation</a></li><li data-level="2"><a href="#_texture_resource_resource_structure_and_vulkan_state_management">Texture Resource: Resource Structure and Vulkan State Management</a></li><li data-level="2"><a href="#_texture_resource_loading_pipeline_and_data_acquisition">Texture Resource: Loading Pipeline and Data Acquisition</a></li><li data-level="2"><a href="#_texture_resource_gpu_resource_cleanup_and_memory_management">Texture Resource: GPU Resource Cleanup and Memory Management</a></li><li data-level="2"><a href="#_texture_resource_helper_methods_and_implementation_details">Texture Resource: Helper Methods and Implementation Details</a></li><li data-level="2"><a href="#_mesh_resource_implementation">Mesh Resource Implementation</a></li><li data-level="2"><a href="#_mesh_resource_geometric_data_structure_and_buffer_management">Mesh Resource: Geometric Data Structure and Buffer Management</a></li><li data-level="2"><a href="#_mesh_resource_data_loading_and_format_processing_pipeline">Mesh Resource: Data Loading and Format Processing Pipeline</a></li><li data-level="2"><a href="#_mesh_resource_gpu_resource_cleanup_and_memory_reclamation">Mesh Resource: GPU Resource Cleanup and Memory Reclamation</a></li><li data-level="2"><a href="#_mesh_resource_helper_methods_and_implementation_support_infrastructure">Mesh Resource: Helper Methods and Implementation Support Infrastructure</a></li><li data-level="2"><a href="#_shader_resource_implementation">Shader Resource Implementation</a></li><li data-level="2"><a href="#_using_the_resource_manager">Using the Resource Manager</a></li><li data-level="2"><a href="#_advanced_resource_management_techniques">Advanced Resource Management Techniques</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_resource_management"><a class="anchor" href="#_resource_management"></a>Resource Management</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Efficient resource management is a critical aspect of any rendering engine. In this section, we’ll explore strategies for managing various types of resources, such as textures, meshes, shaders, and materials.</p>
+</div>
+<div class="sect2">
+<h3 id="_resource_management_challenges"><a class="anchor" href="#_resource_management_challenges"></a>Resource Management Challenges</h3>
+<div class="paragraph">
+<p>When designing a resource management system, you’ll need to address several challenges:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Loading and Unloading</strong> - Resources need to be loaded from disk and unloaded when no longer needed.</p>
+</li>
+<li>
+<p><strong>Caching</strong> - Frequently used resources should be cached to avoid redundant loading.</p>
+</li>
+<li>
+<p><strong>Reference Counting</strong> - Track how many objects are using a resource to know when it can be safely unloaded.</p>
+</li>
+<li>
+<p><strong>Hot Reloading</strong> - Allow resources to be updated while the application is running (useful during development).</p>
+</li>
+<li>
+<p><strong>Streaming</strong> - Load resources asynchronously to avoid blocking the main thread. It’s good to realize that "streaming" here is meant in terms of sending data from one location to another in chunks.  It’s the same type of algorithm that might be familiar in networking or internet downloading, however, it only differs in the sense that it relates to transferring data between the system memory and the GPU memory.</p>
+</li>
+<li>
+<p><strong>Memory Management</strong> - Efficiently allocate and deallocate memory for resources.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_handles"><a class="anchor" href="#_resource_handles"></a>Resource Handles</h3>
+<div class="paragraph">
+<p>Instead of directly exposing resource pointers, it’s often better to use resource handles:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Resource handle</span>
+<span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ResourceHandle</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> resourceId;
+    ResourceManager* resourceManager;
+
+<span class="hljs-keyword">public</span>:
+    ResourceHandle() : resourceManager(<span class="hljs-literal">nullptr</span>) {}
+
+    ResourceHandle(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; id, ResourceManager* manager)
+        : resourceId(id), resourceManager(manager) {}
+
+    <span class="hljs-function">T* <span class="hljs-title">Get</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">if</span> (!resourceManager) <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
+        <span class="hljs-keyword">return</span> resourceManager-&gt;GetResource&lt;T&gt;(resourceId);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsValid</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> resourceManager &amp;&amp; resourceManager-&gt;HasResource&lt;T&gt;(resourceId);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; <span class="hljs-title">GetId</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> resourceId;
+    }
+
+    <span class="hljs-comment">// Convenience operators</span>
+    T* <span class="hljs-keyword">operator</span>-&gt;() <span class="hljs-keyword">const</span> {
+        <span class="hljs-keyword">return</span> Get();
+    }
+
+    T&amp; <span class="hljs-keyword">operator</span>*() <span class="hljs-keyword">const</span> {
+        <span class="hljs-keyword">return</span> *Get();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">operator</span> <span class="hljs-title">bool</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        <span class="hljs-keyword">return</span> IsValid();
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Using handles instead of direct pointers provides several benefits:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Indirection</strong> - The resource manager can move resources in memory without invalidating references.</p>
+</li>
+<li>
+<p><strong>Validation</strong> - Handles can be checked for validity before use.</p>
+</li>
+<li>
+<p><strong>Automatic Resource Management</strong> - The resource manager can track which resources are in use.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_basic_resource_manager"><a class="anchor" href="#_basic_resource_manager"></a>Basic Resource Manager</h3>
+<div class="paragraph">
+<p>Let’s implement a basic resource manager that can handle different types of resources. This implementation involves several key steps that work together to provide efficient resource management for a rendering engine.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_manager_base_resource_architecture_and_state_management"><a class="anchor" href="#_resource_manager_base_resource_architecture_and_state_management"></a>Resource Manager: Base Resource Architecture and State Management</h3>
+<div class="paragraph">
+<p>First, we establish the fundamental infrastructure for resource management, defining how resources track their identity and loading state within the system.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Resource base class</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Resource</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> resourceId;     <span class="hljs-comment">// Unique identifier for this resource within the system</span>
+    <span class="hljs-keyword">bool</span> loaded = <span class="hljs-literal">false</span>;        <span class="hljs-comment">// Loading state flag for resource lifecycle management</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">Resource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; id)</span> : <span class="hljs-title">resourceId</span><span class="hljs-params">(id)</span> </span>{}
+    <span class="hljs-keyword">virtual</span> ~Resource() = <span class="hljs-keyword">default</span>;
+
+    <span class="hljs-comment">// Core resource identity and state access methods</span>
+    <span class="hljs-function"><span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; <span class="hljs-title">GetId</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> resourceId; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsLoaded</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> loaded; }
+
+    <span class="hljs-comment">// Virtual interface for resource-specific loading and unloading behavior</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Load</span><span class="hljs-params">()</span> </span>{
+        loaded = doLoad();
+        <span class="hljs-keyword">return</span> loaded;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Unload</span><span class="hljs-params">()</span> </span>{
+        doUnload();
+        loaded = <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-keyword">protected</span>:
+        <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">doLoad</span><span class="hljs-params">()</span> </span>= <span class="hljs-number">0</span>;
+        <span class="hljs-function"><span class="hljs-keyword">virtual</span> <span class="hljs-keyword">bool</span> <span class="hljs-title">doUnload</span><span class="hljs-params">()</span> </span>= <span class="hljs-number">0</span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The Resource base class provides the foundational contract that all resource types must fulfill. The resource ID serves as a unique identifier that allows the resource manager to locate and reference specific resources without ambiguity. This string-based approach enables human-readable resource names like "main_character_texture" or "level_1_audio" while maintaining the flexibility to use file paths or other naming schemes.</p>
+</div>
+<div class="paragraph">
+<p>The loading state management through the boolean flag provides essential lifecycle tracking. This simple approach allows systems to quickly determine whether a resource is ready for use without expensive validation checks. The virtual loading interface enables polymorphic behavior where different resource types can implement their own specialized loading logic while presenting a consistent interface to the management system.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_manager_storage_architecture_and_type_safety"><a class="anchor" href="#_resource_manager_storage_architecture_and_type_safety"></a>Resource Manager: Storage Architecture and Type Safety</h3>
+<div class="paragraph">
+<p>Next, we implement the core storage system that organizes resources by type while maintaining type safety and efficient access patterns.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Resource manager</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ResourceManager</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Two-level storage system: organize by type first, then by unique identifier</span>
+    <span class="hljs-comment">// This approach enables type-safe resource access while maintaining efficient lookup</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::type_index,
+                       <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Resource&gt;&gt;&gt; resources;
+
+    <span class="hljs-comment">// Two-level reference counting system for automatic resource lifecycle management</span>
+    <span class="hljs-comment">// First level maps resource type, second level maps resource IDs to their data</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ResourceData</span> {</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Resource&gt; resource;  <span class="hljs-comment">// The actual resource</span>
+        <span class="hljs-keyword">int</span> refCount;                        <span class="hljs-comment">// Reference count for this resource</span>
+    };
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::type_index,
+                       <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, ResourceData&gt;&gt; refCounts;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The storage architecture uses a sophisticated two-level mapping system that solves several critical problems in resource management. The outer map keyed by <code>std::type_index</code> ensures complete type separation, preventing name collisions between different resource types. For example, you could have both a texture named "stone" and a sound effect named "stone" without conflicts, as they’re stored in separate type-specific containers.</p>
+</div>
+<div class="paragraph">
+<p>The inner maps provide O(1) average-case lookup performance for individual resources, which is crucial when the rendering system needs to access hundreds or thousands of resources per frame. The use of <code>std::shared_ptr</code> provides automatic memory management and enables safe sharing of resources between different systems without manual lifetime management.</p>
+</div>
+<div class="paragraph">
+<p>The reference counting system operates independently of the shared_ptr reference counting to provide application-level lifecycle control. This separation allows the resource manager to implement custom policies for resource retention and cleanup that go beyond simple memory management, such as keeping frequently used resources loaded even when not immediately referenced.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_manager_resource_loading_and_caching_logic"><a class="anchor" href="#_resource_manager_resource_loading_and_caching_logic"></a>Resource Manager: Resource Loading and Caching Logic</h3>
+<div class="paragraph">
+<p>Then, we implement the intelligent resource loading system that handles caching, reference counting, and error recovery for efficient resource management.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    ResourceHandle&lt;T&gt; <span class="hljs-title">Load</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">std</span>::is_base_of&lt;Resource, T&gt;::value, <span class="hljs-string">"T must derive from Resource"</span>);
+
+        <span class="hljs-comment">// Step 3a: Check existing resource cache to avoid redundant loading</span>
+        <span class="hljs-keyword">auto</span>&amp; typeResources = resources[<span class="hljs-built_in">std</span>::type_index(<span class="hljs-keyword">typeid</span>(T))];
+        <span class="hljs-keyword">auto</span> it = typeResources.find(resourceId);
+
+        <span class="hljs-keyword">if</span> (it != typeResources.end()) {
+            <span class="hljs-comment">// Resource exists in cache - increment reference count and return handle</span>
+            refCounts[resourceId]++;
+            <span class="hljs-keyword">return</span> ResourceHandle&lt;T&gt;(resourceId, <span class="hljs-keyword">this</span>);
+        }
+
+        <span class="hljs-comment">// Step 3b: Create new resource instance and attempt loading</span>
+        <span class="hljs-keyword">auto</span> resource = <span class="hljs-built_in">std</span>::make_shared&lt;T&gt;(resourceId);
+        <span class="hljs-keyword">if</span> (!resource-&gt;Load()) {
+            <span class="hljs-comment">// Loading failed - return invalid handle rather than corrupting cache</span>
+            <span class="hljs-keyword">return</span> ResourceHandle&lt;T&gt;();
+        }
+
+        <span class="hljs-comment">// Step 3c: Cache successful resource and initialize reference tracking</span>
+        typeResources[resourceId] = resource;
+        refCounts[resourceId] = <span class="hljs-number">1</span>;
+
+        <span class="hljs-keyword">return</span> ResourceHandle&lt;T&gt;(resourceId, <span class="hljs-keyword">this</span>);
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The loading logic implements a sophisticated caching strategy that balances performance with memory efficiency. The cache-first approach prevents redundant I/O operations and resource processing, which can be expensive for large textures, complex meshes, or compiled shaders. This strategy is particularly important in rendering engines where the same resources may be referenced by multiple objects or systems.</p>
+</div>
+<div class="paragraph">
+<p>The template-based design with compile-time type checking ensures type safety while maintaining the flexibility to work with any resource type that derives from the base Resource class. The static assertion provides clear error messages during development, preventing runtime type errors that could be difficult to debug in complex rendering scenarios.</p>
+</div>
+<div class="paragraph">
+<p>Error handling follows the principle of graceful degradation, where loading failures return invalid handles rather than throwing exceptions or corrupting the resource cache. This approach allows rendering systems to continue operating with fallback resources or alternative rendering paths when specific assets are unavailable or corrupted.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_manager_resource_access_and_validation_interface"><a class="anchor" href="#_resource_manager_resource_access_and_validation_interface"></a>Resource Manager: Resource Access and Validation Interface</h3>
+<div class="paragraph">
+<p>After that, we provide the interface for safely accessing cached resources with proper validation and type checking throughout the resource lifecycle.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    T* <span class="hljs-title">GetResource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-comment">// Access type-specific resource container using compile-time type information</span>
+        <span class="hljs-keyword">auto</span>&amp; typeResources = resources[<span class="hljs-built_in">std</span>::type_index(<span class="hljs-keyword">typeid</span>(T))];
+        <span class="hljs-keyword">auto</span> it = typeResources.find(resourceId);
+
+        <span class="hljs-keyword">if</span> (it != typeResources.end()) {
+            <span class="hljs-comment">// Resource found - perform safe downcast and return typed pointer</span>
+            <span class="hljs-keyword">return</span> <span class="hljs-keyword">static_cast</span>&lt;T*&gt;(it-&gt;second.get());
+        }
+
+        <span class="hljs-comment">// Resource not found - return null for safe handling by caller</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">bool</span> <span class="hljs-title">HasResource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-comment">// Efficient existence check without resource access overhead</span>
+        <span class="hljs-keyword">auto</span> resourceIt = resources.find(<span class="hljs-built_in">std</span>::type_index(<span class="hljs-keyword">typeid</span>(T)));
+        <span class="hljs-keyword">return</span> resourceIt != resources.end();
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The resource access interface prioritizes safety and performance in equal measure. The template-based approach ensures that clients always receive correctly typed resource pointers, eliminating the need for manual casting and reducing the potential for type-related runtime errors. The static_cast is safe because the type_index-based storage guarantees that only objects of type T are stored in each type-specific container.</p>
+</div>
+<div class="paragraph">
+<p>The existence check provides an efficient way to validate resource availability without the overhead of full resource access. This capability is valuable for conditional rendering logic, where systems can choose alternative rendering paths based on resource availability without triggering expensive cache misses or I/O operations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_manager_reference_counting_and_automatic_cleanup"><a class="anchor" href="#_resource_manager_reference_counting_and_automatic_cleanup"></a>Resource Manager: Reference Counting and Automatic Cleanup</h3>
+<div class="paragraph">
+<p>Finally, we implement intelligent resource lifecycle management through reference counting and automatic cleanup to prevent memory leaks and optimize resource utilization.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Release</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-comment">// Locate reference count entry for this resource</span>
+        <span class="hljs-keyword">auto</span> it = refCounts.find(resourceId);
+        <span class="hljs-keyword">if</span> (it != refCounts.end()) {
+            it-&gt;second--;
+
+            <span class="hljs-comment">// Check if resource has no remaining references</span>
+            <span class="hljs-keyword">if</span> (it-&gt;second &lt;= <span class="hljs-number">0</span>) {
+                <span class="hljs-comment">// Step 5a: Locate and unload the unreferenced resource across all type containers</span>
+                <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [type, typeResources] : resources) {
+                    <span class="hljs-keyword">auto</span> resourceIt = typeResources.find(resourceId);
+                    <span class="hljs-keyword">if</span> (resourceIt != typeResources.end()) {
+                        resourceIt-&gt;second-&gt;Unload();      <span class="hljs-comment">// Allow resource to clean up its data</span>
+                        typeResources.erase(resourceIt);   <span class="hljs-comment">// Remove from cache</span>
+                        <span class="hljs-keyword">break</span>;
+                    }
+                }
+
+                <span class="hljs-comment">// Step 5b: Clean up reference counting entry</span>
+                refCounts.erase(it);
+            }
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">UnloadAll</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Emergency cleanup method for system shutdown or major state changes</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [type, typeResources] : resources) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [id, resource] : typeResources) {
+                resource-&gt;Unload();     <span class="hljs-comment">// Ensure all resources clean up properly</span>
+            }
+            typeResources.clear();      <span class="hljs-comment">// Clear type-specific containers</span>
+        }
+        refCounts.clear();              <span class="hljs-comment">// Reset all reference counts</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The reference counting system provides automatic garbage collection for resources that are no longer actively used. This approach prevents memory leaks while avoiding the overhead of constantly monitoring resource usage across the entire application. The decrement-and-check pattern ensures that resources are unloaded immediately when they become unused, helping to keep memory usage optimal.</p>
+</div>
+<div class="paragraph">
+<p>The cleanup process is designed to be thorough and safe, ensuring that resources have the opportunity to properly release their internal data (GPU memory, file handles, etc.) before being removed from the cache. This two-phase cleanup approach prevents resource leaks and maintains system stability even under error conditions.</p>
+</div>
+<div class="paragraph">
+<p>The global unload functionality provides a safety valve for major state transitions like level changes or application shutdown, where you want to ensure all resources are properly cleaned up regardless of their reference counts. This capability is essential for preventing resource leaks that could accumulate over long application runs.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_specific_resource_types"><a class="anchor" href="#_implementing_specific_resource_types"></a>Implementing Specific Resource Types</h3>
+<div class="paragraph">
+<p>Now let’s implement some specific resource types that demonstrate how different asset types can be integrated into our resource management system. These implementations showcase the flexibility of the base Resource interface while addressing the unique requirements of different content types.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_texture_resource_implementation"><a class="anchor" href="#_texture_resource_implementation"></a>Texture Resource Implementation</h3>
+<div class="paragraph">
+<p>The Texture resource represents one of the most complex resource types in a rendering engine, requiring careful management of GPU memory, format conversion, and sampling parameters. Let’s break this implementation into logical phases that demonstrate both the technical challenges and design solutions.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_texture_resource_resource_structure_and_vulkan_state_management"><a class="anchor" href="#_texture_resource_resource_structure_and_vulkan_state_management"></a>Texture Resource: Resource Structure and Vulkan State Management</h3>
+<div class="paragraph">
+<p>First, we establish the fundamental data structures required for Vulkan texture management, including GPU resources and metadata needed for proper texture usage.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Texture resource</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Texture</span> :</span> <span class="hljs-keyword">public</span> Resource {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Core Vulkan GPU resources for texture representation</span>
+    vk::Image image;              <span class="hljs-comment">// GPU image object containing pixel data</span>
+    vk::DeviceMemory memory;      <span class="hljs-comment">// GPU memory allocation backing the image</span>
+    vk::DeviceSize offset;        <span class="hljs-comment">// Offset within the memory allocation for this texture</span>
+    vk::ImageView imageView;      <span class="hljs-comment">// Shader-accessible view into the image</span>
+    vk::Sampler sampler;          <span class="hljs-comment">// Sampling configuration (filtering, wrapping, etc.)</span>
+
+    <span class="hljs-comment">// Texture metadata for validation and debugging</span>
+    <span class="hljs-keyword">int</span> width = <span class="hljs-number">0</span>;                <span class="hljs-comment">// Image width in pixels</span>
+    <span class="hljs-keyword">int</span> height = <span class="hljs-number">0</span>;               <span class="hljs-comment">// Image height in pixels</span>
+    <span class="hljs-keyword">int</span> channels = <span class="hljs-number">0</span>;             <span class="hljs-comment">// Number of color channels (RGB=3, RGBA=4, etc.)</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">Texture</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; id)</span> : <span class="hljs-title">Resource</span><span class="hljs-params">(id)</span> </span>{}
+
+    ~Texture() <span class="hljs-keyword">override</span> {
+        Unload();                 <span class="hljs-comment">// Ensure proper cleanup when object is destroyed</span>
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The Vulkan texture pipeline requires four distinct GPU objects that work together to provide complete texture functionality. The <code>vk::Image</code> represents the actual pixel data storage on the GPU, while <code>vk::DeviceMemory</code> provides the backing memory allocation. The separation between image and memory allows for advanced memory management techniques like suballocation and memory pooling.</p>
+</div>
+<div class="paragraph">
+<p>The <code>vk::ImageView</code> serves as the interface between shaders and the image data, defining how shaders interpret the pixel format, mipmap levels, and array layers. The <code>vk::Sampler</code> encapsulates filtering and addressing modes that control how the GPU interpolates between pixels and handles texture coordinates outside the [0,1] range. This separation of concerns allows the same image to be used with different sampling configurations simultaneously.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_texture_resource_loading_pipeline_and_data_acquisition"><a class="anchor" href="#_texture_resource_loading_pipeline_and_data_acquisition"></a>Texture Resource: Loading Pipeline and Data Acquisition</h3>
+<div class="paragraph">
+<p>Next, we implement the texture loading pipeline that transforms disk-based image files into GPU-ready resources through careful error handling and format conversion.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Load</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Step 2a: Construct file path using resource ID and expected format</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> filePath = <span class="hljs-string">"textures/"</span> + GetId() + <span class="hljs-string">".ktx"</span>;
+
+        <span class="hljs-comment">// Step 2b: Load raw image data from disk with format detection</span>
+        <span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>* data = LoadImageData(filePath, &amp;width, &amp;height, &amp;channels);
+        <span class="hljs-keyword">if</span> (!data) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;           <span class="hljs-comment">// Failed to load - return failure without partial state</span>
+        }
+
+        <span class="hljs-comment">// Step 2c: Transform raw pixel data into Vulkan GPU resources</span>
+        CreateVulkanImage(data, width, height, channels);
+
+        <span class="hljs-comment">// Step 2d: Clean up temporary CPU memory to prevent leaks</span>
+        FreeImageData(data);
+
+        <span class="hljs-keyword">return</span> Resource::Load();    <span class="hljs-comment">// Mark resource as successfully loaded</span>
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The loading pipeline follows a clear sequence that handles the complex transformation from file-based data to GPU resources. The file path construction assumes a standard naming convention that maps resource IDs to physical files, enabling consistent asset organization across the project. Using the KTX format provides several advantages including GPU-native format storage, mipmap support, and compression compatibility.</p>
+</div>
+<div class="paragraph">
+<p>Error handling at each stage prevents partial loading states that could leave the resource in an inconsistent condition. If image data loading fails, the function returns immediately without creating GPU resources, ensuring that the Texture object remains in a clean, unloaded state. This approach prevents resource leaks and makes error recovery more predictable for calling code.</p>
+</div>
+<div class="paragraph">
+<p>The temporary nature of the CPU-side image data reflects the typical texture loading workflow where pixel data is needed only long enough to upload to the GPU. Once the GPU resources are created and populated, the CPU copy can be safely discarded, reducing memory pressure and preventing unnecessary data duplication.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_texture_resource_gpu_resource_cleanup_and_memory_management"><a class="anchor" href="#_texture_resource_gpu_resource_cleanup_and_memory_management"></a>Texture Resource: GPU Resource Cleanup and Memory Management</h3>
+<div class="paragraph">
+<p>Then, we implement comprehensive resource cleanup that ensures all GPU resources are properly released when the texture is no longer needed, preventing memory leaks in long-running applications.  Please note that if you have vk::raii objects, the destructor of the vk::raii objects will automatically handle the cleanup of the GPU resources.  If, however, you have a vk::Device object, you must manually destroy the GPU resources to prevent memory leaks.  Additionally, you need to have initialized the defaultDispatcher for the vk::Device object types.  In the event that you are using vk::Device objects, the Unload function below details explicit releasing of the objects.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Unload</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Only perform cleanup if resource is currently loaded</span>
+        <span class="hljs-keyword">if</span> (IsLoaded()) {
+            <span class="hljs-comment">// Step 3a: Obtain device handle for resource destruction</span>
+            vk::Device device = GetDevice();
+
+            <span class="hljs-comment">// Step 3b: Destroy GPU objects in reverse creation order</span>
+            <span class="hljs-comment">// This ordering prevents use-after-free errors in GPU drivers</span>
+            device.destroySampler(sampler);       <span class="hljs-comment">// Destroy sampling configuration</span>
+            device.destroyImageView(imageView);   <span class="hljs-comment">// Destroy shader view</span>
+            device.destroyImage(image);           <span class="hljs-comment">// Destroy image object</span>
+            device.freeMemory(memory);            <span class="hljs-comment">// Release GPU memory allocation</span>
+
+            <span class="hljs-comment">// Step 3c: Update base class state to reflect unloaded status</span>
+            Resource::Unload();
+        }
+    }
+
+    <span class="hljs-comment">// Public interface for accessing Vulkan resources safely</span>
+    <span class="hljs-function">vk::Image <span class="hljs-title">GetImage</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> image; }
+    <span class="hljs-function">vk::ImageView <span class="hljs-title">GetImageView</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> imageView; }
+    <span class="hljs-function">vk::Sampler <span class="hljs-title">GetSampler</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> sampler; }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The cleanup sequence follows Vulkan’s object dependency requirements, where objects must be destroyed in reverse order of their creation to avoid validation errors and potential driver crashes. The sampler and image view depend on the image, so they must be destroyed first. The memory allocation is released last since it backs the image object.</p>
+</div>
+<div class="paragraph">
+<p>The conditional cleanup check prevents double-destruction errors that could occur if Unload() is called multiple times. This safety mechanism is particularly important in resource management systems where multiple code paths might trigger cleanup operations during error handling or shutdown sequences.</p>
+</div>
+<div class="paragraph">
+<p>The public getter interface provides controlled access to the internal Vulkan resources without exposing the implementation details or allowing external code to modify the resource state. This encapsulation ensures that the Texture object maintains complete control over its GPU resources throughout their lifetime.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_texture_resource_helper_methods_and_implementation_details"><a class="anchor" href="#_texture_resource_helper_methods_and_implementation_details"></a>Texture Resource: Helper Methods and Implementation Details</h3>
+<div class="paragraph">
+<p>Finally, we provide the supporting infrastructure methods that handle the platform-specific details of image loading and Vulkan resource creation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>* <span class="hljs-title">LoadImageData</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filePath, <span class="hljs-keyword">int</span>* width, <span class="hljs-keyword">int</span>* height, <span class="hljs-keyword">int</span>* channels)</span> </span>{
+        <span class="hljs-comment">// Implementation using stb_image or ktx library</span>
+        <span class="hljs-comment">// This method abstracts the details of different image format support</span>
+        <span class="hljs-comment">// and provides a consistent interface for pixel data loading</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">nullptr</span>; <span class="hljs-comment">// Placeholder</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">FreeImageData</span><span class="hljs-params">(<span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>* data)</span> </span>{
+        <span class="hljs-comment">// Implementation using stb_image or ktx library</span>
+        <span class="hljs-comment">// Ensures proper cleanup of image loader specific memory allocations</span>
+        <span class="hljs-comment">// Different libraries may require different cleanup approaches</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateVulkanImage</span><span class="hljs-params">(<span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>* data, <span class="hljs-keyword">int</span> width, <span class="hljs-keyword">int</span> height, <span class="hljs-keyword">int</span> channels)</span> </span>{
+        <span class="hljs-comment">// Implementation to create Vulkan image, allocate memory, and upload data</span>
+        <span class="hljs-comment">// This involves complex Vulkan operations including:</span>
+        <span class="hljs-comment">// - Format selection based on channel count and data type</span>
+        <span class="hljs-comment">// - Memory allocation with appropriate usage flags</span>
+        <span class="hljs-comment">// - Image creation with optimal tiling and layout</span>
+        <span class="hljs-comment">// - Data upload via staging buffers for efficiency</span>
+        <span class="hljs-comment">// - Image view creation for shader access</span>
+        <span class="hljs-comment">// - Sampler creation with appropriate filtering settings</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function">vk::Device <span class="hljs-title">GetDevice</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get device from somewhere (e.g., singleton or parameter)</span>
+        <span class="hljs-comment">// Production code would use dependency injection or service location</span>
+        <span class="hljs-comment">// to provide the Vulkan device handle without tight coupling</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> vk::Device(); <span class="hljs-comment">// Placeholder</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The helper methods abstract away the platform-specific and library-specific details of texture loading and GPU resource creation. The <code>LoadImageData</code> method encapsulates support for different image formats and loading libraries, providing a consistent interface regardless of whether you’re using STB Image, DevIL, FreeImage, or other image loading solutions.</p>
+</div>
+<div class="paragraph">
+<p>The <code>CreateVulkanImage</code> method represents one of the most complex operations in texture management, involving multiple Vulkan API calls with careful attention to format selection, memory alignment, and performance optimization. Production implementations typically use staging buffers for efficient data transfer and may include mipmap generation, format conversion, and compression support.</p>
+</div>
+<div class="paragraph">
+<p>The device access pattern shown here as a placeholder represents a common design challenge in resource management systems: how to provide access to core engine services without creating tight coupling. Production systems typically use dependency injection, service locators, or context objects to provide access to the Vulkan device and other core resources.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_resource_implementation"><a class="anchor" href="#_mesh_resource_implementation"></a>Mesh Resource Implementation</h3>
+<div class="paragraph">
+<p>The Mesh resource represents the geometric foundation of 3D rendering, managing vertex and index data that define the shape and structure of 3D objects. This implementation demonstrates how to efficiently manage GPU buffer resources for geometric data.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_resource_geometric_data_structure_and_buffer_management"><a class="anchor" href="#_mesh_resource_geometric_data_structure_and_buffer_management"></a>Mesh Resource: Geometric Data Structure and Buffer Management</h3>
+<div class="paragraph">
+<p>First, we establish the fundamental data structures required for storing and managing geometric data on the GPU, including both vertex attributes and index connectivity information.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-comment">// Mesh resource</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Mesh</span> :</span> <span class="hljs-keyword">public</span> Resource {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Vertex data management - stores per-vertex attributes like position, normal, UV coordinates</span>
+    vk::Buffer vertexBuffer;                <span class="hljs-comment">// GPU buffer containing vertex attribute data</span>
+    vk::DeviceMemory vertexBufferMemory;    <span class="hljs-comment">// GPU memory backing the vertex buffer</span>
+    vk::DeviceSize vertexBufferOffset;      <span class="hljs-comment">// Offset within the memory allocation for vertex buffer</span>
+    <span class="hljs-keyword">uint32_t</span> vertexCount = <span class="hljs-number">0</span>;               <span class="hljs-comment">// Number of vertices in this mesh</span>
+
+    <span class="hljs-comment">// Index data management - defines triangle connectivity using vertex indices</span>
+    vk::Buffer indexBuffer;                 <span class="hljs-comment">// GPU buffer containing triangle index data</span>
+    vk::DeviceMemory indexBufferMemory;     <span class="hljs-comment">// GPU memory backing the index buffer</span>
+    vk::DeviceSize indexBufferOffset;       <span class="hljs-comment">// Offset within the memory allocation for index buffer</span>
+    <span class="hljs-keyword">uint32_t</span> indexCount = <span class="hljs-number">0</span>;                <span class="hljs-comment">// Number of indices in this mesh (typically 3 per triangle)</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">explicit</span> <span class="hljs-title">Mesh</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; id)</span> : <span class="hljs-title">Resource</span><span class="hljs-params">(id)</span> </span>{}
+
+    ~Mesh() <span class="hljs-keyword">override</span> {
+        Unload();                           <span class="hljs-comment">// Ensure GPU resources are cleaned up</span>
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The mesh resource architecture separates vertex and index data into distinct GPU buffers, following modern graphics API best practices. Vertex buffers contain per-vertex attributes such as positions, normals, texture coordinates, and color information, while index buffers define how vertices connect to form triangles. This separation enables efficient vertex reuse, where a single vertex can be referenced by multiple triangles, significantly reducing memory usage for typical 3D models.</p>
+</div>
+<div class="paragraph">
+<p>The buffer-memory pairing reflects Vulkan’s explicit memory management model, where buffer objects and their backing memory allocations are managed separately. This approach provides fine-grained control over memory allocation strategies, enabling techniques like memory pooling, suballocation, and custom alignment requirements that can significantly impact rendering performance.</p>
+</div>
+<div class="paragraph">
+<p>The count tracking serves dual purposes: it provides essential information for rendering calls that specify how many vertices or indices to process, and it enables validation and debugging by allowing systems to verify that buffer contents match expected data sizes.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_resource_data_loading_and_format_processing_pipeline"><a class="anchor" href="#_mesh_resource_data_loading_and_format_processing_pipeline"></a>Mesh Resource: Data Loading and Format Processing Pipeline</h3>
+<div class="paragraph">
+<p>Next, we implement the mesh loading pipeline that transforms file-based geometric data into GPU-ready buffer resources through format parsing and data validation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Load</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Step 2a: Construct file path using standardized naming convention</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> filePath = <span class="hljs-string">"models/"</span> + GetId() + <span class="hljs-string">".gltf"</span>;
+
+        <span class="hljs-comment">// Step 2b: Parse geometric data from file format into CPU-accessible structures</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt; vertices;      <span class="hljs-comment">// Temporary CPU storage for vertex attributes</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; indices;     <span class="hljs-comment">// Temporary CPU storage for triangle indices</span>
+        <span class="hljs-keyword">if</span> (!LoadMeshData(filePath, vertices, indices)) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;                   <span class="hljs-comment">// Failed to parse file - abort loading</span>
+        }
+
+        <span class="hljs-comment">// Step 2c: Transform CPU data into optimized GPU buffer resources</span>
+        CreateVertexBuffer(vertices);       <span class="hljs-comment">// Upload vertex attributes to GPU</span>
+        CreateIndexBuffer(indices);         <span class="hljs-comment">// Upload triangle connectivity to GPU</span>
+
+        <span class="hljs-comment">// Step 2d: Cache metadata for efficient rendering operations</span>
+        vertexCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(vertices.size());
+        indexCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(indices.size());
+
+        <span class="hljs-keyword">return</span> Resource::Load();            <span class="hljs-comment">// Mark resource as successfully loaded</span>
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The loading pipeline follows a structured approach that separates file parsing from GPU resource creation, enabling better error handling and code reusability. The choice of glTF format provides several advantages including industry-standard mesh representation, embedded material information, and support for advanced features like skeletal animations and morph targets.</p>
+</div>
+<div class="paragraph">
+<p>The temporary CPU-side storage approach enables validation and processing of geometric data before committing to GPU resources. This intermediate step allows for mesh optimization techniques such as vertex cache optimization, triangle strip generation, or level-of-detail processing that can significantly improve rendering performance.</p>
+</div>
+<div class="paragraph">
+<p>The metadata caching strategy stores frequently accessed information locally to avoid expensive GPU queries during rendering. These counts are essential for draw calls, where the GPU needs to know exactly how many vertices to process and how many triangles to render, making local storage much more efficient than querying the GPU buffers repeatedly.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_resource_gpu_resource_cleanup_and_memory_reclamation"><a class="anchor" href="#_mesh_resource_gpu_resource_cleanup_and_memory_reclamation"></a>Mesh Resource: GPU Resource Cleanup and Memory Reclamation</h3>
+<div class="paragraph">
+<p>Then, we implement comprehensive cleanup that properly releases all GPU resources and memory allocations when the mesh is no longer needed, ensuring robust memory management in long-running applications.  As mentioned above, if you have vk::raii objects, the destructor of the vk::raii objects will automatically handle the cleanup of the GPU resources.  If, however, you have a vk::Device object, you must manually destroy the GPU resources to prevent memory leaks.  Additionally, you need to have initialized the defaultDispatcher for the vk::Device object types.  In the event that you are using vk::Device objects, the Unload function below details explicit releasing of the objects.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Unload</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Only proceed with cleanup if resources are currently loaded</span>
+        <span class="hljs-keyword">if</span> (IsLoaded()) {
+            <span class="hljs-comment">// Phase 3a: Obtain device handle for resource destruction</span>
+            vk::Device device = GetDevice();
+
+            <span class="hljs-comment">// Phase 3b: Destroy buffers and free GPU memory in proper sequence</span>
+            <span class="hljs-comment">// Index resources cleaned up first to maintain clear dependency order</span>
+            device.destroyBuffer(indexBuffer);         <span class="hljs-comment">// Destroy index buffer object</span>
+            device.freeMemory(indexBufferMemory);      <span class="hljs-comment">// Release index buffer memory</span>
+
+            <span class="hljs-comment">// Vertex resources cleaned up second</span>
+            device.destroyBuffer(vertexBuffer);        <span class="hljs-comment">// Destroy vertex buffer object</span>
+            device.freeMemory(vertexBufferMemory);     <span class="hljs-comment">// Release vertex buffer memory</span>
+
+            <span class="hljs-comment">// Phase 3c: Update base class state to reflect unloaded condition</span>
+            Resource::Unload();
+        }
+    }
+
+    <span class="hljs-comment">// Public interface for safe access to GPU resources and metadata</span>
+    <span class="hljs-function">vk::Buffer <span class="hljs-title">GetVertexBuffer</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> vertexBuffer; }
+    <span class="hljs-function">vk::Buffer <span class="hljs-title">GetIndexBuffer</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> indexBuffer; }
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">GetVertexCount</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> vertexCount; }
+    <span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">GetIndexCount</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> indexCount; }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The cleanup sequence ensures that GPU resources are properly released without causing validation errors or driver instability. While Vulkan doesn’t impose strict ordering requirements for buffer destruction, following a consistent pattern (index resources before vertex resources) makes the code more predictable and easier to debug when issues arise.</p>
+</div>
+<div class="paragraph">
+<p>The conditional cleanup check prevents double-destruction scenarios that could occur during error handling or when multiple systems attempt to clean up resources simultaneously. This safety mechanism is particularly important in complex rendering systems where resource ownership might be shared between multiple components.</p>
+</div>
+<div class="paragraph">
+<p>The public access interface provides controlled access to internal GPU resources while maintaining encapsulation. These getter methods enable rendering systems to bind the appropriate buffers for draw operations while preventing external code from accidentally modifying the mesh’s internal state or triggering premature resource destruction.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mesh_resource_helper_methods_and_implementation_support_infrastructure"><a class="anchor" href="#_mesh_resource_helper_methods_and_implementation_support_infrastructure"></a>Mesh Resource: Helper Methods and Implementation Support Infrastructure</h3>
+<div class="paragraph">
+<p>The final phase provides the supporting methods that handle the complex details of mesh data parsing, buffer creation, and system integration required for complete mesh resource functionality.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)"><span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">LoadMeshData</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filePath, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt;&amp; vertices, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;&amp; indices)</span> </span>{
+        <span class="hljs-comment">// Implementation using tinygltf or similar library</span>
+        <span class="hljs-comment">// This method handles the complex task of:</span>
+        <span class="hljs-comment">// - Opening and validating the mesh file format</span>
+        <span class="hljs-comment">// - Parsing vertex attributes (positions, normals, UVs, etc.)</span>
+        <span class="hljs-comment">// - Extracting index data that defines triangle connectivity</span>
+        <span class="hljs-comment">// - Converting from file format to engine-specific vertex structures</span>
+        <span class="hljs-comment">// - Performing validation to ensure data integrity</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>; <span class="hljs-comment">// Placeholder</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateVertexBuffer</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Vertex&gt;&amp; vertices)</span> </span>{
+        <span class="hljs-comment">// Implementation to create Vulkan buffer, allocate memory, and upload data</span>
+        <span class="hljs-comment">// This involves several complex Vulkan operations:</span>
+        <span class="hljs-comment">// - Calculating buffer size requirements based on vertex count and structure</span>
+        <span class="hljs-comment">// - Creating buffer with appropriate usage flags (vertex buffer usage)</span>
+        <span class="hljs-comment">// - Allocating GPU memory with optimal memory type selection</span>
+        <span class="hljs-comment">// - Uploading data via staging buffer for efficient transfer</span>
+        <span class="hljs-comment">// - Setting up memory barriers to ensure data availability</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateIndexBuffer</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;&amp; indices)</span> </span>{
+        <span class="hljs-comment">// Implementation to create Vulkan buffer, allocate memory, and upload data</span>
+        <span class="hljs-comment">// Similar to vertex buffer creation but optimized for index data:</span>
+        <span class="hljs-comment">// - Buffer creation with index buffer specific usage flags</span>
+        <span class="hljs-comment">// - Memory allocation optimized for read-heavy access patterns</span>
+        <span class="hljs-comment">// - Efficient data transfer using appropriate staging mechanisms</span>
+        <span class="hljs-comment">// - Index format validation (16-bit vs 32-bit indices)</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function">vk::Device <span class="hljs-title">GetDevice</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get device from somewhere (e.g., singleton or parameter)</span>
+        <span class="hljs-comment">// Production implementations typically use dependency injection</span>
+        <span class="hljs-comment">// to avoid tight coupling between resource classes and core engine systems</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> vk::Device(); <span class="hljs-comment">// Placeholder</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The helper methods encapsulate the most complex aspects of mesh resource management, hiding implementation details while providing clean interfaces for the core loading and creation logic. The <code>LoadMeshData</code> method abstracts the intricacies of different mesh file formats and parsing libraries, enabling the resource system to support multiple formats through a consistent interface.</p>
+</div>
+<div class="paragraph">
+<p>The buffer creation methods represent some of the most performance-critical code in the mesh resource system, as inefficient GPU memory management can significantly impact rendering performance. Production implementations typically use staging buffers for data upload, implement memory pooling to reduce allocation overhead, and carefully select memory types based on GPU architecture characteristics.</p>
+</div>
+<div class="paragraph">
+<p>The device access pattern illustrates a common architectural challenge in resource management systems: balancing convenience with loose coupling. While direct access to global singletons can simplify implementation, production systems typically use dependency injection or service locator patterns to maintain testability and flexibility while providing access to core engine services.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_shader_resource_implementation"><a class="anchor" href="#_shader_resource_implementation"></a>Shader Resource Implementation</h3>
+<div class="paragraph">
+<p>The Shader resource represents the programmable stages of the graphics pipeline, managing compilation, loading, and runtime management of shader programs.
+This implementation demonstrates how to handle SPIR-V shader modules while providing clean interfaces for shader stage management and hot reloading support during development.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-comment">// Shader resource</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Shader</span> :</span> <span class="hljs-keyword">public</span> Resource {
+<span class="hljs-keyword">private</span>:
+    vk::ShaderModule shaderModule;
+    vk::ShaderStageFlagBits stage;
+
+<span class="hljs-keyword">public</span>:
+    Shader(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; id, vk::ShaderStageFlagBits shaderStage)
+        : Resource(id), stage(shaderStage) {}
+
+    ~Shader() <span class="hljs-keyword">override</span> {
+        Unload();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Load</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Determine file extension based on shader stage</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> extension;
+        <span class="hljs-keyword">switch</span> (stage) {
+            <span class="hljs-keyword">case</span> vk::ShaderStageFlagBits::eVertex: extension = <span class="hljs-string">".vert"</span>; <span class="hljs-keyword">break</span>;
+            <span class="hljs-keyword">case</span> vk::ShaderStageFlagBits::eFragment: extension = <span class="hljs-string">".frag"</span>; <span class="hljs-keyword">break</span>;
+            <span class="hljs-keyword">case</span> vk::ShaderStageFlagBits::eCompute: extension = <span class="hljs-string">".comp"</span>; <span class="hljs-keyword">break</span>;
+            <span class="hljs-keyword">default</span>: <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+
+        <span class="hljs-comment">// Load shader from file</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> filePath = <span class="hljs-string">"shaders/"</span> + GetId() + extension + <span class="hljs-string">".spv"</span>;
+
+        <span class="hljs-comment">// Read shader code</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; shaderCode;
+        <span class="hljs-keyword">if</span> (!ReadFile(filePath, shaderCode)) {
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+        }
+
+        <span class="hljs-comment">// Create shader module</span>
+        CreateShaderModule(shaderCode);
+
+        <span class="hljs-keyword">return</span> Resource::Load();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Unload</span><span class="hljs-params">()</span> <span class="hljs-keyword">override</span> </span>{
+        <span class="hljs-comment">// Destroy Vulkan resources</span>
+        <span class="hljs-keyword">if</span> (IsLoaded()) {
+            <span class="hljs-comment">// Get device from somewhere (e.g., singleton or parameter)</span>
+            vk::Device device = GetDevice();
+
+            device.destroyShaderModule(shaderModule);
+
+            Resource::Unload();
+        }
+    }
+
+    <span class="hljs-comment">// Getters for Vulkan resources</span>
+    <span class="hljs-function">vk::ShaderModule <span class="hljs-title">GetShaderModule</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> shaderModule; }
+    <span class="hljs-function">vk::ShaderStageFlagBits <span class="hljs-title">GetStage</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> stage; }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">ReadFile</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filePath, <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt;&amp; buffer)</span> </span>{
+        <span class="hljs-comment">// Implementation to read binary file</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>; <span class="hljs-comment">// Placeholder</span>
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CreateShaderModule</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt;&amp; code)</span> </span>{
+        <span class="hljs-comment">// Implementation to create Vulkan shader module</span>
+        <span class="hljs-comment">// ...</span>
+    }
+
+    <span class="hljs-function">vk::Device <span class="hljs-title">GetDevice</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Get device from somewhere (e.g., singleton or parameter)</span>
+        <span class="hljs-comment">// ...</span>
+        <span class="hljs-keyword">return</span> vk::Device(); <span class="hljs-comment">// Placeholder</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_the_resource_manager"><a class="anchor" href="#_using_the_resource_manager"></a>Using the Resource Manager</h3>
+<div class="paragraph">
+<p>Here’s how you might use the resource manager in your application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)"><span class="hljs-comment">// Create resource manager</span>
+ResourceManager resourceManager;
+
+<span class="hljs-comment">// Load resources</span>
+<span class="hljs-keyword">auto</span> texture = resourceManager.Load&lt;Texture&gt;(<span class="hljs-string">"brick"</span>);
+<span class="hljs-keyword">auto</span> mesh = resourceManager.Load&lt;Mesh&gt;(<span class="hljs-string">"cube"</span>);
+<span class="hljs-keyword">auto</span> vertexShader = resourceManager.Load&lt;Shader&gt;(<span class="hljs-string">"basic"</span>, vk::ShaderStageFlagBits::eVertex);
+<span class="hljs-keyword">auto</span> fragmentShader = resourceManager.Load&lt;Shader&gt;(<span class="hljs-string">"basic"</span>, vk::ShaderStageFlagBits::eFragment);
+
+<span class="hljs-comment">// Use resources</span>
+<span class="hljs-keyword">if</span> (texture &amp;&amp; mesh &amp;&amp; vertexShader &amp;&amp; fragmentShader) {
+    <span class="hljs-comment">// Create material using shaders</span>
+    <span class="hljs-function">Material <span class="hljs-title">material</span><span class="hljs-params">(vertexShader, fragmentShader)</span></span>;
+
+    <span class="hljs-comment">// Set texture in material</span>
+    material.SetTexture(<span class="hljs-string">"diffuse"</span>, texture);
+
+    <span class="hljs-comment">// Create entity with mesh and material</span>
+    <span class="hljs-function">Entity <span class="hljs-title">entity</span><span class="hljs-params">(<span class="hljs-string">"MyEntity"</span>)</span></span>;
+    <span class="hljs-keyword">auto</span> meshComponent = entity.AddComponent&lt;MeshComponent&gt;(mesh.Get(), &amp;material);
+}
+
+<span class="hljs-comment">// Resources will be automatically released when handles go out of scope</span>
+<span class="hljs-comment">// or you can explicitly release them</span>
+resourceManager.Release(texture.GetId());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_resource_management_techniques"><a class="anchor" href="#_advanced_resource_management_techniques"></a>Advanced Resource Management Techniques</h3>
+<div class="sect3">
+<h4 id="_asynchronous_loading"><a class="anchor" href="#_asynchronous_loading"></a>Asynchronous Loading</h4>
+<div class="paragraph">
+<p>For large resources, it’s often beneficial to load them asynchronously to avoid blocking the main thread:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">AsyncResourceManager</span> {</span>
+<span class="hljs-keyword">private</span>:
+    ResourceManager resourceManager;
+    <span class="hljs-built_in">std</span>::thread workerThread;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">queue</span>&lt;<span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>()&gt;&gt; taskQueue;
+    <span class="hljs-built_in">std</span>::mutex queueMutex;
+    <span class="hljs-built_in">std</span>::condition_variable condition;
+    <span class="hljs-keyword">bool</span> running = <span class="hljs-literal">false</span>;
+
+<span class="hljs-keyword">public</span>:
+    AsyncResourceManager() {
+        Start();
+    }
+
+    ~AsyncResourceManager() {
+        Stop();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Start</span><span class="hljs-params">()</span> </span>{
+        running = <span class="hljs-literal">true</span>;
+        workerThread = <span class="hljs-built_in">std</span>::thread([<span class="hljs-keyword">this</span>]() {
+            WorkerThread();
+        });
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Stop</span><span class="hljs-params">()</span> </span>{
+        {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+            running = <span class="hljs-literal">false</span>;
+        }
+        condition.notify_one();
+        <span class="hljs-keyword">if</span> (workerThread.joinable()) {
+            workerThread.join();
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">void</span> <span class="hljs-title">LoadAsync</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId, <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>(ResourceHandle&lt;T&gt;)&gt; callback)</span> </span>{
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+        taskQueue.push([<span class="hljs-keyword">this</span>, resourceId, callback]() {
+            <span class="hljs-keyword">auto</span> handle = resourceManager.Load&lt;T&gt;(resourceId);
+            callback(handle);
+        });
+        condition.notify_one();
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">WorkerThread</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">while</span> (running) {
+            <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>()&gt; task;
+            {
+                <span class="hljs-function"><span class="hljs-built_in">std</span>::unique_lock&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+                condition.wait(lock, [<span class="hljs-keyword">this</span>]() {
+                    <span class="hljs-keyword">return</span> !taskQueue.empty() || !running;
+                });
+
+                <span class="hljs-keyword">if</span> (!running &amp;&amp; taskQueue.empty()) {
+                    <span class="hljs-keyword">return</span>;
+                }
+
+                task = <span class="hljs-built_in">std</span>::move(taskQueue.front());
+                taskQueue.pop();
+            }
+
+            task();
+        }
+    }
+};
+
+<span class="hljs-comment">// Usage example</span>
+AsyncResourceManager asyncResourceManager;
+
+asyncResourceManager.LoadAsync&lt;Texture&gt;(<span class="hljs-string">"large_texture"</span>, [](ResourceHandle&lt;Texture&gt; texture) {
+    <span class="hljs-comment">// This callback will be called when the texture is loaded</span>
+    <span class="hljs-keyword">if</span> (texture) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"Texture loaded successfully!"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"Failed to load texture."</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_resource_streaming"><a class="anchor" href="#_resource_streaming"></a>Resource Streaming</h4>
+<div class="paragraph">
+<p>For very large resources like high-resolution textures or detailed meshes, you might want to implement streaming:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Level of Detail (LOD)</strong> - Load lower-resolution versions first, then progressively load higher-resolution versions.</p>
+</li>
+<li>
+<p><strong>Texture Streaming</strong> - Load mipmap levels progressively, starting with the smallest.</p>
+</li>
+<li>
+<p><strong>Mesh Streaming</strong> - Load simplified versions of meshes first, then add detail.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_hot_reloading"><a class="anchor" href="#_hot_reloading"></a>Hot Reloading</h4>
+<div class="paragraph">
+<p>During development, it’s useful to be able to update resources without restarting the application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 18 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">HotReloadResourceManager</span> :</span> <span class="hljs-keyword">public</span> ResourceManager {
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unordered_map</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>, <span class="hljs-built_in">std</span>::filesystem::file_time_type&gt; fileTimestamps;
+    <span class="hljs-built_in">std</span>::thread watcherThread;
+    <span class="hljs-keyword">bool</span> running = <span class="hljs-literal">false</span>;
+
+<span class="hljs-keyword">public</span>:
+    HotReloadResourceManager() {
+        StartWatcher();
+    }
+
+    ~HotReloadResourceManager() {
+        StopWatcher();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">StartWatcher</span><span class="hljs-params">()</span> </span>{
+        running = <span class="hljs-literal">true</span>;
+        watcherThread = <span class="hljs-built_in">std</span>::thread([<span class="hljs-keyword">this</span>]() {
+            WatcherThread();
+        });
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">StopWatcher</span><span class="hljs-params">()</span> </span>{
+        running = <span class="hljs-literal">false</span>;
+        <span class="hljs-keyword">if</span> (watcherThread.joinable()) {
+            watcherThread.join();
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    ResourceHandle&lt;T&gt; <span class="hljs-title">Load</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-keyword">auto</span> handle = ResourceManager::Load&lt;T&gt;(resourceId);
+
+        <span class="hljs-comment">// Store file timestamp</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> filePath = GetFilePath&lt;T&gt;(resourceId);
+        <span class="hljs-keyword">try</span> {
+            fileTimestamps[filePath] = <span class="hljs-built_in">std</span>::filesystem::last_write_time(filePath);
+        } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::filesystem::filesystem_error&amp; e) {
+            <span class="hljs-comment">// File doesn't exist or can't be accessed</span>
+        }
+
+        <span class="hljs-keyword">return</span> handle;
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> <span class="hljs-title">GetFilePath</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; resourceId)</span> </span>{
+        <span class="hljs-comment">// Determine file path based on resource type and ID</span>
+        <span class="hljs-function"><span class="hljs-keyword">if</span> <span class="hljs-title">constexpr</span> <span class="hljs-params">(<span class="hljs-built_in">std</span>::is_same_v&lt;T, Texture&gt;)</span> </span>{
+            <span class="hljs-keyword">return</span> <span class="hljs-string">"textures/"</span> + resourceId + <span class="hljs-string">".ktx"</span>;
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> <span class="hljs-keyword">constexpr</span> (<span class="hljs-built_in">std</span>::is_same_v&lt;T, Mesh&gt;) {
+            <span class="hljs-keyword">return</span> <span class="hljs-string">"models/"</span> + resourceId + <span class="hljs-string">".gltf"</span>;
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> <span class="hljs-keyword">constexpr</span> (<span class="hljs-built_in">std</span>::is_same_v&lt;T, Shader&gt;) {
+            <span class="hljs-comment">// Simplified for example</span>
+            <span class="hljs-keyword">return</span> <span class="hljs-string">"shaders/"</span> + resourceId + <span class="hljs-string">".spv"</span>;
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-keyword">return</span> <span class="hljs-string">""</span>;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">WatcherThread</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">while</span> (running) {
+            <span class="hljs-comment">// Check for file changes</span>
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; [filePath, timestamp] : fileTimestamps) {
+                <span class="hljs-keyword">try</span> {
+                    <span class="hljs-keyword">auto</span> currentTimestamp = <span class="hljs-built_in">std</span>::filesystem::last_write_time(filePath);
+                    <span class="hljs-keyword">if</span> (currentTimestamp != timestamp) {
+                        <span class="hljs-comment">// File has changed, reload resource</span>
+                        ReloadResource(filePath);
+                        timestamp = currentTimestamp;
+                    }
+                } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::filesystem::filesystem_error&amp; e) {
+                    <span class="hljs-comment">// File doesn't exist or can't be accessed</span>
+                }
+            }
+
+            <span class="hljs-comment">// Sleep to avoid high CPU usage</span>
+            <span class="hljs-built_in">std</span>::this_thread::sleep_for(<span class="hljs-built_in">std</span>::chrono::seconds(<span class="hljs-number">1</span>));
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ReloadResource</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filePath)</span> </span>{
+        <span class="hljs-comment">// Extract resource ID and type from file path</span>
+        <span class="hljs-comment">// Reload the resource</span>
+        <span class="hljs-comment">// ...</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>A well-designed resource management system is crucial for efficiently handling assets in your rendering engine. By implementing the techniques described in this section, you can create a system that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Efficiently loads and unloads resources</p>
+</li>
+<li>
+<p>Prevents redundant loading through caching</p>
+</li>
+<li>
+<p>Manages memory usage through reference counting</p>
+</li>
+<li>
+<p>Supports asynchronous loading for better performance</p>
+</li>
+<li>
+<p>Enables hot reloading for faster development</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore rendering pipeline design, which will build upon the resource management system to create a flexible and efficient rendering system.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_component_systems.html" class="xref page">Previous: Component Systems</a> | <a href="05_rendering_pipeline.html" class="xref page">Next: Rendering Pipeline</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

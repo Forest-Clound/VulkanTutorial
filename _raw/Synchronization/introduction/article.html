@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synchronization 2: Mastering the GPU/CPU Handshake :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Synchronization 2: Mastering the GPU/CPU Handshake</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a><ul><li data-level="2"><a href="#_why_a_new_system">Why a New System?</a></li><li data-level="2"><a href="#_what_youll_learn">What You’ll Learn</a></li><li data-level="2"><a href="#_prerequisites">Prerequisites</a></li><li data-level="2"><a href="#_a_note_on_tooling">A Note on Tooling</a></li></ul></li><li data-level="1"><a href="#_chapters_in_this_series">Chapters in this series</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Welcome to the <strong>Synchronization 2</strong> tutorial series! If you’ve spent any significant time with Vulkan, you’ve likely encountered the "Sync Wall." It’s that moment when your code runs perfectly on your development machine but flickers on another, or when you realize that your high-performance GPU is spending half its time waiting for a single, overly conservative barrier.</p>
+</div>
+<div class="paragraph">
+<p>Synchronization is arguably the most challenging part of Vulkan, but it’s also the most powerful. It is the language we use to tell the hardware exactly how data flows through the pipeline. In this series, we are going to move beyond the legacy Vulkan 1.0 synchronization systems—those fragmented bitmasks and binary semaphores—and embrace the modern standard: <strong>Synchronization 2</strong> and <strong>Timeline Semaphores</strong>.</p>
+</div>
+<div class="sect2">
+<h3 id="_why_a_new_system"><a class="anchor" href="#_why_a_new_system"></a>Why a New System?</h3>
+<div class="paragraph">
+<p>Vulkan 1.0 synchronization was a breakthrough in control, but it was/is notoriously difficult to work with or understand. The original pipeline barriers were split across multiple structures, and the stage masks often felt like they were designed for the hardware of a decade ago; because well, it was a decade ago when it was designed.  Vulkan is 10 years old at the time of writing, and modern techniques along with modern hardware have enabled some better ways while maintaining the same level of control.</p>
+</div>
+<div class="paragraph">
+<p>Synchronization 2, which arrived as an extension and is now a core part of Vulkan 1.3, simplifies this landscape by unifying everything into the <code>vk::DependencyInfo</code> structure. It provides a clearer, more intuitive way to define dependencies, using 64-bit masks that can target modern hardware units—like task and mesh shaders—with surgical precision.</p>
+</div>
+<div class="paragraph">
+<p>When we combine this with <strong>Timeline Semaphores</strong>, we move from a world of "binary" signals (on or off) to a world of monotonic counters. This allows us to treat the entire GPU/CPU execution as a single, unified timeline, drastically simplifying how we manage multiple frames in flight and asynchronous work.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_what_youll_learn"><a class="anchor" href="#_what_youll_learn"></a>What You’ll Learn</h3>
+<div class="paragraph">
+<p>This isn’t just a list of API calls. We are going to build an engine-grade synchronization architecture. Throughout this series, we will:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Deconstruct the Dependency</strong>: We’ll look under the hood at how GPUs actually handle memory and why an "execution dependency" alone isn’t enough to prevent data corruption.</p>
+</li>
+<li>
+<p><strong>Master the New Barrier</strong>: You’ll learn how to use <code>vk::DependencyInfo</code> to replace legacy barriers, making your code cleaner and more performant.</p>
+</li>
+<li>
+<p><strong>Harness the Timeline</strong>: We’ll implement Timeline Semaphores as the "master clock" of our engine, replacing fences and binary semaphores with a more robust monotonic counter.</p>
+</li>
+<li>
+<p><strong>Architect for Concurrency</strong>: We’ll rebuild the main engine loop to handle multiple frames in flight and implement asynchronous compute and transfer operations that overlap with your main graphics work.</p>
+</li>
+<li>
+<p><strong>Leverage Modern Vulkan</strong>: We’ll dive into Vulkan 1.4 features, including <strong>Host Image Copies</strong> and tile-local reads in <strong>Dynamic Rendering</strong>, to stay on the cutting edge of the API.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_prerequisites"><a class="anchor" href="#_prerequisites"></a>Prerequisites</h3>
+<div class="paragraph">
+<p>This series is designed as an "Advanced Topic" that builds directly on the foundations established in our main Vulkan tutorial. We assume you are comfortable with:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The basic Vulkan rendering loop (Command Buffers, Pipelines, and Descriptor Sets).</p>
+</li>
+<li>
+<p>Modern c++ (RAII, smart pointers, and basic templates).</p>
+</li>
+<li>
+<p>The fundamental concepts of graphics pipelines (Vertex/Fragment stages).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>If you’re new to Vulkan, we strongly recommend completing the <a href="../00_Introduction.html" class="xref page">main tutorial</a> first. For those following along with our engine-building journey, this series perfectly complements the <a href="../Building_a_Simple_Engine/introduction.html" class="xref page">Building a Simple Engine</a> tutorial by providing the deep-dive synchronization knowledge required for a truly professional-grade renderer.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_a_note_on_tooling"><a class="anchor" href="#_a_note_on_tooling"></a>A Note on Tooling</h3>
+<div class="paragraph">
+<p>In this series, we will be using <strong>Slang</strong> for all our shader examples. Slang’s productivity features and its ability to target Vulkan spir-v naturally make it the perfect companion for modern synchronization. We’ll also lean heavily on the <strong>LunarG Synchronization Validation</strong> layer—your best friend when it comes to identifying the "Write-After-Read" (WAR) and "Read-After-Write" (RAW) hazards that can be so hard to track down manually.</p>
+</div>
+<div class="paragraph">
+<p>Let’s begin by tearing down a dependency to see what it’s really made of.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_chapters_in_this_series"><a class="anchor" href="#_chapters_in_this_series"></a>Chapters in this series</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><a href="Anatomy_of_a_Dependency/01_introduction.html" class="xref page">The Anatomy of a Dependency</a> - Understanding the core mechanics of how data moves through the pipeline.</p>
+</li>
+<li>
+<p><a href="Pipeline_Barriers_Transitions/01_introduction.html" class="xref page">Pipeline Barriers and Image Layout Transitions</a> - Mastering the new barrier system.</p>
+</li>
+<li>
+<p><a href="Timeline_Semaphores/01_introduction.html" class="xref page">Timeline Semaphores: The Master Clock</a> - Moving to a monotonic world.</p>
+</li>
+<li>
+<p><a href="Frame_in_Flight/01_introduction.html" class="xref page">Frame-in-Flight Architecture</a> - Building the heartbeat of your engine.</p>
+</li>
+<li>
+<p><a href="Async_Compute_Overlap/01_introduction.html" class="xref page">Asynchronous Compute &amp; Execution Overlap</a> - Parallelizing your GPU work.</p>
+</li>
+<li>
+<p><a href="Transfer_Queues_Streaming/01_introduction.html" class="xref page">Transfer Queues &amp; Asset Streaming Sync</a> - Streaming assets without the stutter.</p>
+</li>
+<li>
+<p><a href="Dynamic_Rendering_Sync/01_introduction.html" class="xref page">Synchronization in Dynamic Rendering</a> - Modern sync in a pass-less world.</p>
+</li>
+<li>
+<p><a href="Host_Image_Copies_Memory_Sync/01_introduction.html" class="xref page">Host Image Copies &amp; Memory Mapped Sync</a> - Direct CPU-to-GPU memory management.</p>
+</li>
+<li>
+<p><a href="Synchronization_Validation/01_introduction.html" class="xref page">Debugging with Synchronization Validation</a> - Letting the tools find your hazards.</p>
+</li>
+<li>
+<p><a href="Profiling_Optimization/01_introduction.html" class="xref page">Profiling, Batching, and Optimization</a> - Squeezing out every last millisecond.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Next: <a href="Anatomy_of_a_Dependency/01_introduction.html" class="xref page">The Anatomy of a Dependency</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

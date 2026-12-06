@@ -1,0 +1,157 @@
+# ML_Inference/Third_Party_Libraries/05_directml 译文 1/3（b001–b052）
+
+@@ b001
+DirectML
+
+@@ b002
+简介
+
+@@ b003
+Windows 一直是 PC 游戏和图形开发的主导平台。然而多年来，Windows 上的机器学习一直落后于 Linux：CUDA 在 Linux 上表现最好，TensorFlow 针对 Linux 做了优化，Windows 开发者常常觉得自己是机器学习世界里的二等公民。
+
+@@ b004
+DirectML 改变了这一局面。它是微软的 Windows 硬件加速机器学习方案，设计上可配合任何 GPU 工作——NVIDIA、AMD、Intel 或 Qualcomm 都行。它构建在 DirectX 12 之上，天然适合 Windows 图形应用，并与 Windows 生态系统无缝集成。
+
+@@ b005
+本章将探讨 DirectML：它的独特之处、与 CUDA 和其他机器学习加速 API 相比表现如何、如何把它集成到 Windows 上的 Vulkan 应用中，以及什么情况下它是项目的正确选择。
+
+@@ b006
+Windows 优先的哲学
+
+@@ b007
+DirectML 毫不掩饰自己以 Windows 为中心。其他机器学习框架追求跨平台兼容性，而 DirectML 专注于成为 Windows 上最好的方案。这种专注为 Windows 开发者带来了显著的优势。
+
+@@ b008
+厂商无关的 GPU 加速
+
+@@ b009
+PC 游戏市场是多元的。NVIDIA 占据高端市场，但 AMD 拥有可观的市场份额，Intel 的 Arc GPU 也在逐渐站稳脚跟，Qualcomm 则正在进入 Windows ARM 市场。如果你在开发 Windows 应用，就不能假定用户的 GPU 都是 NVIDIA 的。
+
+@@ b010
+CUDA 只能在 NVIDIA GPU 上运行。如果你的应用用 CUDA 做机器学习加速，使用 AMD 或 Intel GPU 的用户就得不到任何加速，只能忍受缓慢的 CPU 推理，结果就是糟糕的用户体验和差评。
+
+@@ b011
+DirectML 解决了这个问题。它不依赖特定厂商，任何支持 DirectX 12 的 GPU 都能用。无论用户手上是什么 GPU——NVIDIA、AMD、Intel 还是 Qualcomm——你的应用都会自动利用它。一份代码，普遍加速。
+
+@@ b012
+这种厂商中立性是 DirectML 对 Windows 应用而言的杀手级特性。机器学习代码只需写一次，就能在所有硬件上良好运行。不需要厂商特定的代码路径，拿着“不对路”GPU 的用户也不会遭遇性能断崖。
+
+@@ b013
+DirectX 12 集成
+
+@@ b014
+DirectML 构建在 DirectX 12——微软的现代图形 API——之上。如果你在开发 Windows 图形应用，渲染部分很可能已经在用 DirectX 12 了。DirectML 能与你现有的 DirectX 12 代码无缝集成。
+
+@@ b015
+你可以在渲染和机器学习推理之间共享命令队列（command queue），可以在图形资源和机器学习张量（tensor）之间共享内存，还可以用 DirectX 12 的栅栏（fence）机制同步操作。这种紧密集成免除了在独立的图形上下文和机器学习上下文之间架桥的开销。
+
+@@ b016
+对 Vulkan 开发者来说，这造就了一个有趣的局面：DirectML 基于 DirectX 12，但在 Windows 上，Vulkan 和 DirectX 12 可以通过共享资源实现互操作。本章稍后会探讨这种集成方式。
+
+@@ b017
+Windows 生态集成
+
+@@ b018
+DirectML 与 Windows 生态系统深度集成：
+
+@@ b019
+**Windows ML**：构建在 DirectML 之上的高层 API，提供简便的模型加载和推理。它面向想要机器学习功能、但不想深入钻研机器学习的应用开发者。
+
+@@ b020
+**ONNX Runtime**：带有 DirectML 执行提供程序（execution provider），让 ONNX 模型能够自动利用 DirectML 加速。
+
+@@ b021
+**Visual Studio**：为 DirectML 应用提供完整的调试和性能分析支持。
+
+@@ b022
+**PIX**：微软的 GPU 性能分析器支持 DirectML，让你可以在分析图形渲染的同时分析机器学习推理的性能。
+
+@@ b023
+这种生态集成让 DirectML 成为 Windows 开发者的自然选择：你做图形开发时已经在用的那些工具，做机器学习开发时同样适用。
+
+@@ b024
+跨平台问题
+
+@@ b025
+DirectML 只能在 Windows 上用。如果你需要在 Linux、macOS、Android 或 iOS 上部署，DirectML 就不在选项之列。与能横跨所有平台的 WebGPU 执行提供程序相比，这是一个显著的局限。
+
+@@ b026
+对于 Windows 专属应用（许多 PC 游戏、Windows 专用工具），直接使用 DirectML，或者通过 ONNX Runtime 的 DirectML 执行提供程序来使用它，都是很好的选择。对于跨平台应用，你应该用 **WebGPU**：在 Windows 上 WebGPU 会在幕后自动使用 DirectML，给你同样的硬件加速，同时只需维护一份代码库——这份代码库还能经由 Vulkan 运行在 Linux 和 Android 上。
+
+@@ b027
+架构：用 DirectX 12 做机器学习
+
+@@ b028
+DirectML 的架构沿袭了 DirectX 12 的设计理念：显式控制、低开销、贴近硬件的性能。
+
+@@ b029
+算子模型
+
+@@ b030
+DirectML 提供一个机器学习算子（operator）库——卷积、池化、激活函数、归一化等。每个算子都实现为高度优化的 GPU 内核（kernel），能在所有支持 DirectX 12 的硬件上运行。
+
+@@ b031
+OpenCL 要求你为每种运算编写自定义内核，DirectML 则不然，它提供的是现成的算子。这既是优势也是限制。优势在于：算子经过高度优化，且能在所有硬件上运行。限制在于：你只能使用 DirectML 提供的那些算子。
+
+@@ b032
+算子集合相当全面，覆盖了大多数常见的机器学习运算：
+
+@@ b033
+卷积（2D、3D、深度（depthwise）、分组、转置）
+
+@@ b034
+池化（最大、平均、全局、自适应）
+
+@@ b035
+激活函数（ReLU、Leaky ReLU、ELU、Sigmoid、Tanh、Softmax 等）
+
+@@ b036
+归一化（批、层、实例、局部响应）
+
+@@ b037
+逐元素运算（加法、乘法等）
+
+@@ b038
+归约运算（求和、均值、最大值、最小值）
+
+@@ b039
+矩阵运算（GEMM、矩阵乘法）
+
+@@ b040
+还有更多
+
+@@ b041
+对大多数模型来说，这些算子已经够用了。对于用了罕见运算的前沿研究模型，你可能需要实现自定义算子，或者改用其他框架。
+
+@@ b042
+执行模型
+
+@@ b043
+DirectML 采用 DirectX 12 的命令列表（command list）模型：先构建一个算子图并编译它，然后录制执行这个图的命令。这与你在 DirectX 12 中录制渲染命令的方式类似。
+
+@@ b044
+工作流程如下：
+
+@@ b045
+创建 DirectML 设备（绑定到某个 DirectX 12 设备）
+
+@@ b046
+为模型中的每个运算创建算子描述符
+
+@@ b047
+把算子编译成执行图
+
+@@ b048
+为输入、输出和中间张量分配 GPU 内存
+
+@@ b049
+录制执行这个图的命令
+
+@@ b050
+把命令列表提交给 GPU
+
+@@ b051
+等待完成，或与其他工作同步
+
+@@ b052
+这种显式模型让你对执行和同步有细粒度的控制，代价是代码比高层框架更复杂。

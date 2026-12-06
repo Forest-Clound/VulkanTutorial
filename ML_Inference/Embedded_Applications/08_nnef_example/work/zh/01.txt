@@ -1,0 +1,82 @@
+# NNEF on Embedded: A Small Example
+
+@@ b001
+嵌入式设备上的 NNEF：一个小示例
+
+@@ b002
+你将完成什么
+
+@@ b003
+读完这一页，你会拿到一个很小的 NNEF 模型，把它转换成对编译器友好的 IR，为一块支持 Vulkan 的嵌入式 GPU 完成编译，并验证数值与黄金参考（golden reference）一致。我们会让整个流程保持易学、具体，不会让你淹没在工具的命令行开关里。
+
+@@ b004
+为了讲得具体，我们走 ONNX→TVM→Vulkan 这条路线（TVM 的 ONNX 导入路径很稳定）；如果 StableHLO 那条路线更适合你的技术栈，可以参考 IREE 那一章。
+
+@@ b005
+再谈一次心智模型
+
+@@ b006
+NNEF 描述的是模型长什么样。TVM 或 IREE 则把这段描述变成设备能运行的程序。你要做的是：1) 把模型归一化成编译器喜欢的格式，2) 为 Vulkan 编译，3) 通过编译器的运行时运行编译产物，4) 和你信得过的参考做比较。
+
+@@ b007
+1) 从一个很小的 NNEF 模型开始
+
+@@ b008
+选一个 Conv→ReLU→Pool 的结构或一个小的分类器——要足够简单，让你能推演形状、看出错误。你会拿到一个文本形式的计算图（比如 `graph.nnef`）和二进制权重文件。如果你之前没读过 NNEF 包，可以先浏览一下 [NNEF 简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html)——它讲解了磁盘上都有什么，以及该怎么看待布局和量化。
+
+@@ b009
+2) 把 NNEF 转换成 ONNX
+
+@@ b010
+用你工具链里的一个转换器，把 NNEF 的计算图和权重翻译成 ONNX。转换器干的活是机械的：映射算子种类和属性，保留形状和数据类型，并携带量化元数据。你不需要记住某个具体的可执行文件名——重点是落进 ONNX，因为 TVM 的导入器在这里非常健壮。
+
+@@ b011
+转换完成后，用查看器打开 ONNX 文件，或者把计算图节点打印出来。做三项合理性检查：第一个输入的形状、输出的形状，以及 conv/pool 的属性看起来是否正确（kernel、stride、padding）。
+
+@@ b012
+3) 建立黄金参考
+
+@@ b013
+在让 Vulkan 参与之前，先在 CPU 上生成期望输出。用 ONNX Runtime 做这件事简短又轻松。把它和你的编译路径放在一起；之后在设备上你还会再用到它。
+
+@@ b015
+4) 用 TVM 把 ONNX 编译到 Vulkan
+
+@@ b016
+在 TVM 里，你把 ONNX 模型导入 Relay，以 `target="vulkan"` 构建，拿回来的是一个模块，外加一个知道如何执行它的小运行时包装。完整示例在 [TVM 那一章](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/13_apache_tvm.html)里；这里是锚定思路的最简形态：
+
+@@ b018
+到这里，你就可以把 `out` 和 `ref` 做比较，算一个简单的误差指标。如果你的模型是量化过的，差异会小但有界；否则两者应该非常接近。
+
+@@ b019
+要部署，就导出一个共享库，并在设备上用同样的方式加载它：
+
+@@ b021
+在设备上，你要针对自己的 ABI 链接 TVM 的运行时，加载 `model_vulkan.so`，设置输入，运行，然后取回输出。这套调用节奏在 TVM 页面的最小 C++ 示意里有展示。
+
+@@ b022
+5) 在设备上重复检查
+
+@@ b023
+在你的开发板上运行编译好的模块，喂同样的固定输入，并对照保存下来的 `ref` 计算同一个误差指标。布局搞混、dtype 提升、或各次构建之间不同的精度决策，都是在这一步被抓出来的。只有这一步通过了，你才应该去动任何和性能有关的东西。
+
+@@ b024
+如果你更喜欢 IREE
+
+@@ b025
+IREE 路线在概念上看起来类似：把 NNEF 转换成 StableHLO，用 Vulkan 后端编译，部署 `.vmfb` 编译产物，然后通过 IREE 的运行时调用函数。详细的开关参数和最小嵌入方式都在 [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html) 里。同一套黄金参考测试环境原封不动地照用即可。
+
+@@ b026
+你可能会遇到的故障排查
+
+@@ b027
+布局不匹配是“能跑但结果不对”的头号原因。尽早定下 NCHW 还是 NHWC，并在预处理、模型和后处理之间保持一致。如果 TVM 导入失败，试着简化 ONNX 计算图（删掉训练用的算子、折叠常量），并确保所有输入形状都已指定。如果数值出现漂移，就逐层二分，找到第一个不一致的张量去修它，而不是去修最后一层的输出。
+
+@@ b028
+“完成”是什么样子
+
+@@ b029
+你能在嵌入式设备上运行编译产物，输出在约定的容差内与你的 CPU 参考一致，而且能在散热不崩的情况下测得稳态延迟。从这里出发，你可以迭代精度（fp16/INT8），需要的话用 TVM 做自动调优，等正确性已经变成一件“无聊”（稳定无虞）的事之后——而且只有在那之后——再用 Vulkan 去优化边界上的数据搬运。
+
+@@ b030
+[上一页：嵌入式设备上的机器学习编译器](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/07_ml_compiler.html) \| [下一页：总结：高性能机器学习的未来](https://docs.vulkan.org/tutorial/latest/ML_Inference/Embedded_Applications/09_conclusion.html)

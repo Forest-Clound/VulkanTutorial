@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Compute Architecture and Execution Model: Introduction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Compute Architecture and Execution Model: Introduction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_overview">Overview</a><ul><li data-level="2"><a href="#_the_language_of_silicon">The Language of Silicon</a></li></ul></li><li data-level="1"><a href="#_hardware_mapping">Hardware Mapping</a><ul><li data-level="2"><a href="#_invocations_and_simd">Invocations and SIMD</a></li></ul></li><li data-level="1"><a href="#_performance_metrics">Performance Metrics</a></li><li data-level="1"><a href="#_whats_next">What’s Next?</a></li></ul></div></aside><div class="sect1">
+<h2 id="_overview"><a class="anchor" href="#_overview"></a>Overview</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To write efficient compute kernels, you must look beyond the abstract execution model of "workgroups" and "invocations" and understand how these concepts map to the physical hardware. While Vulkan provides a cross-vendor API, the silicon beneath it from AMD, NVIDIA, and Intel has specific ways of handling your data. The same is true of the <strong>mobile</strong> GPUs from Arm (Mali/Immortalis), Qualcomm (Adreno), and Imagination (PowerVR) that make up the largest installed base of Vulkan devices — their tile-based designs map these same concepts onto very different silicon, which we cover in detail in <a href="../12_Mobile_and_Embedded_Compute/01_introduction.html" class="xref page">Mobile and Embedded Compute</a>.</p>
+</div>
+<div class="paragraph">
+<p>In this chapter, we will bridge the gap between your shader code and the silicon. We’ll explore how the 3D grid system you define in <code>vkCmdDispatch</code> is sliced, diced, and distributed across the GPU’s <strong>Compute Units (CU)</strong> or <strong>Streaming Multiprocessors (SM)</strong>.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_language_of_silicon"><a class="anchor" href="#_the_language_of_silicon"></a>The Language of Silicon</h3>
+<div class="paragraph">
+<p>Before we dive in, let’s align our vocabulary. Different vendors use different names for the same concepts:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Workgroups</strong> (Vulkan/OpenCL) are often mapped to <strong>Thread Blocks</strong> (CUDA).</p>
+</li>
+<li>
+<p><strong>Invocations</strong> (Vulkan) are simply <strong>Threads</strong>.</p>
+</li>
+<li>
+<p><strong>Subgroups</strong> (Vulkan) are called <strong>Wavefronts</strong> (AMD) or <strong>Warps</strong> (NVIDIA). On mobile, Arm calls the equivalent a <strong>warp</strong> as well, while the practical size varies widely (4–128) and must be queried at runtime.</p>
+</li>
+<li>
+<p><strong>Compute Units</strong> (AMD) are equivalent to <strong>Streaming Multiprocessors</strong> (NVIDIA), and to <strong>shader cores</strong> on Arm Mali or Qualcomm Adreno.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Understanding these mappings allows you to read hardware-specific documentation and performance guides regardless of which GPU you are targeting — desktop <strong>or</strong> mobile.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_hardware_mapping"><a class="anchor" href="#_hardware_mapping"></a>Hardware Mapping</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you dispatch a workload, the GPU’s hardware command processor breaks the global grid into individual workgroups. These workgroups are the fundamental unit of scheduling.</p>
+</div>
+<div class="paragraph">
+<p>A critical rule of the GPU execution model is <strong>workgroup atomicity</strong>: once a workgroup is assigned to a physical compute unit, all its invocations will stay on that unit until the workgroup completes. They cannot be split across multiple units. This locality is what enables <strong>Shared Memory (LDS - Local Data Store)</strong>—since all threads in a workgroup are physically on the same hardware block, they can share a dedicated, ultra-fast cache.</p>
+</div>
+<div class="sect2">
+<h3 id="_invocations_and_simd"><a class="anchor" href="#_invocations_and_simd"></a>Invocations and SIMD</h3>
+<div class="paragraph">
+<p>While workgroups are the scheduling unit, the <strong>invocation</strong> is the smallest unit of execution. However, GPUs are <strong>SIMD (Single Instruction, Multiple Data)</strong> machines. They don’t execute invocations one by one; instead, they group them into small bundles (Subgroups).</p>
+</div>
+<div class="paragraph">
+<p>In these bundles, every invocation executes the exact same instruction at the same time, but on different data. This is incredibly efficient for math, but it introduces a major pitfall: <strong>Branch Divergence</strong>. If your code contains an <code>if</code> statement where some threads go left and others go right, the hardware must execute <strong>both</strong> paths, masking out the inactive threads for each.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_metrics"><a class="anchor" href="#_performance_metrics"></a>Performance Metrics</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Throughout this section, we will focus on two key metrics that determine how well you’re utilizing the hardware:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Occupancy</strong>: This is the "concurrency" metric. It represents how many active workgroups are residing on a compute unit compared to its theoretical maximum. High occupancy helps <strong>hide latency</strong>—if one bundle is waiting for a memory fetch from slow VRAM, the scheduler can instantly switch to another bundle that’s ready to do math.</p>
+</li>
+<li>
+<p><strong>Bandwidth Efficiency</strong>: This is the "throughput" metric. Modern GPUs have massive memory bandwidth, but it’s easily wasted by poor data alignment. We’ll see how Vulkan 1.4’s <strong>Scalar Layouts</strong> allow us to pack data tightly, ensuring that the shader actually uses every byte fetched from VRAM.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_whats_next"><a class="anchor" href="#_whats_next"></a>What’s Next?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ll start by diving into the 3D grid system and seeing exactly how it maps to physical hardware. From there, we’ll learn how to calculate theoretical occupancy and use engine tools to monitor real-world utilization. Finally, we’ll master the scalar block layouts to maximize your data throughput.</p>
+</div>
+<div class="paragraph">
+<p><a href="../introduction.html" class="xref page">Previous: Introduction</a> | <a href="02_workgroups_and_invocations.html" class="xref page">Next: Workgroups and Invocations</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

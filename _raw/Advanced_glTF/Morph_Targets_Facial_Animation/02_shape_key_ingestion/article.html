@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shape Key Ingestion: Parsing Morph Targets from glTF :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Shape Key Ingestion: Parsing Morph Targets from glTF</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_sparse_accessor_problem">The Sparse Accessor Problem</a></li><li data-level="1"><a href="#_reading_morph_target_names">Reading Morph Target Names</a></li><li data-level="1"><a href="#_loading_all_morph_targets_for_a_mesh">Loading All Morph Targets for a Mesh</a></li><li data-level="1"><a href="#_uploading_to_the_gpu">Uploading to the GPU</a></li><li data-level="1"><a href="#_the_weight_animation_channel">The Weight Animation Channel</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_sparse_accessor_problem"><a class="anchor" href="#_the_sparse_accessor_problem"></a>The Sparse Accessor Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you export a character from Blender with 60 morph targets and open the resulting glTF file, you might notice that the displacement arrays are far smaller than you expected. A face mesh with 50,000 vertices and a "smile" morph target might produce a displacement buffer with only 800 entries, not 50,000. This is because glTF supports <strong>sparse accessors</strong>: a way of storing only the entries in an array that differ from a default value (in this case, the zero vector, since vertices that don’t move in a given morph target have zero displacement).</p>
+</div>
+<div class="paragraph">
+<p>Understanding sparse accessors is essential because tinygltf does not automatically expand them for you—you receive the raw sparse data and are responsible for building the full dense array yourself. The sparse accessor structure in glTF has three components: a count (the number of elements in the conceptual array), an indices sub-accessor (a list of element indices that have non-default values), and a values sub-accessor (the corresponding non-default values, in the same order as the indices). To reconstruct the full array, you allocate a zero-initialized buffer of size <code>count</code>, then scatter the values into the positions indicated by the indices.</p>
+</div>
+<div class="paragraph">
+<p>Let’s look at this in practice. In tinygltf, after loading a model, each mesh primitive’s <code>targets</code> array contains one entry per morph target. Each entry is a map from attribute name (e.g., <code>"POSITION"</code>, <code>"NORMAL"</code>) to accessor index. We need to walk this structure carefully:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">MorphTargetData</span> {</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>              name;            <span class="hljs-comment">// From mesh's target names, if present</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec3&gt;   position_deltas; <span class="hljs-comment">// Size = vertex count; zero where unchanged</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec3&gt;   normal_deltas;   <span class="hljs-comment">// May be empty if no normal targets</span>
+    VkBuffer                 gpu_buffer     = VK_NULL_HANDLE;
+    VmaAllocation            gpu_allocation = VK_NULL_HANDLE;
+};
+
+<span class="hljs-comment">// Expand a potentially-sparse accessor into a dense vector of vec3.</span>
+<span class="hljs-comment">// Returns a vector of 'vertex_count' elements.</span>
+<span class="hljs-function"><span class="hljs-keyword">static</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec3&gt; <span class="hljs-title">expand_sparse_accessor</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> tinygltf::Model&amp;    model,
+    <span class="hljs-keyword">int</span>                       accessor_index,
+    <span class="hljs-keyword">uint32_t</span>                  vertex_count)</span>
+</span>{
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;glm::vec3&gt; <span class="hljs-title">result</span><span class="hljs-params">(vertex_count, glm::vec3(<span class="hljs-number">0.0f</span>))</span></span>;
+    <span class="hljs-keyword">if</span> (accessor_index &lt; <span class="hljs-number">0</span>) <span class="hljs-keyword">return</span> result;
+
+    <span class="hljs-keyword">const</span> tinygltf::Accessor&amp; accessor = model.accessors[accessor_index];
+
+    <span class="hljs-keyword">if</span> (!accessor.sparse.isSparse) {
+        <span class="hljs-comment">// Dense accessor: read all values directly</span>
+        <span class="hljs-keyword">const</span> tinygltf::BufferView&amp; view = model.bufferViews[accessor.bufferView];
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint8_t</span>* data = model.buffers[view.buffer].data.data()
+                            + view.byteOffset
+                            + accessor.byteOffset;
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> stride = accessor.ByteStride(view) &gt; <span class="hljs-number">0</span>
+                         ? accessor.ByteStride(view)
+                         : <span class="hljs-keyword">sizeof</span>(glm::vec3);
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(accessor.count); ++i) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">memcpy</span>(&amp;result[i], data + i * stride, <span class="hljs-keyword">sizeof</span>(glm::vec3));
+        }
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Sparse accessor: first read the index list, then scatter values</span>
+        <span class="hljs-keyword">const</span> tinygltf::AccessorSparse&amp; sparse = accessor.sparse;
+
+        <span class="hljs-comment">// Read the indices (which vertices are non-zero)</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; <span class="hljs-title">indices</span><span class="hljs-params">(sparse.count)</span></span>;
+        {
+            <span class="hljs-keyword">const</span> tinygltf::BufferView&amp; idx_view =
+                model.bufferViews[sparse.indices.bufferView];
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint8_t</span>* idx_data = model.buffers[idx_view.buffer].data.data()
+                                    + idx_view.byteOffset
+                                    + sparse.indices.byteOffset;
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; sparse.count; ++i) {
+                <span class="hljs-comment">// glTF sparse indices can be UNSIGNED_BYTE, UNSIGNED_SHORT, or UNSIGNED_INT</span>
+                <span class="hljs-keyword">switch</span> (sparse.indices.componentType) {
+                    <span class="hljs-keyword">case</span> TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+                        indices[i] = idx_data[i];
+                        <span class="hljs-keyword">break</span>;
+                    <span class="hljs-keyword">case</span> TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+                        indices[i] = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint16_t</span>*&gt;(idx_data)[i];
+                        <span class="hljs-keyword">break</span>;
+                    <span class="hljs-keyword">case</span> TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+                        indices[i] = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(idx_data)[i];
+                        <span class="hljs-keyword">break</span>;
+                }
+            }
+        }
+
+        <span class="hljs-comment">// Read the displacement values and scatter into result</span>
+        {
+            <span class="hljs-keyword">const</span> tinygltf::BufferView&amp; val_view =
+                model.bufferViews[sparse.values.bufferView];
+            <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint8_t</span>* val_data = model.buffers[val_view.buffer].data.data()
+                                    + val_view.byteOffset
+                                    + sparse.values.byteOffset;
+
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; sparse.count; ++i) {
+                <span class="hljs-keyword">uint32_t</span> vertex_idx = indices[i];
+                <span class="hljs-keyword">if</span> (vertex_idx &lt; vertex_count) {
+                    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">memcpy</span>(&amp;result[vertex_idx],
+                                val_data + i * <span class="hljs-keyword">sizeof</span>(glm::vec3),
+                                <span class="hljs-keyword">sizeof</span>(glm::vec3));
+                }
+            }
+        }
+    }
+
+    <span class="hljs-keyword">return</span> result;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The switch statement on the index component type is important—do not assume all glTF exporters use the same index width. Blender typically uses <code>UNSIGNED_SHORT</code> for meshes with fewer than 65,536 vertices, but other exporters may use <code>UNSIGNED_INT</code> by default.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_reading_morph_target_names"><a class="anchor" href="#_reading_morph_target_names"></a>Reading Morph Target Names</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>glTF allows—but does not require—morph target names to be stored in the mesh’s <code>extras</code> field as a JSON array. Blender exports them this way, under the key <code>"targetNames"</code>. These names are important: they are the strings you will use to map animation channels (which reference morph targets by index) to human-readable names for debugging, and to connect lip sync events to the correct morph target.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; <span class="hljs-title">read_morph_target_names</span><span class="hljs-params">(<span class="hljs-keyword">const</span> tinygltf::Mesh&amp; mesh)</span>
+</span>{
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt; names;
+    <span class="hljs-keyword">if</span> (!mesh.extras.Has(<span class="hljs-string">"targetNames"</span>)) <span class="hljs-keyword">return</span> names;
+
+    <span class="hljs-keyword">const</span> tinygltf::Value&amp; target_names = mesh.extras.Get(<span class="hljs-string">"targetNames"</span>);
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(target_names.ArrayLen()); ++i) {
+        names.push_back(target_names.Get(i).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;());
+    }
+    <span class="hljs-keyword">return</span> names;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_loading_all_morph_targets_for_a_mesh"><a class="anchor" href="#_loading_all_morph_targets_for_a_mesh"></a>Loading All Morph Targets for a Mesh</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With the sparse accessor expansion and name reading in place, we can write the top-level function that loads all morph targets for a mesh primitive:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;MorphTargetData&gt; <span class="hljs-title">load_morph_targets</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> tinygltf::Model&amp;     model,
+    <span class="hljs-keyword">const</span> tinygltf::Primitive&amp; primitive,
+    <span class="hljs-keyword">const</span> tinygltf::Mesh&amp;      mesh,
+    <span class="hljs-keyword">uint32_t</span>                   vertex_count)</span>
+</span>{
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;MorphTargetData&gt; targets;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;     names = read_morph_target_names(mesh);
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> t = <span class="hljs-number">0</span>; t &lt; primitive.targets.size(); ++t) {
+        MorphTargetData data;
+        data.name = (t &lt; names.size()) ? names[t] : (<span class="hljs-string">"target_"</span> + <span class="hljs-built_in">std</span>::to_string(t));
+
+        <span class="hljs-comment">// Position displacements are required; normals are optional</span>
+        <span class="hljs-keyword">auto</span> pos_it = primitive.targets[t].find(<span class="hljs-string">"POSITION"</span>);
+        <span class="hljs-keyword">if</span> (pos_it != primitive.targets[t].end()) {
+            data.position_deltas = expand_sparse_accessor(
+                model, pos_it-&gt;second, vertex_count);
+        } <span class="hljs-keyword">else</span> {
+            data.position_deltas.assign(vertex_count, glm::vec3(<span class="hljs-number">0.0f</span>));
+        }
+
+        <span class="hljs-keyword">auto</span> nrm_it = primitive.targets[t].find(<span class="hljs-string">"NORMAL"</span>);
+        <span class="hljs-keyword">if</span> (nrm_it != primitive.targets[t].end()) {
+            data.normal_deltas = expand_sparse_accessor(
+                model, nrm_it-&gt;second, vertex_count);
+        }
+
+        targets.push_back(<span class="hljs-built_in">std</span>::move(data));
+    }
+
+    <span class="hljs-keyword">return</span> targets;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_uploading_to_the_gpu"><a class="anchor" href="#_uploading_to_the_gpu"></a>Uploading to the GPU</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once we have the morph target data on the CPU, we upload each target’s displacement array to a dedicated GPU buffer. Because we plan to use bindless access, we do not need to pack all targets into a single buffer—each target gets its own <code>VkBuffer</code>, and we store the buffer address (or descriptor index) for later shader use.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">upload_morph_target_to_gpu</span><span class="hljs-params">(
+    VmaAllocator    allocator,
+    VkDevice        device,
+    VkCommandBuffer cmd,
+    MorphTargetData&amp; target)</span>
+</span>{
+    VkDeviceSize buffer_size =
+        target.position_deltas.size() * <span class="hljs-keyword">sizeof</span>(glm::vec3);
+
+    <span class="hljs-comment">// Create a host-visible staging buffer</span>
+    VkBuffer      staging_buf;
+    VmaAllocation staging_alloc;
+    create_buffer(allocator,
+                  buffer_size,
+                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                  VMA_MEMORY_USAGE_CPU_TO_GPU,
+                  staging_buf, staging_alloc);
+
+    <span class="hljs-keyword">void</span>* mapped;
+    vmaMapMemory(allocator, staging_alloc, &amp;mapped);
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">memcpy</span>(mapped, target.position_deltas.data(), buffer_size);
+    vmaUnmapMemory(allocator, staging_alloc);
+
+    <span class="hljs-comment">// Create the device-local GPU buffer</span>
+    create_buffer(allocator,
+                  buffer_size,
+                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                  VK_BUFFER_USAGE_TRANSFER_DST_BIT   |
+                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                  VMA_MEMORY_USAGE_GPU_ONLY,
+                  target.gpu_buffer, target.gpu_allocation);
+
+    <span class="hljs-comment">// Copy staging → GPU</span>
+    VkBufferCopy region { <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, buffer_size };
+    vkCmdCopyBuffer(cmd, staging_buf, target.gpu_buffer, <span class="hljs-number">1</span>, &amp;region);
+
+    <span class="hljs-comment">// (Staging buffer cleanup deferred until after command submission)</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT</code> flag is what allows us to use this buffer’s GPU address in the bindless approach we will build in the next section. With this flag set, we can call <code>vkGetBufferDeviceAddress</code> to retrieve a 64-bit GPU pointer that the compute shader can dereference directly, without needing a descriptor.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_weight_animation_channel"><a class="anchor" href="#_the_weight_animation_channel"></a>The Weight Animation Channel</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Morph target weights are driven by a glTF animation channel targeting the <code>WEIGHTS</code> path on a mesh node. Parsing and interpolating this channel uses the same accessor and sampler infrastructure we built for the joint rotation channels in Chapter 3—the only difference is that instead of writing a quaternion to a joint’s local rotation, we write a scalar float to a morph target weight array.</p>
+</div>
+<div class="paragraph">
+<p>A common pattern is to maintain a per-mesh <code>std::vector&lt;float&gt;</code> of morph weights, one per target, that the animation system updates each frame. This array is then uploaded to the GPU as a small uniform or push constant before each skinning dispatch:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">MorphWeightBlock</span> {</span>
+    <span class="hljs-keyword">float</span>    weights[<span class="hljs-number">24</span>];     <span class="hljs-comment">// Up to 24 active morph targets</span>
+    <span class="hljs-keyword">uint32_t</span> activeCount;     <span class="hljs-comment">// How many entries in weights[] are valid</span>
+    <span class="hljs-keyword">uint32_t</span> applySkinning;   <span class="hljs-comment">// 1 = also apply skeletal skinning, 0 = morph only</span>
+    <span class="hljs-keyword">uint32_t</span> pad[<span class="hljs-number">2</span>];          <span class="hljs-comment">// Align to 16 bytes</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Having the weights in a simple flat array makes the compute shader straightforward: for each vertex, iterate over <code>active_count</code> morph targets, read the weight and the displacement, add the weighted displacement to the base position. We will write this shader code in the next section.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_bindless_morph_buffers.html" class="xref page">Next: Bindless Morph Buffers</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Staging Synchronization: Coordinating Graphics and Transfer :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Staging Synchronization: Coordinating Graphics and Transfer</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_handshake">The Handshake</a></li><li data-level="1"><a href="#_coordinating_the_handshake">Coordinating the Handshake</a></li><li data-level="1"><a href="#_handling_resource_lifetimes">Handling Resource Lifetimes</a></li><li data-level="1"><a href="#_coordinating_in_simple_engine">Coordinating in Simple Engine</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_handshake"><a class="anchor" href="#_the_handshake"></a>The Handshake</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once your background transfer queue has finished copying a new asset to GPU-optimal memory, you need a way to tell the graphics queue that the data is ready to be sampled. This is where the <strong>Timeline Semaphore</strong> and <strong>Queue Family Ownership Transfer</strong> come together.</p>
+</div>
+<div class="paragraph">
+<p>The coordination follows a simple three-step process:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Transfer Release</strong>: The transfer queue performs its copy and then records a pipeline barrier to "release" ownership of the resource (as we learned in Chapter 3).</p>
+</li>
+<li>
+<p><strong>Semaphore Signal</strong>: The transfer queue signals a specific value on a timeline semaphore when its work is finished.</p>
+</li>
+<li>
+<p><strong>Graphics Acquire</strong>: The graphics queue waits for that same semaphore value and then records its own pipeline barrier to "acquire" ownership of the resource.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_coordinating_the_handshake"><a class="anchor" href="#_coordinating_the_handshake"></a>Coordinating the Handshake</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The beauty of the <strong>Wait-Before-Signal</strong> pattern we learned in Chapter 4 is that the graphics queue can be submitted <strong>before</strong> the transfer has even finished. As long as the graphics queue waits for the correct timeline value, the hardware will ensure the transfer completes first.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Graphics Queue Submission (Wait for Transfer)</span>
+<span class="hljs-keyword">auto</span> waitInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *transferTimeline,
+    .value = upload_complete_value,
+    .stageMask = vk::PipelineStageFlagBits2::eFragmentShader
+};
+
+<span class="hljs-keyword">auto</span> acquireBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eNone,
+    .srcAccessMask = vk::AccessFlagBits2::eNone,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .srcQueueFamilyIndex = transferQueueIndex,
+    .dstQueueFamilyIndex = graphicsQueueIndex,
+    .image = newTexture.image(),
+    .subresourceRange = subresourceRange
+};
+
+<span class="hljs-comment">// Record and submit the acquire barrier on the graphics queue</span>
+graphicsCommandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;acquireBarrier});
+
+<span class="hljs-keyword">auto</span> submit = vk::SubmitInfo2{
+    .waitSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreInfos = &amp;waitInfo,
+    <span class="hljs-comment">// ...</span>
+};
+
+graphicsQueue.submit2(submit);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_resource_lifetimes"><a class="anchor" href="#_handling_resource_lifetimes"></a>Handling Resource Lifetimes</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you stream assets in the background, you must also be careful with the lifetime of your <strong>Staging Buffer</strong>. You cannot reuse or destroy the staging buffer until the transfer queue has finished copying from it. This is another area where the timeline semaphore is invaluable. By tagging each staging allocation with its completion value, you can build a simple "garbage collector" that reclaims memory only when it’s safe to do so.</p>
+</div>
+<div class="paragraph">
+<p>By coordinating your staging synchronization with your timeline semaphores, you can build an engine that is both high-performance and extremely robust. In the next chapter, we’ll see how these same principles apply to the modern world of <strong>Dynamic Rendering</strong>, where traditional subpass dependencies have been replaced by these explicit synchronization patterns.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_coordinating_in_simple_engine"><a class="anchor" href="#_coordinating_in_simple_engine"></a>Coordinating in Simple Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, this coordination happens in the <code>Renderer::ProcessPendingMeshUploads</code> method. When the <code>LoadingThread</code> has finished a transfer, it adds the new mesh/texture to a thread-safe queue. The main renderer then checks this queue once per frame.</p>
+</div>
+<div class="paragraph">
+<p>For each new asset, the renderer:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Gets the Timeline Value</strong>: It retrieves the <code>uploadTimelineValue</code> that the loading thread signaled for this specific upload.</p>
+</li>
+<li>
+<p><strong>Records the Acquire Barrier</strong>: It records a <code>vk::ImageMemoryBarrier2</code> on the main graphics command buffer. Since we use <code>eConcurrent</code> for our images, this barrier primarily handles the layout transition from <code>eTransferDstOptimal</code> to <code>eShaderReadOnlyOptimal</code> and ensures the data is invalidated in the graphics caches.</p>
+</li>
+<li>
+<p><strong>Waits for Completion</strong>: It adds a <code>vk::SemaphoreSubmitInfo</code> to the main frame submission. This tells the <code>graphicsQueue</code> to wait until the <code>uploadTimeline</code> has reached the <code>uploadTimelineValue</code> before it can start executing the fragment shaders that sample the new texture.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This robust handshake ensures that <code>Simple Engine</code> never tries to draw a texture that is still being copied, even if the background thread is running on a different CPU core and submitting to a different GPU queue.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_non_blocking_uploads.html" class="xref page">Non-Blocking Data Uploads</a> | Next: <a href="../Dynamic_Rendering_Sync/01_introduction.html" class="xref page">Synchronization in Dynamic Rendering</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

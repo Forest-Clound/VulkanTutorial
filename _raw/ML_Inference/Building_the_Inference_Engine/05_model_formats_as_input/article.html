@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model Formats as Input :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Model Formats as Input</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_standard_formats">Why Standard Formats?</a></li><li data-level="1"><a href="#_onnx_the_comprehensive_format">ONNX: The Comprehensive Format</a></li><li data-level="1"><a href="#_tensorflow_lite_the_mobile_optimized_format">TensorFlow Lite: The Mobile-Optimized Format</a></li><li data-level="1"><a href="#_nnef_the_khronos_exchange_format_use_it_natively">NNEF: The Khronos Exchange Format (use it natively)</a></li><li data-level="1"><a href="#_onnx_vs_tflite_vs_nnef_when_to_use_which">ONNX vs TFLite vs NNEF: When to Use Which?</a></li><li data-level="1"><a href="#_from_format_to_graph">From Format to Graph</a></li><li data-level="1"><a href="#_the_complete_picture">The Complete Picture</a></li><li data-level="1"><a href="#_implementation_note">Implementation Note</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ve been manually constructing graphs—calling addTensor, addOperation, connecting everything by hand. This taught us what a graph is and how it works. But it’s not practical. Real models have hundreds of operations. We need to load them from files.</p>
+</div>
+<div class="paragraph">
+<p>The industry has solved this problem with standard model formats. Instead of inventing our own, we use what already exists: ONNX, TensorFlow Lite, and NNEF.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_standard_formats"><a class="anchor" href="#_why_standard_formats"></a>Why Standard Formats?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You can absolutely design a bespoke binary or JSON model description. The problem shows up the moment you try to load models from different training stacks: every framework would need its own exporter. PyTorch today, TensorFlow tomorrow, JAX next week. That is busywork with little payoff.</p>
+</div>
+<div class="paragraph">
+<p>The industry settled on common formats so we can build one loader and ingest models trained anywhere. PyTorch and TensorFlow export to ONNX or TFLite, and Khronos tooling can emit NNEF or convert into it. With a standard on disk, our job reduces to turning a well‑defined graph into our <code>ComputationGraph</code> and running it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_onnx_the_comprehensive_format"><a class="anchor" href="#_onnx_the_comprehensive_format"></a>ONNX: The Comprehensive Format</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>ONNX (Open Neural Network Exchange) is designed for interoperability. It supports hundreds of operators, multiple data types, and complex graph structures. If you’re building for desktop or server, ONNX is probably your choice.</p>
+</div>
+<div class="paragraph">
+<p>ONNX uses Protocol Buffers for serialization—a binary format defined by a schema. The schema defines message types for models, graphs, nodes, tensors, and attributes. When you parse an ONNX file, you deserialize these protobuf messages.</p>
+</div>
+<div class="paragraph">
+<p>Inside an ONNX file you will find a model header with version and producer information, a graph that lists operations and the tensors connecting them, a set of initializers that hold trained parameters as constant tensors, and value information carrying shapes and data types that help validate and optimize the graph. All of it is serialized as Protocol Buffer messages.</p>
+</div>
+<div class="paragraph">
+<p>To read an ONNX file, you use the ONNX C++ library:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;onnx/onnx_pb.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;fstream&gt;</span></span>
+
+<span class="hljs-function">onnx::ModelProto <span class="hljs-title">loadONNX</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; path)</span> </span>{
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::ifstream <span class="hljs-title">input</span><span class="hljs-params">(path, <span class="hljs-built_in">std</span>::ios::binary)</span></span>;
+    onnx::ModelProto model;
+    model.ParseFromIstream(&amp;input);
+    <span class="hljs-keyword">return</span> model;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>That gives you the parsed protobuf. Now you extract what you need:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; graph = model.graph();
+
+<span class="hljs-comment">// Iterate operations</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; node : graph.node()) {
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> opType = node.op_type();  <span class="hljs-comment">// "Conv", "Relu", "Gemm", etc.</span>
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; inputName : node.input()) {
+        <span class="hljs-comment">// Connect to input tensor</span>
+    }
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; outputName : node.output()) {
+        <span class="hljs-comment">// Connect to output tensor</span>
+    }
+
+    <span class="hljs-comment">// Extract attributes (kernel_shape, strides, etc.)</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; attr : node.attribute()) {
+        <span class="hljs-comment">// Store in operation</span>
+    }
+}
+
+<span class="hljs-comment">// Extract weights</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; initializer : graph.initializer()) {
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> name = initializer.name();
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">int64_t</span>&gt; <span class="hljs-title">shape</span><span class="hljs-params">(initializer.dims().begin(), initializer.dims().end())</span></span>;
+
+    <span class="hljs-comment">// Get float data</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span>* data = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span>*&gt;(initializer.raw_data().data());
+    <span class="hljs-keyword">size_t</span> count = initializer.raw_data().size() / <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>);
+
+    <span class="hljs-comment">// Create tensor with this data</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The key insight: ONNX gives you the same information we were creating manually—operation types, tensor shapes, connections, learned weights. We just extract it and build our ComputationGraph.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tensorflow_lite_the_mobile_optimized_format"><a class="anchor" href="#_tensorflow_lite_the_mobile_optimized_format"></a>TensorFlow Lite: The Mobile-Optimized Format</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>TFLite is designed for mobile and embedded devices. It uses FlatBuffers for serialization—a format optimized for zero-copy access and minimal parsing overhead. You can read parts of the model without deserializing everything.</p>
+</div>
+<div class="paragraph">
+<p>The structure is similar in spirit to ONNX but optimized for small devices. There is a model object that may contain multiple subgraphs. Operators correspond to nodes but use TFLite’s builtin enumeration. Tensors are explicit for both temporaries and parameters, and the raw bytes for weights live in separate buffers referenced by the tensor metadata. Because it uses FlatBuffers, you can access fields directly from memory without a full deserialize step.</p>
+</div>
+<div class="paragraph">
+<p>Reading TFLite requires the TFLite schema:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">"tensorflow/lite/schema/schema_generated.h"</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;fstream&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-keyword">const</span> tflite::Model* <span class="hljs-title">loadTFLite</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; path)</span> </span>{
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::ifstream <span class="hljs-title">input</span><span class="hljs-params">(path, <span class="hljs-built_in">std</span>::ios::binary | <span class="hljs-built_in">std</span>::ios::ate)</span></span>;
+    <span class="hljs-keyword">size_t</span> size = input.tellg();
+    input.seekg(<span class="hljs-number">0</span>);
+
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">char</span>&gt; <span class="hljs-title">buffer</span><span class="hljs-params">(size)</span></span>;
+    input.read(buffer.data(), size);
+
+    <span class="hljs-keyword">return</span> tflite::GetModel(buffer.data());
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>FlatBuffers gives you direct pointers into the memory-mapped file—no deserialization needed:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-keyword">const</span> tflite::Model* model = loadTFLite(<span class="hljs-string">"model.tflite"</span>);
+<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* subgraph = model-&gt;subgraphs()-&gt;Get(<span class="hljs-number">0</span>);  <span class="hljs-comment">// Primary graph</span>
+
+<span class="hljs-comment">// Iterate operators</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; subgraph-&gt;operators()-&gt;size(); ++i) {
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* op = subgraph-&gt;operators()-&gt;Get(i);
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* opcode = model-&gt;operator_codes()-&gt;Get(op-&gt;opcode_index());
+
+    <span class="hljs-comment">// Get operator type</span>
+    <span class="hljs-keyword">auto</span> builtin = opcode-&gt;builtin_code();  <span class="hljs-comment">// ADD, CONV_2D, etc.</span>
+
+    <span class="hljs-comment">// Get inputs/outputs (indices into tensor array)</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int32_t</span> inputIdx : *op-&gt;inputs()) {
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* tensor = subgraph-&gt;tensors()-&gt;Get(inputIdx);
+        <span class="hljs-comment">// Process input tensor</span>
+    }
+}
+
+<span class="hljs-comment">// Extract weights</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; subgraph-&gt;tensors()-&gt;size(); ++i) {
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* tensor = subgraph-&gt;tensors()-&gt;Get(i);
+
+    <span class="hljs-keyword">if</span> (tensor-&gt;buffer() &gt; <span class="hljs-number">0</span>) {  <span class="hljs-comment">// Has data (not an intermediate)</span>
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* buffer = model-&gt;buffers()-&gt;Get(tensor-&gt;buffer());
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>* data = buffer-&gt;data();  <span class="hljs-comment">// Raw bytes</span>
+
+        <span class="hljs-comment">// Create tensor with this data</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The zero-copy nature means you’re reading directly from the file. Fast and memory-efficient.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_nnef_the_khronos_exchange_format_use_it_natively"><a class="anchor" href="#_nnef_the_khronos_exchange_format_use_it_natively"></a>NNEF: The Khronos Exchange Format (use it natively)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>NNEF (Neural Network Exchange Format) is a Khronos standard that stores a trained model as a readable text graph alongside separate binary files for tensor data. It was designed as an interchange format between tools, compilers, and runtimes. If you value precise, inspectable models and a clean hand‑off into your own IR, NNEF is a good fit.</p>
+</div>
+<div class="paragraph">
+<p>An NNEF package is usually a directory. The <code>graph.nnef</code> file captures operators, tensors, shapes, data types, and attributes in text; the parameters referenced in the graph live in one or more companion binary files. In this tutorial, if your starting point is ONNX and you prefer to standardize on NNEF, treat the ONNX→NNEF step as acquisition. For execution, load NNEF directly with the official Khronos C++ parser from NNEF‑Tools rather than converting back to ONNX.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Abbreviated sketch: ingest NNEF with the official Khronos C++ API,</span>
+<span class="hljs-comment">// then adapt to our ComputationGraph. See NNEF‑Tools cpp_api.md for exact APIs.</span>
+<span class="hljs-comment">// Repo: https://github.com/KhronosGroup/NNEF-Tools/tree/main/nnef-pyproject#nnef-parser---repository</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;nnef.h&gt;          // Provided by NNEF‑Tools</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;filesystem&gt;</span></span>
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">loadNNEFIntoEngine</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; modelDir)</span> </span>{
+    <span class="hljs-comment">// 1) Parse the text graph + associated weight binaries using the official API</span>
+    <span class="hljs-comment">//    (Open the directory and let the parser resolve referenced tensor files.)</span>
+    <span class="hljs-comment">//    Pseudocode:</span>
+    <span class="hljs-comment">//    nnef::Graph graph = nnef::parseDirectory(modelDir);</span>
+
+    <span class="hljs-comment">// 2) Create tensors in our engine (I/O + constants)</span>
+    <span class="hljs-comment">//    Iterate the NNEF graph’s tensors; for constants, map the external binary</span>
+    <span class="hljs-comment">//    and upload into device buffers.</span>
+
+    <span class="hljs-comment">// 3) Create operations and wire their inputs/outputs</span>
+    <span class="hljs-comment">//    For each NNEF node, map op type + attributes to our Operation.</span>
+
+    <span class="hljs-comment">// Handle common shims: NCHW↔NHWC layout, dtype normalization, default strides/padding.</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>A few habits make this path smooth. Keep parsing and execution separated so a thin NNEF→IR adapter can feed the same Vulkan code you already use for ONNX and TFLite. When an operator is not supported, fail loudly with a useful message that includes the op name, expected ranks and data types, and what to implement next. And print a compact import summary—inputs and outputs, total parameters, and a quick operator histogram—so students can validate that they loaded the model they think they did.</p>
+</div>
+<div class="paragraph">
+<p>Once imported, execution is identical to ONNX/TFLite: plan buffers, bind descriptors, and dispatch Vulkan compute. For a concise overview of NNEF’s goals and links to the official spec/tools, see <a href="06_nnef_introduction.html" class="xref page">NNEF Introduction</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_onnx_vs_tflite_vs_nnef_when_to_use_which"><a class="anchor" href="#_onnx_vs_tflite_vs_nnef_when_to_use_which"></a>ONNX vs TFLite vs NNEF: When to Use Which?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you are building a desktop or server application and want broad interoperability, ONNX is a pragmatic choice with a mature ecosystem, even if it means parsing a full protobuf upfront. When you target phones or small embedded systems, TFLite’s FlatBuffers and ecosystem around delegates and quantization make it a natural fit. When you want a textual, inspectable exchange format with precise operator intent and a simple bridge into your own IR, use NNEF and load it natively. In this tutorial we keep ONNX as the convenient drop‑in for desktop scenarios and we treat NNEF as a first‑class path through the official parser. All three end up in the same place: a <code>ComputationGraph</code> ready to execute.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_from_format_to_graph"><a class="anchor" href="#_from_format_to_graph"></a>From Format to Graph</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>No matter which format you read, the translation into our IR follows the same arc. First, open the container—deserialize protobuf for ONNX or map the FlatBuffer for TFLite—and start walking the graph. As you encounter tensors, create their counterparts in the engine. As you visit nodes, create operations with their attributes and wire them to the right inputs and outputs. When you see constants, capture their data so it can be uploaded to GPU memory. Finally, record which tensors are the official inputs and outputs of the model. When you are done, you hold a <code>ComputationGraph</code> equivalent to the one we built by hand, except it came from a trained file rather than from our own calls to <code>addTensor</code> and <code>addOperation</code>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_complete_picture"><a class="anchor" href="#_the_complete_picture"></a>The Complete Picture</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>From training to results, the path is straightforward. A framework such as PyTorch or TensorFlow defines and trains a model, then exports it to a standard format. Our engine loads that file, builds a <code>ComputationGraph</code>, allocates the necessary GPU buffers, and uploads the learned parameters. At inference time we copy inputs to the device, dispatch operations in dependency order, and read the predictions back. The file format is simply the bridge between the world that trained the network and the runtime that executes it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation_note"><a class="anchor" href="#_implementation_note"></a>Implementation Note</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A production‑quality parser handles many operators, data types, and awkward corner cases, which quickly grows beyond what belongs in an introductory tutorial. The working code that powers this chapter lives in <a href="../../_attachments/ml_inference/">ml_inference</a>. It covers the core operators used here—Dense, Conv2D, ReLU, MaxPool—and the same pattern scales to the rest: read the node, fetch its parameters, wire the tensors. We encourage you to learn the concepts behind this tutorial independently of the code, an example implementation showing all of these concepts is attached to this chapter for when you’re ready to see an example implementation.</p>
+</div>
+<div class="paragraph">
+<p>Next chapter: NNEF Introduction.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_model_representation.html" class="xref page">Previous: Model Representation</a> | <a href="06_nnef_introduction.html" class="xref page">Next: NNEF Introduction</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

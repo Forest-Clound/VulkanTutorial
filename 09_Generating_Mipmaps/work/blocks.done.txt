@@ -1,0 +1,84 @@
+b001 h1       L10    | Generating Mipmaps
+b002 h2       L12    | Introduction
+b003 p        L14    | Our program can now load and render 3D models. In this chapter, we will add one more feature, mipmap generation. Mipmaps are widely used in games and rendering software, and Vulkan gives us complete control over how they are created.
+b004 p        L16    | Mipmaps are precalculated, downscaled versions of an image. Each new image is half the width and height of the previous one. Mipmaps are used as a form of *Level of Detail* or *LOD*. Objects that are far away from the camera will sample their textures from the smaller mip images. Using smaller images increases the rendering speed and avoids artifacts such as [Moiré patterns](https://en.wikipedia.org/wiki/Moir%C3%A9_pattern). An example of what mipmaps look like:
+b005 figure   L18    | mipmaps example
+b006 h2       L20    | Image creation
+b007 p        L22    | In Vulkan, each of the mip images is stored in different *mip levels* of a `vk::Image`. Mip level 0 is the original image, and the mip levels after level 0 are commonly referred to as the *mip chain.*
+b008 p        L24    | The number of mip levels is specified when the `vk::Image` is created. Up until now, we have always set this value to one. We need to calculate the number of mip levels from the dimensions of the image. First, add a class member to store this number:
+b009 code cpp      L27    (4 lines, kept as is)
+b010 p        L33    | The value for `mipLevels` can be found once we’ve loaded the texture in `createTextureImage`:
+b011 code cpp      L36    (4 lines, kept as is)
+b012 p        L42    | This calculates the number of levels in the mip chain. The `max` function selects the largest dimension. The `log2` function calculates how many times that dimension can be divided by 2. The `floor` function handles cases where the largest dimension is not a power of 2. `1` is added so that the original image has a mip level.
+b013 p        L44    | To use this value, we need to change the `createImage`, `createImageView`, and `transitionImageLayout` functions to allow us to specify the number of mip levels. Add a `mipLevels` parameter to the functions:
+b014 code cpp      L47    (15 lines, kept as is)
+b015 code cpp      L65    (9 lines, kept as is)
+b016 code cpp      L77    (10 lines, kept as is)
+b017 p        L89    | Update all calls to these functions to use the right values:
+b018 code cpp      L92    (16 lines, kept as is)
+b019 code cpp      L111   (5 lines, kept as is)
+b020 p        L118   | In the previous chapter, `createTextureImage` called `beginSingleTimeCommands` and `endSingleTimeCommands` three separate times: once around the layout transition, once around the buffer-to-image copy, and once around the final transition to shader-read layout. Generating mipmaps adds a blit and two more layout transitions for every mip level, and opening a new command buffer for each of those would be wasteful. So instead, `createTextureImage` will call `beginSingleTimeCommands` once at the start, record the transition, the copy, and all of `generateMipmaps` into that same command buffer, and only call `endSingleTimeCommands` once, at the very end. `beginSingleTimeCommands` and `endSingleTimeCommands` themselves haven’t changed - we’re just calling them less often:
+b021 code cpp      L121   (2 lines, kept as is)
+b022 h2       L125   | Generating Mipmaps
+b023 p        L127   | Our texture image now has multiple mip levels, but the staging buffer can only be used to fill mip level 0. The other levels are still undefined. To fill these levels, we need to generate the data from the single level that we have. We will use the `vk::raii::CommandBuffer::blitImage` command. This command performs copying, scaling, and filtering operations. We will call this multiple times to *blit* data to each level of our texture image.
+b024 p        L129   | `vk::raii::CommandBuffer::blitImage` is considered a transfer operation, so we must inform Vulkan that we intend to use the texture image as both the source and destination of a transfer. Add `vk::ImageUsageFlagBits::eTransferSrc` to the texture image’s usage flags in `createTextureImage`:
+b025 code cpp      L132   (10 lines, kept as is)
+b026 p        L144   | Like other image operations, `vk::raii::CommandBuffer::blitImage` depends on the layout of the image it operates on. We could transition the entire image to `vk::ImageLayout::eGeneral`, but this will most likely be slow. For optimal performance, the source image should be in `vk::ImageLayout::eTransferSrcOptimal` and the destination image should be in `vk::ImageLayout::eTransferDstOptimal`. Vulkan allows us to transition each mip level of an image independently. Each blit will only deal with two mip levels at a time, so we can transition each level into the optimal layout between blits commands.
+b027 p        L146   | `transitionImageLayout` only performs layout transitions on the entire image, so we’ll need to write a few more pipeline barrier commands. Remove the existing transition to `vk::ImageLayout::eShaderReadOnlyOptimal` in `createTextureImage`:
+b028 code cpp      L149   (5 lines, kept as is)
+b029 p        L156   | This will leave each level of the texture image in `vk::ImageLayout::eTransferDstOptimal`. Each level will be transitioned to `vk::ImageLayout::eShaderReadOnlyOptimal` after the blit command reading from it is finished.
+b030 p        L158   | We’re now going to write the function that generates the mipmaps:
+b031 code cpp      L161   (15 lines, kept as is)
+b032 p        L178   | We’re going to make several transitions, so we’ll reuse this `vk::ImageMemoryBarrier`. The fields set above will remain the same for all barriers. `subresourceRange.miplevel`, `oldLayout`, `newLayout`, `srcAccessMask`, and `dstAccessMask` will be changed for each transition.
+b033 code cpp      L181   (6 lines, kept as is)
+b034 p        L189   | This loop will record each of the `vk::raii::CommandBuffer::blitImage` commands. Note that the loop variable starts at 1, not 0.
+b035 code cpp      L192   (7 lines, kept as is)
+b036 p        L201   | First, we transition level `i - 1` to `vk::ImageLayout::eTransferSrcOptimal`. This transition will wait for level `i - 1` to be filled, either from the previous blit command, or from `vk::raii::CommandBuffer::copyBufferToImage`. The current blit command will wait on this transition.
+b037 code cpp      L204   (4 lines, kept as is)
+b038 p        L210   | Next, we specify the regions that will be used in the blit operation. The source mip level is `i - 1` and the destination mip level is `i`. The two elements of the `srcOffsets` array determine the 3D region that data will be blitted from. `dstOffsets` determines the region that data will be blitted to. The X and Y dimensions of the `dstOffsets[1]` are divided by two since each mip level is half the size of the previous level. The Z dimension of `srcOffsets[1]` and `dstOffsets[1]` must be 1, since a 2D image has a depth of 1.
+b039 code cpp      L213   (1 lines, kept as is)
+b040 p        L216   | Now, we record the blit command. Note that `image` is used for both the `srcImage` and `dstImage` parameter. This is because we’re blitting between different levels of the same image. The source mip level was just transitioned to `vk::ImageLayout::eTransferSrcOptimal` and the destination level is still in `vk::ImageLayout::eTransferDstOptimal` from `createTextureImage`.
+b041 p        L218   | Beware if you are using a dedicated transfer queue (as suggested in [Vertex buffers](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/02_Staging_buffer.html)): `vk::raii::CommandBuffer::blitImage` must be submitted to a queue with graphics capability.
+b042 p        L220   | The last parameter allows us to specify a `vk::Filter` to use in the blit. We have the same filtering options here that we had when making the `vk::raii::Sampler`. We use the `vk::Filter::eLinear` to enable interpolation.
+b043 code cpp      L223   (6 lines, kept as is)
+b044 p        L231   | This barrier transitions mip level `i - 1` to `vk::ImageLayout::eShaderReadOnlyOptimal`. This transition waits on the current blit command to finish. All sampling operations will wait on this transition to finish.
+b045 code cpp      L234   (10 lines, kept as is)
+b046 p        L246   | At the end of the loop, we divide the current mip dimensions by two. We check each dimension before the division to ensure that dimension never becomes 0. This handles cases where the image is not square, since one of the mip dimensions would reach 1 before the other dimension. When this happens, that dimension should remain 1 for all remaining levels.
+b047 code cpp      L249   (8 lines, kept as is)
+b048 p        L259   | Finally, we insert one more pipeline barrier. This barrier transitions the last mip level from `vk::ImageLayout::eTransferDstOptimal` to `vk::ImageLayout::eShaderReadOnlyOptimal`. The loop didn’t handle this, since the last mip level is never blitted from.
+b049 p        L261   | Finally, add the call to `generateMipmaps` in `createTextureImage`, and end the single-time command buffer we opened at the start of this chapter now that every operation has been recorded into it:
+b050 code cpp      L264   (5 lines, kept as is)
+b051 p        L271   | Our texture image’s mipmaps are now filled.
+b052 h2       L273   | Linear filtering support
+b053 p        L275   | It is very convenient to use a built-in function like `vk::raii::CommandBuffer::blitImage` to generate all the mip levels, but unfortunately it is not guaranteed to be supported on all platforms. It requires the texture image format we use to support linear filtering, which can be checked with the `vk::raii::PhysicalDevice::getFormatProperties` function. We will add a check to the `generateMipmaps` function for this.
+b054 p        L277   | First, add a parameter that specifies the image format:
+b055 code cpp      L280   (15 lines, kept as is)
+b056 p        L297   | In the `generateMipmaps` function, use `vk::raii::PhysicalDevice::getFormatProperties` to request the properties of the texture image format:
+b057 code cpp      L300   (10 lines, kept as is)
+b058 p        L312   | The `vk::FormatProperties` struct has three fields named `linearTilingFeatures`, `optimalTilingFeatures` and `bufferFeatures` that each describe how the format can be used depending on the way it is used. We create a texture image with the optimal tiling format, so we need to check `optimalTilingFeatures`. Support for the linear filtering feature can be checked with the `vk::FormatFeatureFlagBits::eSampledImageFilterLinear`:
+b059 code cpp      L315   (4 lines, kept as is)
+b060 p        L321   | There are two alternatives in this case. You could implement a function that searches common texture image formats for one that *does* support linear blitting, or you could implement the mipmap generation in software with a library like [stb_image_resize](https://github.com/nothings/stb/blob/master/stb_image_resize.h). Each mip level can then be loaded into the image in the same way that you loaded the original image.
+b061 p        L323   | It should be noted that it is uncommon in practice to generate the mipmap levels at runtime anyway. Usually they are pre-generated and stored in the texture file alongside the base level to improve loading speed. Implementing resizing in software and loading multiple levels from a file is left as an exercise to the reader.
+b062 h2       L325   | Sampler
+b063 p        L327   | While the `vk::raii::Image` holds the mipmap data, `vk::raii::Sampler` controls how that data is read while rendering. Vulkan allows us to specify `minLod`, `maxLod`, `mipLodBias`, and `mipmapMode` ("Lod" means "Level of Detail"). When a texture is sampled, the sampler selects a mip level according to the following pseudocode:
+b064 code cpp      L330   (13 lines, kept as is)
+b065 p        L345   | If `samplerInfo.mipmapMode` is `vk::SamplerMipmapMode::eNearest`, `lod` selects the mip level to sample from. If the mipmap mode is `vk::SamplerMipmapMode::eLinear`, `lod` is used to select two mip levels to be sampled. Those levels are sampled and the results are linearly blended.
+b066 p        L347   | The sample operation is also affected by `lod`:
+b067 code cpp      L350   (8 lines, kept as is)
+b068 p        L360   | If the object is close to the camera, `magFilter` is used as the filter. If the object is further from the camera, `minFilter` is used. Normally, `lod` is non-negative, and is only 0 when close the camera. `mipLodBias` lets us force Vulkan to use lower `lod` and `level` than it would normally use.
+b069 p        L362   | To see the results of this chapter, we need to choose values for our `textureSampler`. We’ve already set the `minFilter` and `magFilter` to use `vk::Filter::eLinear`. We just need to choose values for `minLod`, `maxLod`, `mipLodBias`, and `mipmapMode`.
+b070 code cpp      L365   (19 lines, kept as is)
+b071 p        L386   | In the code above, we’ve set up the sampler with linear filtering for both minification and magnification, and linear interpolation between mip levels. We’ve also set the mip level bias to 0.0f.
+b072 p        L388   | The `minLod` and `maxLod` are used to effectively set the range of mip levels to be used by clamping the minimum and maximum LOD values. By setting `minLod` to `0.0f` and `maxLod` to `vk::LodClampNone` we ensure the full range of mip levels will be used.
+b073 p        L390   | Now run your program, and you should see the following:
+b074 figure   L392   | [no text: nothing to translate]
+b075 p        L394   | It’s not a dramatic difference, since our scene is so simple. There are subtle differences if you look close.
+b076 figure   L396   | mipmaps comparison
+b077 p        L398   | The most noticeable difference is the writing in the papers. With mipmaps, the writing has been smoothed. Without mipmaps, the writing has harsh edges and gaps from Moiré artifacts.
+b078 p        L400   | You can play around with the sampler settings to see how they affect mipmapping. For example, by changing `minLod`, you can force the sampler to not use the lowest mip levels:
+b079 code cpp      L403   (1 lines, kept as is)
+b080 p        L406   | These settings will produce this image:
+b081 figure   L408   | [no text: nothing to translate]
+b082 p        L410   | This is how higher mip levels will be used when objects are further away from the camera.
+b083 p        L412   | The [next chapter](https://docs.vulkan.org/tutorial/latest/10_Multisampling.html) will walk us through multisampling to produce a smoother image.
+b084 p        L414   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/29_mipmapping.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

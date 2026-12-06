@@ -1,0 +1,103 @@
+# 05_pbr_rendering zh 1/2
+
+@@ b001
+加载模型：为 glTF 模型实现基于物理的渲染（PBR）
+
+@@ b002
+对 glTF 模型应用 PBR
+
+@@ b003
+在 PBR 知识的基础上
+
+@@ b004
+在[光照与材质一章](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/01_introduction.html)中，我们探讨了基于物理的渲染（Physically Based Rendering，PBR）的基础知识，包括它的核心原理、双向反射分布函数（BRDF）和材质属性。现在，我们将运用这些知识，为我们已加载的 glTF 模型实现一条 PBR 管线。
+
+@@ b005
+正如我们在[glTF 与 KTX2 迁移一章](https://docs.vulkan.org/tutorial/latest/15_GLTF_KTX2_Migration.html)中学到的，glTF 的材质系统采用基于金属度-粗糙度工作流（metallic-roughness workflow）的 PBR。这与我们已经讲过的 PBR 概念完全吻合，让我们能够轻松地用物理上准确的光照来渲染 glTF 模型。
+
+@@ b006
+利用 glTF 的 PBR 材质
+
+@@ b007
+glTF 格式已经包含了 PBR 所需的全部材质属性：
+
+@@ b008
+**基础颜色（base color）**：由 baseColorFactor 和 baseColorTexture 定义
+
+@@ b009
+**金属度（metallic）与粗糙度（roughness）**：由 metallicFactor、roughnessFactor 和 metallicRoughnessTexture 定义
+
+@@ b010
+**法线贴图（normal map）**：用于在不添加额外几何体的情况下表现表面细节
+
+@@ b011
+**遮挡贴图（occlusion map）**：用于近似环境光遮蔽
+
+@@ b012
+**自发光贴图（emissive map）**：用于材质中自发光的部分
+
+@@ b013
+直接使用这些属性，我们就能确保渲染结果符合美术师的意图，并产生物理上准确的效果。
+
+@@ b014
+在我们的引擎中实现 PBR
+
+@@ b015
+明白了 PBR 背后的理论，我们就在引擎里来实现它。我们会以上一章从 glTF 文件加载的材质数据为基础。
+
+@@ b016
+用于 PBR 的统一缓冲区
+
+@@ b017
+我们需要扩展统一缓冲区，让它包含 PBR 参数：
+
+@@ b019
+这个统一缓冲区包含：
+
+@@ b020
+**标准变换矩阵**：用于顶点变换的模型矩阵、视图矩阵和投影矩阵
+
+@@ b021
+**光照信息**：最多四个光源的位置和颜色
+
+@@ b022
+**相机位置**：菲涅耳（Fresnel）这类依赖视角的效果需要用到
+
+@@ b023
+**渲染参数**：曝光、伽马值以及用于后处理的其他数值
+
+@@ b024
+**基于图像的光照（IBL）参数**：用于环境反射（我们会在后面的章节中讲到）
+
+@@ b025
+用于材质的推送常量
+
+@@ b026
+我们在前面的[推送常量](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/03_push_constants.html)一节中已经介绍过推送常量；这里重点关注的是同一个机制如何高效地在每次绘制中携带 glTF 的金属度-粗糙度材质参数。
+
+@@ b027
+我们将使用[推送常量](https://www.khronos.org/registry/vulkan/specs/1.2-extensions/html/vkspec.html#descriptorsets-pushconstant)把材质属性传给着色器：
+
+@@ b029
+推送常量非常适合材质属性，因为：
+
+@@ b030
+可以在绘制调用之间快速更新
+
+@@ b031
+不需要描述符集
+
+@@ b032
+非常适合材质属性这类逐对象数据
+
+@@ b033
+设置描述符集
+
+@@ b034
+要实现 PBR，我们需要为纹理和统一缓冲区设置描述符集：
+
+@@ b036
+设置管线
+
+@@ b037
+我们的 PBR 管线需要针对基于物理的渲染的特殊要求进行配置：

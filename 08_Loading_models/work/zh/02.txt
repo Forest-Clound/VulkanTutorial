@@ -1,0 +1,50 @@
+# 08 Loading Models :: 加载模型 — b034–b065
+
+@@ b034
+一个 OBJ 文件由位置、法线（normal）、纹理坐标和面组成。面由任意数量的顶点组成，每个顶点通过索引引用一个位置、法线和/或纹理坐标。这样不仅可以复用整个顶点，还可以复用单个属性。
+@@ b035
+`attrib` 容器在它的 `attrib.vertices`、`attrib.normals` 和 `attrib.texcoords` 向量中保存了所有的位置、法线和纹理坐标。`shapes` 容器包含所有独立的对象及其面。每个面由一个顶点数组组成，每个顶点包含位置、法线和纹理坐标属性的索引。OBJ 模型还可以为每个面定义材质和纹理，但我们会忽略它们。
+@@ b036
+`err` 字符串包含加载文件时发生的错误，`warn` 字符串包含警告，比如缺少材质定义。只有当 `LoadObj` 函数返回 `false` 时，加载才算是真正失败了。如上所述，OBJ 文件中的面实际上可以包含任意数量的顶点，而我们的应用程序只能渲染三角形。幸运的是，`LoadObj` 有一个可选参数，可以自动把这类面三角化（triangulate），默认就是启用的。
+@@ b037
+我们要把文件中的所有面组合成单个模型，所以只需遍历所有的 shape：
+@@ b039
+三角化功能已经确保每个面都有三个顶点，所以现在我们可以直接遍历这些顶点，把它们直接塞进 `vertices` 向量：
+@@ b041
+为简单起见，我们暂时假设每个顶点都是唯一的，因此使用了简单的自增索引。`index` 变量的类型是 `tinyobj::index_t`，它包含 `vertex_index`、`normal_index` 和 `texcoord_index` 成员。我们需要用这些索引在 `attrib` 数组中查找实际的顶点属性：
+@@ b043
+遗憾的是，`attrib.vertices` 数组是一个 `float` 值数组，而不是 `glm::vec3` 这样的类型，所以你需要把索引乘以 `3`。类似地，每个条目有两个纹理坐标分量。偏移量 `0`、`1` 和 `2` 用来访问 X、Y 和 Z 分量；对于纹理坐标，则用来访问 U 和 V 分量。
+@@ b044
+现在运行程序，你应该会看到类似下面的画面：
+@@ b045
+纹理坐标颠倒
+@@ b046
+很好，几何体看起来是对的，但纹理是怎么回事？OBJ 格式假定的坐标系中，垂直坐标 `0` 表示图像的底部；然而我们把图像上传进 Vulkan 时采用的是自上而下的方向，`0` 表示图像的顶部。解决方法是把纹理坐标的垂直分量翻转过来：
+@@ b048
+再次运行程序，现在应该能看到正确的结果：
+@@ b049
+绘制模型
+@@ b050
+之前那么多的辛苦付出，终于开始在这样的演示中见到回报了！
+@@ b051
+模型旋转时你可能会注意到，它的背面（墙壁的背面）看起来有点怪。这是正常现象，只是因为这个模型本来就不是为从那一侧观看而设计的。
+@@ b052
+顶点去重（vertex deduplication）
+@@ b053
+遗憾的是，我们还没有真正利用起索引缓冲区。`vertices` 向量包含大量重复的顶点数据，因为许多顶点出现在多个三角形中。我们应该只保留唯一的顶点，并在它们再次出现时用索引缓冲区来复用。一种直观的实现方法是使用 `map` 或 `unordered_map` 来记录唯一的顶点及其各自的索引：
+@@ b055
+每次从 OBJ 文件读取一个顶点时，我们都插入 `{ vertex, index }` 这一对，其中 index 是 `vertices` 数组的当前大小。只有当顶点真的被 `inserted`（插入）时，index 值才会一并被设置；否则 map 中该 `vertex` 对应的索引保持不变。如果顶点被 `inserted`，我们就把它存入 `vertices`。无论如何，该顶点在 `vertices` 向量中的索引都会被加入 `indices` 向量。
+@@ b056
+程序现在还编译不过，因为要把 `Vertex` 结构体这样的用户自定义类型用作哈希表（hash table）的键，我们需要实现两个函数：相等性测试和哈希计算。前者很容易实现，只要在 `Vertex` 结构体中重载 `==` 运算符：
+@@ b058
+`Vertex` 的哈希函数（hash function）通过为 `std::hash<T>` 指定一个模板特化（template specialization）来实现。哈希函数是个复杂的话题，但 [cppreference.com 推荐](https://en.cppreference.com/w/cpp/utility/hash)用下面的方法组合结构体的各个字段，来创建一个质量还不错的哈希函数：
+@@ b060
+这段代码应该放在 `Vertex` 结构体外面。GLM 类型的哈希函数需要用下面的头文件引入：
+@@ b062
+这些哈希函数定义在 `gtx` 文件夹中，这意味着它在技术上仍然是 GLM 的实验性扩展。因此，你需要定义 `GLM_ENABLE_EXPERIMENTAL` 才能使用它。这意味着未来新版本的 GLM 可能会改变这个 API，但实际上这个 API 非常稳定。
+@@ b063
+现在你应该能成功编译并运行程序了。如果你查看 `vertices` 的大小，会看到它从 11,484 缩减到了 3,566！这意味着每个顶点平均被 \~3 个三角形复用。这确实为我们节省了大量 GPU 内存。
+@@ b064
+在[下一章](https://docs.vulkan.org/tutorial/latest/09_Generating_Mipmaps.html)中，我们将学习一种改进纹理渲染的技术。
+@@ b065
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/28_model_loading.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

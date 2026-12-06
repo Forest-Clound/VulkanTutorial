@@ -1,0 +1,70 @@
+# ML_Inference/Third_Party_Libraries/07_gpu_resource_sharing 译文 3/3（b111–b133）
+
+@@ b111
+实际考量
+
+@@ b112
+GPU 资源共享很强大，但也伴随着实际挑战。以下是构建健壮实现时需要考虑的几个关键问题。
+
+@@ b113
+内存布局与格式兼容性
+
+@@ b114
+Vulkan 和你的机器学习库对内存布局的期望可能不同。Vulkan 图像为实现最优性能会使用由实现定义的平铺方式，而机器学习库通常期望线性布局（行主序、紧密排列）。
+
+@@ b115
+要让共享可行，你通常需要使用 VK_IMAGE_TILING_LINEAR，它强制使用机器学习库能理解的线性布局。代价是性能——线性平铺用于渲染时比最优平铺慢。
+
+@@ b116
+另一种做法是渲染时使用最优平铺，在机器学习推理之前插入一次布局转换加拷贝，转到一张线性暂存图像上。这会带来额外开销，但如果渲染性能上的收益超过拷贝的代价，整体反而可能更快。
+
+@@ b117
+格式转换
+
+@@ b118
+Vulkan 和机器学习库可能使用不同的像素格式。Vulkan 常用 VK_FORMAT_B8G8R8A8_UNORM（BGRA），而机器学习模型通常期望 RGB 或平面 YUV 格式。你需要处理这些转换——要么在推理之前用计算着色器处理，要么在预处理代码里处理。
+
+@@ b119
+驱动程序与平台限制
+
+@@ b120
+并非所有驱动程序都支持全部外部内存特性。一些较老的驱动程序可能不支持外部信号量，或者只对特定内存类型提供支持。务必在运行时检查能力，并准备好回退路径。
+
+@@ b121
+移动平台的限制尤其多。Android 对 AHardwareBuffer 的支持因设备和 Android 版本而异；iOS 上经由 MoltenVK 的 IOSurface 集成也有一些怪癖。
+
+@@ b122
+调试
+
+@@ b123
+GPU 资源共享出问题时往往很难调试。症状包括：
+
+@@ b124
+数据损坏（读到过期或不完整的数据）
+
+@@ b125
+崩溃（访问已被释放的内存）
+
+@@ b126
+挂起（同步不正确导致死锁）
+
+@@ b127
+放心大胆地用验证层。启用 Vulkan 验证层、OpenCL 内置的错误检查，以及你的机器学习库提供的任何调试工具。调试期间插入显式同步（栅栏、clFinish），以便隔离时序问题。
+
+@@ b128
+小结
+
+@@ b129
+GPU 资源共享是在 Vulkan 应用中实现高效机器学习推理的关键。通过让 Vulkan 和机器学习库直接共享内存，你省去了昂贵的 CPU 往返，也降低了内存占用。
+
+@@ b130
+基础是 Vulkan 的外部内存扩展，它们让你能分配可供导出给其他 API 的内存。平台特有的机制（Linux 上的文件描述符、Windows 上的 NT 句柄、macOS 上的 IOSurface、Android 上的 AHardwareBuffer）负责完成实际的共享。
+
+@@ b131
+每个机器学习库都有自己的外部内存导入 API——ONNX Runtime 用 OpenCL 的外部内存扩展，Android 上的 TensorFlow Lite 用 AHardwareBuffer，DirectML 用 D3D12 资源共享。各库的概念是相通的：从 Vulkan 导出、导入机器学习库、用外部信号量同步。
+
+@@ b132
+最终得到的是零拷贝的 GPU 到 GPU 数据流，让图形应用中的实时机器学习推理成为可能。实现复杂度相当可观，但对要求苛刻的使用场景来说，这些性能提升必不可少。
+
+@@ b133
+[上一页：集成模式](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/06_integration_patterns.html) \| [下一页：数据传输优化](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/08_data_transfer_optimization.html)

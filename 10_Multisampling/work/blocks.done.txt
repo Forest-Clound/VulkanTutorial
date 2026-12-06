@@ -1,0 +1,59 @@
+b001 h1       L10    | Multisampling
+b002 h2       L12    | Introduction
+b003 p        L14    | Our program can now load multiple levels of detail for textures which fix artifacts when rendering objects far away from the viewer. The image is now a lot smoother, however; on closer inspection, you will notice jagged saw-like patterns along the edges of drawn geometric shapes. This is especially visible in one of our early programs when we rendered a quad:
+b004 figure   L16    | texcoord visualization
+b005 p        L18    | This undesired effect is called "aliasing," and it’s a result of a limited number of pixels that are available for rendering. Since there are no displays out there with unlimited resolution, it will always be visible to some extent. There are a number of ways to fix this, and in this chapter we’ll focus on one of the more popular ones: [Multisample antialiasing](https://en.wikipedia.org/wiki/Multisample_anti-aliasing) (MSAA).
+b006 p        L20    | In ordinary rendering, the pixel color is determined based on a single sample point which in most cases is the center of the target pixel on screen. If part of a drawn line passes through a certain pixel but doesn’t cover the sample point, that pixel will be left blank, leading to the jagged "staircase" effect.
+b007 figure   L22    | [no text: nothing to translate]
+b008 p        L24    | What MSAA does is it uses multiple sample points per pixel (hence the name) to determine its final color. As one might expect, more samples lead to better results, however, it is also more computationally expensive.
+b009 figure   L26    | [no text: nothing to translate]
+b010 p        L28    | In our implementation, we will focus on using the maximum available sample count. Depending on your application, this may not always be the best approach, and it might be better to use fewer samples for the sake of higher performance if the final result meets your quality demands.
+b011 h2       L30    | Getting available sample count
+b012 p        L32    | Let’s start off by determining how many samples our hardware can use. Most modern GPUs support at least eight samples, but this number is not guaranteed to be the same everywhere. We’ll keep track of it by adding a new class member:
+b013 code cpp      L35    (3 lines, kept as is)
+b014 p        L40    | By default, we’ll be using only one sample per pixel which is equivalent to no multisampling, in which case the final image will remain unchanged. The exact maximum number of samples can be extracted from `vk::PhysicalDeviceProperties` associated with our selected physical device. We’re using a depth buffer as well, so we have to take into account the sample count for both color and depth. The highest sample count that both support will be the maximum we can support. Add a function that will fetch this information for us:
+b015 code cpp      L43    (14 lines, kept as is)
+b016 p        L59    | We will now use this function to set the `msaaSamples` variable during the physical device selection process. For this, we slightly extend the `pickPhysicalDevice` function:
+b017 code cpp      L62    (7 lines, kept as is)
+b018 h2       L71    | Setting up a render target
+b019 p        L73    | In MSAA, each pixel is sampled in an offscreen buffer which is then rendered to the screen. This new buffer is slightly different from regular images we’ve been rendering to - they have to be able to store more than one sample per pixel. Once a multi-sampled buffer is created, it has to be resolved to the default framebuffer (which stores only a single sample per pixel). This is why we have to create an additional render target and modify our current drawing process. We only need one render target since only one drawing operation is active at a time, just like with the depth buffer. Add the following class members:
+b020 code cpp      L76    (5 lines, kept as is)
+b021 p        L83    | This new image will have to store the desired number of samples per pixel, so we need to pass this number to `vk::ImageCreateInfo` during the image creation process. Modify the `createImage` function by adding a `numSamples` parameter:
+b022 code cpp      L86    (21 lines, kept as is)
+b023 p        L109   | For now, update all calls to this function using `vk::SampleCountFlagBits::e1` - we will be replacing this with proper values as we progress with implementation:
+b024 code cpp      L112   (18 lines, kept as is)
+b025 p        L132   | We will now create a multi-sampled color buffer. Add a `createColorResources` function and note that we’re using `msaaSamples` here as a function parameter to `createImage`. We’re also using only one mip level, since this is enforced by the Vulkan specification in case of images with more than one sample per pixel. Also, this color buffer doesn’t need mipmaps since it’s not going to be used as a texture:
+b026 code cpp      L135   (14 lines, kept as is)
+b027 p        L151   | For consistency, call the function right before `createDepthResources`:
+b028 code cpp      L154   (7 lines, kept as is)
+b029 p        L163   | Now that we have a multi-sampled color buffer in place, it’s time to take care of depth. Modify `createDepthResources` and update the number of samples used by the depth buffer:
+b030 code cpp      L166   (13 lines, kept as is)
+b031 p        L181   | And update the `recreateSwapChain` so that the new color image can be recreated in the correct resolution when the window is resized:
+b032 code cpp      L184   (8 lines, kept as is)
+b033 p        L194   | We made it past the initial MSAA setup, now we need to start using this new resource in our graphics pipeline and see the results!
+b034 h2       L196   | Using new attachments
+b035 p        L198   | First, tell the graphics pipeline to use more than one sample by modifying `createGraphicsPipeline`:
+b036 code cpp      L201   (6 lines, kept as is)
+b037 p        L209   | Then we need to extend `recordCommandBuffer`. In addition to transitioning the `swapChainImages[imageIndex]` and the `depthImage` from `vk::ImageLayout::eUndefined` to `vk::ImageLayout::eColorAttachmentOptimal` and `vk::ImageLayout::eDepthAttachmentOptimal`, respectively, we need to transition the new multisampled `colorImage` from `vk::ImageLayout::eUndefined` to `vk::ImageLayout::eColorAttachmentOptimal`:
+b038 code cpp      L212   (15 lines, kept as is)
+b039 p        L229   | Next, instead of using the `swapChainImageViews[imageIndex]` as the color attachment in the `vk::RenderingInfo` with `vk::CommandBuffer::beginRendering`, we’re using the `colorImageView` with the `swapChainImageViews[imageIndex]` as the resolve image view, using `vk::ResolveModeFlagBits::eAverage` as the resolve mode:
+b040 code cpp      L232   (15 lines, kept as is)
+b041 p        L249   | Now run your program, and you should see the following:
+b042 figure   L251   | [no text: nothing to translate]
+b043 p        L253   | Just like with mipmapping, the difference may not be apparent straight away. On a closer look, you’ll notice that the edges are not as jagged anymore and the whole image seems a bit smoother compared to the original.
+b044 figure   L255   | multisampling comparison
+b045 p        L257   | The difference is more noticeable when looking up close at one of the edges:
+b046 figure   L259   | multisampling comparison2
+b047 h2       L261   | Quality improvements
+b048 p        L263   | There are certain limitations of our current MSAA implementation that may impact the quality of the output image in more detailed scenes. For example, we’re currently not solving potential problems caused by shader aliasing, i.e. MSAA only smoothens out the edges of geometry but not the interior filling. This may lead to a situation when you get a smooth polygon rendered on screen, but the applied texture will still look aliased if it contains high contrasting colors. One way to approach this problem is to enable [Sample Shading](https://docs.vulkan.org/spec/latest/chapters/vertexpostproc.html#primsrast-sampleshading) which will improve the image quality even further, though at an additional performance cost:
+b049 code cpp      L266   (18 lines, kept as is)
+b050 p        L286   | In this example, we’ll leave sample shading disabled, but in certain scenarios the quality improvement may be noticeable:
+b051 figure   L288   | sample shading
+b052 h2       L290   | Next steps
+b053 p        L292   | It has taken a lot of work to get to this point, but now you finally have a good base for a Vulkan program. This isn’t the end of the tutorial series, though - the knowledge of the basic principles of Vulkan that you now possess should be sufficient to start exploring more of the features, like:
+b054 li       L294   | Push constants and instanced rendering, touched on in [Rendering multiple objects](https://docs.vulkan.org/tutorial/latest/16_Multiple_Objects.html)
+b055 li       L295   | [Multithreaded command buffer generation](https://docs.vulkan.org/tutorial/latest/17_Multithreading.html)
+b056 li       L296   | [Compute shaders](https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html)
+b057 li       L297   | Dynamic uniforms, separate image and sampler descriptors, pipeline caches, and multiple subpasses - not covered by this series, but demonstrated in the Khronos-maintained [Vulkan-Samples](https://github.com/KhronosGroup/Vulkan-Samples) repository
+b058 p        L299   | The current program can be extended in many ways, like adding Blinn-Phong lighting, post-processing effects, and shadow mapping. You should be able to learn how these effects work from tutorials for other APIs, because despite Vulkan’s explicitness, many concepts still work the same.
+b059 p        L301   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/30_multisampling.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

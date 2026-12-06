@@ -1,0 +1,95 @@
+b001 h1       L10    | Verifying ML Correctness: The Hunt for Numerical Truth
+b002 p        L12    | You’ve fixed the Vulkan-specific bugs—the validation layers are silent, RenderDoc shows your descriptor sets are bound correctly, and your command buffers are submitting without a hitch. But your image classifier is still predicting "Toaster" for an image of a "Golden Retriever."
+b003 p        L14    | This is the most frustrating stage of ML development: the **Silent Numerical Failure**. Your implementation is a "correct" Vulkan program, but it is an "incorrect" mathematical model. Unlike a crash, a numerical bug doesn’t stop the world; it simply corrupts it.
+b004 p        L16    | In this chapter, we are going to learn how to prove that your math is correct. We will bridge the gap between the high-level world of PyTorch and the low-level world of Vulkan SPIR-V kernels, using mathematical verification to find the exact point where your implementation diverges from reality.
+b005 h2       L18    | The Philosophy of Truth: Why "Mostly Right" is Wrong
+b006 p        L20    | In graphics, if a pixel is slightly the wrong shade of blue, nobody dies. In Machine Learning, "slightly wrong" can be catastrophic. If you are building a medical imaging tool or an autonomous drone, a 0.1% numerical drift in a deep layer can flip a classification from "Tumor" to "Healthy" or "Obstacle" to "Clear Sky."
+b007 p        L22    | Bugs in ML are **Pathological**. Because neural networks are essentially long chains of matrix multiplications, a tiny error at the start of the chain acts like a snowball rolling down a mountain. By the end, it’s an avalanche of garbage.
+b008 p        L24    | To build reliable AI, you must adopt the mindset of a scientist: **Your implementation is a hypothesis, and the Golden Reference is the truth.**
+b009 h2       L26    | The Golden Reference Strategy
+b010 p        L28    | The only way to debug a neural network is to compare it against a **Golden Reference**—a known-correct implementation that you trust implicitly. Typically, this is the original model running in PyTorch, TensorFlow, or ONNX Runtime (CPU).
+b011 p        L30    | The strategy is simple but rigorous:
+b012 li       L32    | **Harvest**: Extract the output of every single layer from the Golden Reference during a single forward pass.
+b013 li       L33    | **Compare**: Run your Vulkan implementation with the exact same input and "dump" the output of every corresponding compute shader.
+b014 li       L34    | **Binary Search**: Find the **first** layer where the results diverge. The bug is guaranteed to be in that layer’s shader or its input configuration.
+b015 h2       L36    | Quantifying "Correctness": Error Metrics
+b016 p        L38    | Before we can compare, we need a mathematical definition of "the same." In floating-point math, two numbers are rarely exactly equal. We need to quantify the error.
+b017 h3       L40    | 1. Mean Absolute Error (MAE)
+b018 p        L42    | The simplest metric. It tells you the average "distance" between your result and the truth.
+b019 p        L44    | `⟦MAE = \frac{1}{N} \sum_{i=1}^{N} |y_i - \hat{y}_i|⟧`
+b020 li       L46    | **When to use**: Good for general health checks. It’s easy to interpret (e.g., "The average pixel is off by 0.001").
+b021 li       L47    | **The Trap**: MAE can hide a single "Infinity" or "NaN" if the rest of the 100,000 pixels are perfect.
+b022 h3       L49    | 2. Mean Squared Error (MSE)
+b023 p        L51    | MSE penalizes large errors much more heavily than small ones because it squares the difference.
+b024 p        L53    | `⟦MSE = \frac{1}{N} \sum_{i=1}^{N} (y_i - \hat{y}_i)^2⟧`
+b025 li       L55    | **When to use**: Detecting "outliers." If most pixels are perfect but one pixel is wildly wrong (a "firefly"), MSE will skyrocket while MAE might stay low.
+b026 h3       L57    | 3. Peak Signal-to-Noise Ratio (PSNR)
+b027 p        L59    | Commonly used when your ML model is reconstructing an image (like the denoiser in the Ray Tracing chapter).
+b028 p        L61    | `⟦PSNR = 10 \cdot \log_{10}\left(\frac{MAX^2}{MSE}\right)⟧`
+b029 li       L63    | **When to use**: Higher is better. A PSNR > 40dB usually means the images are visually identical to the human eye.
+b030 h2       L65    | The "Epsilon" Problem ( `⟦\epsilon⟧` )
+b031 p        L67    | Why can’t we just use `if (a == b)`?
+b032 p        L69    | Floating-point numbers are approximations. In Vulkan, your GPU might use a different "Fused Multiply-Add" (FMA) instruction than your Intel or AMD CPU. These tiny differences in rounding accumulate over thousands of operations.
+b033 h3       L71    | Absolute vs. Relative Tolerance
+b034 p        L73    | If you check for an absolute difference of `⟦10^{-5}⟧` :
+b035 li       L75    | For a value of `0.1`, a difference of `0.00001` is reasonable.
+b036 li       L76    | For a value of `1000.0`, a difference of `0.00001` is **impossible** to achieve due to how floating point precision works (the distance between adjacent floats at 1000 is much larger than 0.00001).
+b037 p        L78    | **The Golden Rule of ML Verification**: Use a combination of **Absolute** and **Relative** tolerance.
+b038 code cpp      L81    (6 lines, kept as is)
+b039 h2       L89    | Harvesting the Truth: A PyTorch Template
+b040 p        L91    | To verify your model, you need a script that acts as your "Ground Truth Generator." We use **Forward Hooks** to capture intermediate data without modifying the model’s source code.
+b041 code python   L94    (39 lines, kept as is)
+b042 h2       L135   | Reading the GPU: The Synchronization Handshake
+b043 p        L137   | Reading the "Vulkan truth" back to the CPU is the most common place for bugs to hide. If you don’t synchronize correctly, you aren’t reading your results—you’re reading uninitialized garbage or the results from three frames ago.
+b044 h3       L139   | The Multi-Stage Readback
+b045 p        L141   | To read a buffer safely in Vulkan, you must navigate three visibility domains:
+b046 li       L143   | **Compute Domain**: The GPU is writing to `DEVICE_LOCAL` memory.
+b047 li       L144   | **Transfer Domain**: The GPU is copying from `DEVICE_LOCAL` to `HOST_VISIBLE` memory.
+b048 li       L145   | **Host Domain**: The CPU is reading from the mapped memory.
+b049 code cpp      L148   (35 lines, kept as is)
+b050 h2       L185   | Systematic Troubleshooting: The Divergence Search
+b051 p        L187   | If your final prediction is wrong, follow this path:
+b052 h3       L189   | 1. Check Preprocessing
+b053 p        L191   | Dump your `preprocessedInput` buffer. Does it match `ref_input.npy`?
+b054 li       L193   | **Common Bug**: R/B channel swaps. Red pixels in the Blue channel will completely change the high-level features.
+b055 li       L194   | **Common Bug**: Normalization range. Did you subtract the mean then divide by stddev? Or did you just scale to \[0, 1\]?
+b056 h3       L196   | 2. Check Weights and Layout
+b057 p        L198   | Vulkan compute kernels often prefer **Weight-Major** layout for performance, while ONNX/PyTorch use **Filter-Major** layout.
+b058 li       L200   | **Filter-Major (NCHW)**: `[Out_Channels, In_Channels, H, W]`
+b059 li       L201   | **Optimal GPU Layout**: `[H, W, In_Channels, Out_Channels]`
+b060 li       L202   | **The Bug**: If you upload the weights without transposing them to match your shader’s loop order, every convolution will be garbage.
+b061 h3       L204   | 3. Check Padding and Stride
+b062 p        L206   | If Layer 1 matches but Layer 2 is shifted by one pixel, your padding logic is wrong.
+b063 li       L208   | **Symmetry**: Is your padding `(1, 1, 1, 1)`? Or did you accidentally apply `(2, 0, 2, 0)`?
+b064 li       L209   | **Rounding**: In Pooling layers, does your implementation floor or ceil the output dimensions? Vulkan and PyTorch must agree.
+b065 h2       L211   | Numerical Stability in Shaders: Precision Preservation
+b066 p        L213   | When summing thousands of values (e.g., in a large Fully Connected layer), the order of operations matters.
+b067 p        L215   | `⟦(a + b) + c \neq a + (b + c)⟧`
+b068 p        L217   | In a Vulkan shader, you might use **Shared Memory Reduction** to calculate a dot product. Depending on your workgroup size, you might sum them in a different order than PyTorch does on the CPU.
+b069 h3       L219   | The Accumulator Trick
+b070 p        L221   | If you are using `float16` for your model weights to save bandwidth, **always accumulate in `float32`**.
+b071 code glsl     L224   (7 lines, kept as is)
+b072 p        L233   | This single change can reduce your `⟦MAE⟧` by two orders of magnitude.
+b073 h2       L235   | Interpreting Error Patterns: The Diagnostic Table
+b074 row      L237   | Error Pattern | Likely Cause | Solution
+b075 row      L239   | **Small Constant Offset** | Floating point literal precision (e.g. using `0.1` instead of `0.1f`). | Use explicit `f` suffixes in GLSL.
+b076 row      L240   | **Growing Error (Layer by Layer)** | Accumulation precision loss (Summing 1000s of small numbers). | Accumulate in `float32` even if inputs are `float16`.
+b077 row      L241   | **Massive Random Errors** | Descriptor set mismatch or uninitialized memory. | Use RenderDoc to verify buffer bindings.
+b078 row      L242   | **Zeroed Out Regions** | Workgroup dispatch math (Integer division rounding down). | Use `(N + Size - 1) / Size` formula.
+b079 row      L243   | **Checkered Patterns** | Memory layout mismatch (HWC vs NCHW). | Verify the stride and offset logic in your `pixelIdx` calculation.
+b080 h2       L245   | Integrating Verification into CI
+b081 p        L247   | A professional ML pipeline runs verification on every commit. You should add a `--verify` flag to your C++ application that:
+b082 li       L249   | Loads the `.npy` files harvested from PyTorch.
+b083 li       L250   | Runs one inference pass on the Vulkan device.
+b084 li       L251   | Calculates `⟦MAE⟧` for each layer.
+b085 li       L252   | Exits with code `0` only if all layers pass within tolerance.
+b086 code bash     L255   (2 lines, kept as is)
+b087 p        L259   | If this command fails in CI, the build is rejected. This ensures that a performance optimization in one branch doesn’t secretly break the model’s accuracy.
+b088 h2       L261   | Summary: Trust, but Verify
+b089 p        L263   | Verification is the difference between a hobbyist and a professional ML engineer. By implementing a rigorous layer-by-layer comparison, you turn the "magic" of a neural network into a solvable engineering problem.
+b090 li       L265   | **Harvest** ground truth from a trusted framework like PyTorch.
+b091 li       L266   | **Synchronize** your Vulkan readbacks using barriers and fences.
+b092 li       L267   | **Quantize** your success using MAE and MSE metrics.
+b093 li       L268   | **Binary Search** your network to isolate the first point of divergence.
+b094 p        L270   | In the next chapter, we will assume your implementation is 100% correct, and we will move on to the next challenge: **Performance Profiling**.
+b095 p        L272   | [Previous: Debugging Vulkan Compute](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/02_debugging_vulkan_compute.html) \| [Next: Performance Profiling](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/04_performance_profiling.html)

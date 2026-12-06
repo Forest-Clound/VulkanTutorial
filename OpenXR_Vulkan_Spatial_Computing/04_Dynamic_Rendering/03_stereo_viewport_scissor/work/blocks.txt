@@ -1,0 +1,29 @@
+b001 h1       L10    | Stereo Viewport & Scissor Management
+b002 p        L12    | When rendering for XR, we aren’t just drawing to a single screen. We are drawing to multiple **Views**, each with its own perspective and projection. To manage this in a dynamic rendering context, we must master **Viewports** and **Scissors**.
+b003 h2       L14    | Ecosystem Perspective
+b004 p        L16    | This chapter falls under the category: **Using Vulkan with an OpenXR Runtime**.
+b005 p        L18    | Managing multiple viewports is a standard requirement for spatial views. You must use Vulkan’s dynamic state to align your rendering with the specific optical parameters provided by the runtime for each eye.
+b006 h2       L20    | The Architecture of the Eye: Asymmetric Projections
+b007 p        L22    | To understand why viewport and scissor management is so critical in XR, we must look at the lens optics. Unlike standard displays, XR lenses are often offset, leading to **Asymmetric Projections**.
+b008 li       L24    | **Lens Distortion Correction**: The runtime knows the physical curvature of the lenses. It provides a viewport that is typically **larger** than the physical display panel resolution (often 1.4x) to account for the detail lost during the "barrel distortion" warping process.
+b009 li       L25    | **Optimal Pixel Density**: The runtime ensures that the "sweet spot" of the lens (the optical center) receives the highest concentration of rendered pixels.
+b010 li       L26    | **Frustum Alignment**: The asymmetric FOV values are designed to perfectly align with the physical limits of the headset’s housing, ensuring you don’t waste GPU cycles rendering pixels physically obscured by the device.
+b011 code cpp      L29    (19 lines, kept as is)
+b012 h2       L50    | Single-Texture vs. Array-Texture Swapchains
+b013 p        L52    | The swapchain’s layout isn’t handed to us by the runtime as a surprise — **we** choose it up front via `arraySize` in `XrSwapchainCreateInfo` (see [Runtime-Owned Swapchains](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/02_external_image_negotiation.html)). In practice that leaves two real options:
+b014 li       L54    | **Array Textures** (`arraySize = viewCount`): Both eyes live in one `XrSwapchain` as separate array layers. We keep the viewport at `(0,0)` and select the eye by changing the `imageView` (or `baseArrayLayer`) in our `vk::RenderingAttachmentInfo`. This is what virtually every modern OpenXR runtime expects, and it’s the layout required for **Native Multiview** (`VK_KHR_multiview`), covered in [Native Multiview](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/08_Slang_Spatial_Shaders/02_native_multiview.html) — where both eyes render in a single draw call instead of a per-eye loop.
+b015 li       L55    | **Single-Texture Atlasing**: An older technique, predating OpenXR, where an application manually composites both eyes side-by-side into one double-wide texture using viewport `x`/`y` offsets. It isn’t something a runtime provides for you, and it’s incompatible with multiview rendering, so it’s a legacy fallback rather than something to design around today.
+b016 p        L57    | Because dynamic rendering lets us adjust the attachment and viewport per-draw without touching the pipeline object, moving from a naive per-eye loop to array-texture (and eventually multiview) rendering is a matter of changing which layer we bind, not restructuring the render loop.
+b017 h2       L59    | Advanced: Variable Rate Shading and Stencil Masking
+b018 p        L61    | Vulkan allows us to go beyond the standard rectangular viewport provided by OpenXR:
+b019 li       L63    | **Variable Rate Shading (VRS)**: You can use Vulkan’s VRS to decouple the shading rate from the viewport resolution. This allows you to use a high-resolution viewport to satisfy lens distortion requirements while using a shading rate image to reduce the GPU load in the periphery.
+b020 li       L64    | **Non-Rectangular Clipping**: OpenXR scissors are strictly rectangular. By using Vulkan **Stencil Buffers**, you can define "hidden area masks" that match the lens’s visible aperture, ensuring you never render a single pixel that will be obscured by the headset’s housing.
+b021 h2       L66    | Optimal View Management: The Pacing Pattern
+b022 p        L68    | To minimize state transitions and optimize performance, our engine follows a specific pattern for each eye view:
+b023 li       L70    | **Acquire the Index**: Get the swapchain index from OpenXR for the current frame.
+b024 li       L71    | **Bind the View**: Point the `vk::RenderingAttachmentInfo` to the correct eye layer or atlas region.
+b025 li       L72    | **Apply Viewport/Scissor**: Tell the GPU the exact bounds of the current eye’s frustum.
+b026 li       L73    | **Issue Draw Calls**: Render the scene using the predicted view and projection matrices.
+b027 p        L75    | By treating viewports and scissors as dynamic state, we avoid the heavy "Pipeline Stall" that would occur if we had to switch entire pipeline objects between eyes.
+b028 p*       L78    | For more information on viewport and scissor state, check out the official [Vulkan Specification](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#pipelines-dynamic-state), the [Vulkan Guide](https://docs.vulkan.org/guide/latest/index.html), and our [main tutorial series](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/00_introduction.adoc).
+b029 p        L81    | [Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/02_rendering_to_spatial_swapchains.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/04_Dynamic_Rendering/04_incorporating_into_the_engine.html)

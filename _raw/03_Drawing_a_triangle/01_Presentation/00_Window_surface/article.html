@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Window surface :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Window surface</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_window_surface_creation">Window surface creation</a></li><li data-level="1"><a href="#_querying_for_presentation_support">Querying for presentation support</a></li><li data-level="1"><a href="#_creating_the_presentation_queue">Creating the presentation queue</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Since Vulkan is a platform-agnostic API, it is not designed to interface
+directly with the window system on its own. To establish the connection
+between Vulkan and the window system to present results to the screen, we
+need to use the WSI (Window System Integration) extensions. In this chapter
+we’ll discuss the first one, which is <code>VK_KHR_surface</code>. It exposes a
+<code>VkSurfaceKHR</code> object that represents an abstract type of surface to
+present rendered images to. The surface in our program will be backed by
+the window that we’ve already opened with GLFW.</p>
+</div>
+<div class="paragraph">
+<p>The <code>VK_KHR_surface</code> extension is an instance level extension, and we’ve actually
+already enabled it, because it’s included in the list returned by
+<code>glfwGetRequiredInstanceExtensions</code>. The list also includes some other WSI
+extensions that we’ll use in the next couple of chapters.</p>
+</div>
+<div class="paragraph">
+<p>The window surface needs to be created right after the instance creation,
+because it can actually influence the physical device selection. The reason we
+postponed this is that window surfaces are part of the larger topic of
+render targets and presentation for which the explanation would have cluttered
+the basic setup. It should also be noted that window surfaces are an entirely
+optional component in Vulkan if you just need off-screen rendering. Vulkan
+allows you to do that without hacks like creating an invisible window
+(necessary for OpenGL).  Vulkan also allows you to remotely render from a
+non-presenting GPU or remotely over the internet, or run compute
+acceleration for AI without a render or presentation target.</p>
+</div>
+<div class="paragraph">
+<p>While GLFW will be demonstrated here, the concept of Vulkan rendering to a
+surface is repeated as a target for any other Windowing API. This concept
+applies to mobile and to work with direct access to the windowing manager.
+That said, let’s for now, concentrate on GLFW and see how it concretely
+works in this tutorial.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_window_surface_creation"><a class="anchor" href="#_window_surface_creation"></a>Window surface creation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Start by adding a <code>surface</code> class member right below the debug callback.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::SurfaceKHR surface = <span class="hljs-literal">nullptr</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Although the <code>VkSurfaceKHR</code> object and its usage is platform-agnostic, its
+creation isn’t because it depends on window system details. For example, it
+needs the <code>HWND</code> and <code>HMODULE</code> handles on Windows. Therefore, there is a
+platform-specific addition to the extension, which on Windows is called
+<code>VK_KHR_win32_surface</code> and is also automatically included in the list from
+<code>glfwGetRequiredInstanceExtensions</code>.</p>
+</div>
+<div class="paragraph">
+<p>I will demonstrate how this platform-specific extension can be used to create a
+surface on Windows, but we won’t use it in this tutorial. It doesn’t
+make any sense to use a library like GLFW and then proceed to use
+platform-specific code anyway. GLFW actually has <code>glfwCreateWindowSurface</code> that
+handles the platform differences for us. Still, it’s good to see what it does
+behind the scenes before we start relying on it.</p>
+</div>
+<div class="paragraph">
+<p>To access native platform functions, you need to update the includes at the top:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> VK_USE_PLATFORM_WIN32_KHR</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> GLFW_INCLUDE_VULKAN</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;GLFW/glfw3.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> GLFW_EXPOSE_NATIVE_WIN32</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;GLFW/glfw3native.h&gt;</span></span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Because a window surface is a Vulkan object, it comes with a
+<code>vk::Win32SurfaceCreateInfoKHR</code> struct that needs to be filled in. It has two
+important parameters: <code>hwnd</code> and <code>hinstance</code>. These are the handles to the
+window and the process.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">vk::Win32SurfaceCreateInfoKHR createInfo{.hinstance = GetModuleHandle(<span class="hljs-literal">nullptr</span>),
+                                         .hwnd      = glfwGetWin32Window(window)};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>glfwGetWin32Window</code> function is used to get the raw <code>HWND</code> from the GLFW
+window object. The <code>GetModuleHandle</code> call returns the <code>HINSTANCE</code> handle of the
+current process.</p>
+</div>
+<div class="paragraph">
+<p>After that the surface can be created with <code>vk::raii::Instance::createWin32SurfaceKHR</code>,
+which includes a parameter for surface creation details and custom allocators.
+Technically, this is a WSI extension function, but it is so commonly used
+that the standard Vulkan loader includes it, so unlike other extensions, you
+don’t need to explicitly load it.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">surface = instance.createWin32SurfaceKHR(createInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The process is similar for other platforms like Linux, where
+<code>vk::raii::Instance::createXcbSurfaceKHR</code> takes an XCB connection and window as creation details
+with X11, or <code>vk::raii::Instance::createWaylandSurfaceKHR</code>, which takes a <code>wl_display</code> and a
+<code>wl_surface</code> instead, if you’re running under Wayland.</p>
+</div>
+<div class="paragraph">
+<p>The <code>glfwCreateWindowSurface</code> function performs exactly this operation with a
+different implementation for each platform. We’ll now integrate it into our
+program. Add a function <code>createSurface</code> to be called from <code>initVulkan</code> right
+after instance creation and <code>setupDebugMessenger</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span> </span>{
+    createInstance();
+    setupDebugMessenger();
+    createSurface();
+    pickPhysicalDevice();
+    createLogicalDevice();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSurface</span><span class="hljs-params">()</span> </span>{
+
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The GLFW call takes simple parameters instead of a struct which makes the
+implementation of the function very straightforward:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSurface</span><span class="hljs-params">()</span> </span>{
+    VkSurfaceKHR       _surface;
+    <span class="hljs-keyword">if</span> (glfwCreateWindowSurface(*instance, window, <span class="hljs-literal">nullptr</span>, &amp;_surface) != <span class="hljs-number">0</span>) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"failed to create window surface!"</span>);
+    }
+    surface = vk::raii::SurfaceKHR(instance, _surface);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>However, as you see in the above, GLFW only deals with the Vulkan C API.
+The VkSurfaceKHR object is a C API object.  Thankfully, it can natively be
+promoted to the C++ wrapper, and that’s what we do here.</p>
+</div>
+<div class="paragraph">
+<p>The parameters are the <code>VkInstance</code>, GLFW window pointer, custom allocators and
+pointer to a <code>VkSurfaceKHR</code> variable. It simply passes through the <code>VkResult</code> from
+the relevant platform call. GLFW doesn’t offer a special function for destroying
+a surface, but wrapping it in our raii SurfaceKHR object will let Vulkan
+RAII take care of that for us.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_querying_for_presentation_support"><a class="anchor" href="#_querying_for_presentation_support"></a>Querying for presentation support</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Although the Vulkan implementation may support window system integration, that
+does not mean that every device in the system supports it. Therefore, we need to
+extend <code>createLogicalDevice</code> to ensure that a device can present images to the
+surface we created. Since the presentation is a queue-specific feature, the
+problem is actually about finding a queue family that supports presenting to the
+surface we created.</p>
+</div>
+<div class="paragraph">
+<p>It’s actually possible but very unlikely that the queue families supporting graphics
+commands and the queue families supporting presentation do not overlap. But for simplicity
+we assume, there is such a queue family, and bail out in case there isn’t.</p>
+</div>
+<div class="paragraph">
+<p>That is, next, we’ll look for a queue family that has the capability of both, supporting
+graphics operations, and presenting to our window surface. The function to check for present
+support is <code>vk::raii::PhysicalDevice::getSurfaceSupportKHR</code>, which takes the queue family
+index and the surface as parameters:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-keyword">uint32_t</span> queueIndex = ~<span class="hljs-number">0</span>;
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> qfpIndex = <span class="hljs-number">0</span>; qfpIndex &lt; queueFamilyProperties.size(); qfpIndex++)
+{
+  <span class="hljs-keyword">if</span> ((queueFamilyProperties[qfpIndex].queueFlags &amp; vk::QueueFlagBits::eGraphics) &amp;&amp;
+      physicalDevice.getSurfaceSupportKHR(qfpIndex, *surface))
+  {
+    <span class="hljs-comment">// found a queue family that supports both graphics and present</span>
+    queueIndex = qfpIndex;
+    <span class="hljs-keyword">break</span>;
+  }
+}
+<span class="hljs-keyword">if</span> (queueIndex == ~<span class="hljs-number">0</span>)
+{
+  <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Could not find a queue for graphics and present -&gt; terminating"</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_creating_the_presentation_queue"><a class="anchor" href="#_creating_the_presentation_queue"></a>Creating the presentation queue</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The one thing that remains is modifying the logical device creation procedure to
+create the queue and retrieve the <code>vk::raii::Queue</code> handle. We need to modify the
+filtering logic to find the best queue families to use as we detect them.  Here’s
+how we do it in one function at the device creation functions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createLogicalDevice</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// find the index of the first queue family that supports graphics</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::QueueFamilyProperties&gt; queueFamilyProperties = physicalDevice.getQueueFamilyProperties();
+
+    <span class="hljs-comment">// get the first index into queueFamilyProperties which supports both graphics and present</span>
+    <span class="hljs-keyword">uint32_t</span> queueIndex = ~<span class="hljs-number">0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> qfpIndex = <span class="hljs-number">0</span>; qfpIndex &lt; queueFamilyProperties.size(); qfpIndex++)
+    {
+      <span class="hljs-keyword">if</span> ((queueFamilyProperties[qfpIndex].queueFlags &amp; vk::QueueFlagBits::eGraphics) &amp;&amp;
+          physicalDevice.getSurfaceSupportKHR(qfpIndex, *surface))
+      {
+        <span class="hljs-comment">// found a queue family that supports both graphics and present</span>
+        queueIndex = qfpIndex;
+        <span class="hljs-keyword">break</span>;
+      }
+    }
+    <span class="hljs-keyword">if</span> (queueIndex == ~<span class="hljs-number">0</span>)
+    {
+      <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"Could not find a queue for graphics and present -&gt; terminating"</span>);
+    }
+
+    <span class="hljs-comment">// query for Vulkan 1.3 features</span>
+		vk::StructureChain&lt;vk::PhysicalDeviceFeatures2,
+		                   vk::PhysicalDeviceVulkan11Features,
+		                   vk::PhysicalDeviceVulkan13Features,
+		                   vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT&gt;
+		    featureChain = {
+		        {},                                    <span class="hljs-comment">// vk::PhysicalDeviceFeatures2</span>
+		        {.shaderDrawParameters = <span class="hljs-literal">true</span>},        <span class="hljs-comment">// vk::PhysicalDeviceVulkan11Features</span>
+		        {.dynamicRendering = <span class="hljs-literal">true</span>},            <span class="hljs-comment">// vk::PhysicalDeviceVulkan13Features</span>
+		        {.extendedDynamicState = <span class="hljs-literal">true</span>}         <span class="hljs-comment">// vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT</span>
+		    };
+
+    <span class="hljs-comment">// create a Device</span>
+    <span class="hljs-keyword">float</span>                     queuePriority = <span class="hljs-number">0.5f</span>;
+    vk::DeviceQueueCreateInfo deviceQueueCreateInfo{.queueFamilyIndex = queueIndex, .queueCount = <span class="hljs-number">1</span>, .pQueuePriorities = &amp;queuePriority};
+    vk::DeviceCreateInfo      deviceCreateInfo{.pNext                   = &amp;featureChain.get&lt;vk::PhysicalDeviceFeatures2&gt;(),
+                                               .queueCreateInfoCount    = <span class="hljs-number">1</span>,
+                                               .pQueueCreateInfos       = &amp;deviceQueueCreateInfo,
+                                               .enabledExtensionCount   = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(requiredDeviceExtension.size()),
+                                               .ppEnabledExtensionNames = requiredDeviceExtension.data()};
+
+    device = vk::raii::Device( physicalDevice, deviceCreateInfo );
+    <span class="hljs-built_in">queue</span>  = vk::raii::Queue(device, queueIndex, <span class="hljs-number">0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the <a href="01_Swap_chain.html" class="xref page">next chapter</a>, we’re going to look at swap chains and
+how they allow us to present images to the surface.</p>
+</div>
+<div class="paragraph">
+<p><a href="../../_attachments/05_window_surface.cpp">C++ code</a> /
+<a href="../../_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

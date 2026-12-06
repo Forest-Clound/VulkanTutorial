@@ -1,0 +1,106 @@
+# Building_a_Simple_Engine/Courses/Opacity_Micromaps/05_implementation_overview 译文 1/1（b001–b036）
+
+@@ b001
+在简单引擎中构建不透明度微图
+
+@@ b002
+概念架构
+
+@@ b003
+理解硬件是一回事；看到这种理解如何落成代码是另一回事。本章在概念层面过一遍引擎的不透明度微图（Opacity Micromap，OMM）实现。完整源码就在本课程旁边的 `Courses/` 文件夹里，我们会在全章各处为你指出具体的文件。这里的目标是理解实现的形态：什么在什么时候发生、每一步为什么必要、各部分如何连接。
+
+@@ b004
+整个实现围绕一个单一的类组织起来：`OpacityMicromapBuilder`，定义在 `opacity_micromap_builder.h` 里，实现在 `opacity_micromap_builder.cpp` 里。这个类负责微图的整个生命周期：检查硬件支持、从网格和纹理数据构建微图、管理它们的 GPU 内存，以及把它们提供给底层加速结构（BLAS）构建流程。
+
+@@ b005
+阶段零：检查支持
+
+@@ b006
+在任何微图工作开始之前，引擎必须验证当前的 GPU 和驱动程序支持 `VK_KHR_opacity_micromap`。这个扩展相对较新，并非普遍可用。`OpacityMicromapBuilder` 在设备初始化期间检查这个扩展，并设置一个内部标志。如果扩展不存在，之后对构建器的每一次调用都是空操作——引擎照常进行普通的 Alpha 测试，和引入微图之前完全一样。
+
+@@ b007
+这种优雅的回退不是可选项；它是任何要发布的应用的硬性要求。无论 OMM 是否启用，内容都必须看起来正确。由于 OMM 不改变视觉结果（any-hit 着色器仍然是 Unknown 微三角形的回退手段，着色器的行为也没变），禁用 OMM 只是退回更高的每帧开销，画面在视觉上完全相同。回退路径不需要着色器里有任何特殊的代码路径。
+
+@@ b008
+这个扩展还要求启用 `VK_KHR_acceleration_structure`（任何光线追踪渲染本来就必须启用它），以及构建命令所需的 `VK_KHR_synchronization2`。这些依赖会和主扩展一起检查。设备创建时用到的特性结构体是 `VkPhysicalDeviceOpacityMicromapFeaturesKHR`，它暴露核心微图功能以及可选的有损压缩功能是否可用；构建器把两者都查询一遍，并记录哪些能力处于启用状态。
+
+@@ b009
+阶段一：分析
+
+@@ b010
+当一个网格被提交给引擎加载时，`OpacityMicromapBuilder` 会检查网格的材质列表。对每个子网格，它查看材质属性并问：这是一个进行 Alpha 测试的材质吗？具体来说：它有没有一张 alpha 遮罩纹理，并且被标记为使用 Alpha 裁剪而不是完整的透明混合？
+
+@@ b011
+如果答案是肯定的，这个子网格就是生成微图的候选。构建器记录哪些子网格需要微图，并为每一个确定合适的细分级别。细分级别的选择目前基于一个简单的启发式规则：构建器查看纹理尺寸，以及网格三角形数与表面积之比。较小三角形上的精细纹理能从更高的细分中受益，而简单 Alpha 图案的大三角形可以用更低的级别。引擎在选择细分级别时还会遵循设备报告的 `maxOpacityLossy4StateSubdivisionLevel` 和 `maxMicromapTriangles` 限制，确保所选参数仍在硬件能表示的范围之内。`Courses/` 文件夹里的一个配置文件记录了这个启发式规则，以及如何按材质覆盖它。
+
+@@ b012
+分析阶段很快，作为普通网格加载的一部分在 CPU 上进行。它的输出是一个每子网格的描述符，供下一阶段使用。
+
+@@ b013
+阶段二：分类
+
+@@ b014
+分类是实质性工作发生的地方。对每个进行 Alpha 测试的子网格，以及其中的每个三角形，构建器在选定的细分级别下遍历所有微三角形。对每个微三角形，它计算微三角形质心在原三角形内的重心坐标，再用这些坐标插值出三角形的 UV 坐标，得到质心在纹理空间中的位置，然后在该 UV 位置对 CPU 侧的 Alpha 纹理采样。
+
+@@ b015
+这里的采样有意保持简单：在质心做一次双线性采样，可选地再和附近几个抖动过的采样取平均，以减少边界处的走样伪影。如果采样到的 Alpha 高于上限阈值（通常为 0.9），微三角形被归类为 Opaque（不透明）；低于下限阈值（通常为 0.1），则是 Transparent（透明）；介于两个阈值之间，就是 Unknown（未知）。
+
+@@ b016
+分类结果被打包进一个紧凑的数组——每个微三角形 2 位——它就是 GPU 微图构建的原始输入。对大网格来说，这一步分类可能花不少时间，所以对要发布的内容，它通常作为离线预处理的一部分执行，而不是在应用启动时进行。引擎两种模式都支持：加载期间在线分类（用于开发），以及从二进制文件加载预分类好的微图数据（用于生产）。
+
+@@ b017
+值得停下来品味一下这里的不对称性。分类步骤只跑一次，而收益在应用渲染的每一帧里不断累积。对一个要发布的游戏或可视化应用来说，回报比巨大。
+
+@@ b018
+阶段三：GPU 构建
+
+@@ b019
+分类数据在 CPU 上就绪后，会被上传到暂存缓冲区，再转移到 GPU 本地内存。接着，构建器填写一个 `VkAccelerationStructureBuildGeometryInfoKHR` 结构体，指定 `type = VK_ACCELERATION_STRUCTURE_TYPE_OPACITY_MICROMAP_KHR`，以及几何体类型 `VK_GEOMETRY_TYPE_MICROMAP_KHR`、使用标志、每三角形的格式描述符、输入数据缓冲区地址和构建操作用的临时缓冲区（scratch buffer）。目标加速结构的句柄先通过调用 `vkCreateAccelerationStructureKHR` 获得——KHR 扩展复用了标准的加速结构创建路径，而不是引入一条专门的微图创建命令。
+
+@@ b020
+然后，构建器把一次 `vkCmdBuildAccelerationStructuresKHR` 调用录进命令缓冲区，由它在设备上执行微图的实际构建。没有主机侧的构建路径——所有微图构建都必须提交到队列。这让加速结构的工作牢牢留在设备侧：硬件的内部数据布局由驱动程序就地确定和应用，不必在主机内存里来回搬运。
+
+@@ b021
+得到的 `VkAccelerationStructureKHR` 句柄和该子网格已有的 BLAS 几何体描述符存在一起。在 `VK_KHR_opacity_micromap` 里，微图不是一种单独的对象类型：扩展有意复用标准的加速结构句柄来表示微图，只靠创建类型来区分。这大大简化了生命周期管理——适用于 BVH 加速结构的同一套创建、屏障和销毁模式，同样适用于微图加速结构，程序员不需要再学一套平行的对象管理规则。这个句柄必须在引用它的 BLAS 构建之前创建，并且在 BLAS 存活期间不能被销毁。
+
+@@ b022
+有个细节值得注意：微图的 `vkCmdBuildAccelerationStructuresKHR` 调用和 BLAS 构建本身一样，录进命令缓冲区并提交到 GPU 队列。微图数据不是在 CPU 上算好、再作为一个普通缓冲区推给 GPU 的——构建步骤会自己做内部的紧凑化和布局变换，把数据打包成遍历硬件的原生格式。引擎用一次提交把新加载网格的所有微图构建发到传输与计算队列上，然后先发出一个信号量，再继续 BLAS 构建。
+
+@@ b023
+把微图接到 BLAS 上
+
+@@ b024
+微图的 `VkAccelerationStructureKHR` 对象本身什么都不做。只有在这份 BLAS 构建或更新之前，把它挂到 BLAS 的几何体描述上，它才会生效。挂接通过 `VkAccelerationStructureTrianglesOpacityMicromapKHR` 结构体完成：把它加到对应子网格的 `VkAccelerationStructureGeometryTrianglesDataKHR` 的 `pNext` 链上。这个结构体里的 `micromap` 字段保存上面创建的那个 `VkAccelerationStructureKHR` 句柄，而 `indexBuffer` 字段——它指明哪个微图条目对应哪个三角形——是一个普通的 `VkDeviceAddress`。这里只接受设备侧地址，与整条管线采用的纯设备侧构建模型一致。
+
+@@ b025
+这个挂接就是人类可读的概念（“这片树叶网格有一张微图”）和硬件可见的结果（“这个 BLAS 的内部表示里含有微图数据”）之间字面意义上的那个环节。带着这条链把 BLAS 构建好之后，之后针对这个 BLAS 的一切遍历查询都会自动查询微图——前提是发起查询的着色器已经声明了必要的执行模式，上一章讨论过这一点。
+
+@@ b026
+挂上微图之后，BLAS 必须重新构建。如果网格是静态的——植被通常如此——这是一次性的开销。如果网格会变形（对微图的使用场景来说不常见，但有可能），微图必须重建，BLAS 也必须相应更新。`OpacityMicromapBuilder` 会记录哪些 BLAS 挂了微图，并在它们的微图数据变化时把它们标记为需要重建。
+
+@@ b027
+阴影着色器只需一处小小的补充
+
+@@ b028
+接下来就近乎优雅了。做完这一大堆基础设施工作——分析、分类、GPU 构建、挂接到 BLAS——阴影着色器只需要增加一处，不需要逻辑上的重写。
+
+@@ b029
+在 `VK_KHR_opacity_micromap` 之下，光线查询着色器必须声明 `OpacityMicromapKHR` 这个 SPIR-V 执行模式，遍历硬件才会应用微图优化。在 GLSL 里，这表现为通过 `GLSL_EXT_opacity_micromap_ray_query_mode` 扩展启用 `gl_EnableOpacityMicromapExt`——着色器文件顶部的一行。没有它——当加速结构含有不透明度微图时——按 SPIR-V 规范的规定，结果是**未定义行为**，而不是优雅地回退到 any-hit 路径。着色器的其余部分原封不动：`rayQueryInitializeEXT`、`rayQueryProceedEXT` 和标准查询函数的调用保持不变。微图对着色器的逻辑仍然是透明的——遍历硬件在着色器层介入之前就处理好了 Opaque 和 Transparent 微三角形，Unknown 微三角形仍然通过和以前相同的机制调用 any-hit 着色器。着色器永远不会知道某个给定的相交是由微图解决的，还是由 any-hit 路径解决的。这一行声明不是逻辑改动；它是 KHR 规范要求的一个选择加入（opt-in），用来确保着色器的作者考虑过微图参与进来的那些细微的遍历顺序影响。
+
+@@ b030
+同学们应该打开 `Courses/` 文件夹里的 `opacity_micromap_builder.cpp`，看看这三个阶段的完整实现；再看 `simple_engine.cpp` 里引擎的主初始化序列，找到 `OpacityMicromapBuilder::buildForScene()` 在哪里被调用。这个集成刻意保持极简——构建器是一个自包含的工具，插进现有的场景加载管线即可，不需要重构它。
+
+@@ b031
+内存与对象生命周期
+
+@@ b032
+构建器创建的每一个微图 `VkAccelerationStructureKHR`，都会连同支撑它的设备内存分配一起，存进一个由它持有的句柄组成的向量里。构建器提供一个 `releaseAll()` 方法，销毁所有微图加速结构并释放它们的设备内存。场景卸载或引擎关闭时会调用它。
+
+@@ b033
+顺序要求很严格：BLAS 必须在它们引用的微图加速结构之前销毁。由于 `VK_KHR_opacity_micromap` 里的微图就是标准的 `VkAccelerationStructureKHR` 对象，没有单独的销毁命令要学——拆掉 BLAS 的那个 `vkDestroyAccelerationStructureKHR` 调用同样能拆掉微图。BLAS 始终持有指向其微图的有效引用；在 KHR 模型里不存在“可丢弃的或可选的微图挂接”这种概念。引擎的拆除顺序遵循这一规则：先销毁所有 BLAS 加速结构，再对微图调用 `releaseAll()`。如果你要修改引擎的关闭流程，请保留这个顺序。
+
+@@ b034
+对拥有许多不同网格类型的超大场景来说，微图内存会越积越多。`OpacityMicromapBuilder` 提供了一个查询微图总内存占用的方法，可以用来实现基于预算的策略：如果微图内存超过阈值，低优先级的子网格（视野内投射阴影的三角形较少的那些）可以用更低的细分级别构建，或者干脆跳过。设备报告的 `maxMicromapTriangles` 属性也决定了一个微图加速结构里能构建的内容上限，构建器在决定是否把大网格拆到多个微图对象上时会遵循这个限制。
+
+@@ b036
+[上一页：深入遍历：GPU 如何使用你的微图](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Courses/Opacity_Micromaps/04_hardware_traversal_with_omm.html) \| [下一页：看出差别，并知道何时使用](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Courses/Opacity_Micromaps/06_results_guidance_and_tradeoffs.html)

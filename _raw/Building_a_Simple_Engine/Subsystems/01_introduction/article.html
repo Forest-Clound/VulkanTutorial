@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subsystems: Introduction :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subsystems: Introduction</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction_to_engine_subsystems">Introduction to Engine Subsystems</a><ul><li data-level="2"><a href="#_what_well_cover">What We’ll Cover</a></li><li data-level="2"><a href="#_why_vulkan_for_audio_and_physics">Why Vulkan for Audio and Physics?</a></li><li data-level="2"><a href="#_practical_considerations_dont_offload_everything_to_the_gpu">Practical considerations: Don’t offload everything to the GPU</a></li><li data-level="2"><a href="#_prerequisites">Prerequisites</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction_to_engine_subsystems"><a class="anchor" href="#_introduction_to_engine_subsystems"></a>Introduction to Engine Subsystems</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In previous chapters, we’ve built the foundation of our simple engine, implementing core components like the rendering pipeline, camera systems, and model loading. Now, we’re ready to expand our engine’s capabilities by adding two critical subsystems: Audio and Physics.</p>
+</div>
+<div class="paragraph">
+<p>These subsystems are essential for creating immersive and interactive experiences in modern games and simulations. While they may seem separate from the graphics pipeline we’ve been focusing on, modern engines can leverage Vulkan’s computational power to enhance both audio processing and physics simulations.</p>
+</div>
+<div class="sect2">
+<h3 id="_what_well_cover"><a class="anchor" href="#_what_well_cover"></a>What We’ll Cover</h3>
+<div class="paragraph">
+<p>This chapter will take you through implementing two crucial engine subsystems that bring games and simulations to life. We’ll begin with an audio subsystem, starting from the fundamentals of playing sounds and music, then advancing to sophisticated techniques like Head-Related Transfer Function (HRTF) processing for convincing 3D spatial audio. The progression shows how Vulkan compute shaders can transform basic audio playback into immersive soundscapes that respond to your 3D world.</p>
+</div>
+<div class="paragraph">
+<p>Our physics subsystem follows a similar path, beginning with essential collision detection and response mechanisms that make objects interact believably. As we develop these foundations, we’ll demonstrate how Vulkan’s parallel processing capabilities can accelerate physics calculations dramatically, enabling simulations with large numbers of interacting objects that would overwhelm traditional CPU-based approaches.</p>
+</div>
+<div class="paragraph">
+<p>Throughout this chapter, we’ll continue our modern C++ approach from previous chapters.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_why_vulkan_for_audio_and_physics"><a class="anchor" href="#_why_vulkan_for_audio_and_physics"></a>Why Vulkan for Audio and Physics?</h3>
+<div class="paragraph">
+<p>The decision to use Vulkan for audio processing and physics simulations might seem unconventional at first, but it represents a forward-thinking approach to engine development that leverages modern hardware capabilities.</p>
+</div>
+<div class="paragraph">
+<p>Modern GPUs provide massive parallel processing power through thousands of cores designed for simultaneous computation. Through Vulkan’s compute shaders, we can harness this computational muscle for tasks far beyond graphics rendering. Audio processing benefits tremendously from parallel operations—imagine processing dozens of simultaneous sound sources with real-time spatial effects, or running complex physics simulations with thousands of interacting objects.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan’s unified memory model creates opportunities for efficiency that traditional separated approaches cannot match. When graphics, audio, and physics processing share memory spaces, we eliminate the costly data transfers that would otherwise shuttle information between CPU and GPU repeatedly. This shared memory architecture enables sophisticated interactions—physics simulations can directly influence particle systems, audio processing can respond to visual effects, and all systems can work together seamlessly.</p>
+</div>
+<div class="paragraph">
+<p>Cross-platform consistency becomes increasingly valuable as projects target multiple devices. By implementing these subsystems through Vulkan, we maintain identical behavior across Windows, Linux, mobile platforms, and emerging devices. This consistency reduces debugging time and ensures that audio and physics behavior remains predictable regardless of deployment target.</p>
+</div>
+<div class="paragraph">
+<p>The performance benefits extend beyond raw computational power. Offloading intensive calculations to the GPU frees CPU resources for game logic, scripting, AI processing, and other tasks that require sequential processing or complex branching. This separation allows each processor type to focus on tasks it handles most efficiently.</p>
+</div>
+<div class="paragraph">
+<p>Additionally, the intention here is to offer a perspective of using Vulkan
+for more than just Graphics in your application.  Our goal with this tutorial
+ isn’t to provide you a production quality game engine.  It’s to provide you
+ with the tools necessary to tackle any Vulkan application development and to
+  think critically about how your applications can benefit from the GPU.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_practical_considerations_dont_offload_everything_to_the_gpu"><a class="anchor" href="#_practical_considerations_dont_offload_everything_to_the_gpu"></a>Practical considerations: Don’t offload everything to the GPU</h3>
+<div class="paragraph">
+<p>While Vulkan compute can deliver impressive speedups, it’s not always advisable to offload every subsystem to the GPU—especially on mobile:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Mobile power and thermals: Many phones and tablets use big.LITTLE CPU clusters and mobile GPUs that are power/thermal constrained. Sustained heavy GPU compute can quickly lead to thermal throttling, causing frame rate drops and inconsistent latency.</p>
+</li>
+<li>
+<p>Scheduling and latency: GPUs excel at throughput, but certain tasks (tight control loops, small pointer-heavy updates) can prefer CPU execution due to launch overheads and scheduling latency.</p>
+</li>
+<li>
+<p>Determinism and debugging: For gameplay-critical physics, determinism and step-by-step debugging on the CPU can be advantageous. Consider keeping broad-phase or whole-physics on the CPU on mobile, or use a hybrid approach (e.g., CPU broad-phase + GPU narrow-phase).</p>
+</li>
+<li>
+<p>Memory bandwidth: On integrated architectures, GPU/CPU share memory bandwidth. Aggressively moving everything to GPU can contend with graphics and hurt frame time and battery life.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Audio-specific guidance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Prefer platform audio APIs and any available dedicated audio hardware/DSP when feasible (for mixing, resampling, effects). This path often provides lower latency, better power characteristics, and more predictable behavior across devices.</p>
+</li>
+<li>
+<p>HRTF support in dedicated hardware is not widespread in the wild. Many consumer devices rely on software HRTF in the OS or application. Evaluate your needs: a software HRTF pipeline may be perfectly adequate; reserving GPU compute strictly for spatial audio is rarely necessary unless you have many sources or complex effects.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Practical recommendations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Profile first: Establish CPU and GPU baselines before moving work.</p>
+</li>
+<li>
+<p>Favor hybrid designs: Offload the clearly parallel, heavy kernels (e.g., batched constraint solves, FFT/IR convolution) while keeping control/coordination on CPU.</p>
+</li>
+<li>
+<p>Plan for mobility: Provide runtime toggles to switch between CPU/GPU paths based on device class, thermal state, and power mode.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_prerequisites"><a class="anchor" href="#_prerequisites"></a>Prerequisites</h3>
+<div class="paragraph">
+<p>This chapter builds extensively on the engine architecture and Vulkan foundations established in previous chapters. The modular design patterns we’ve implemented become crucial when adding subsystems that need to integrate cleanly with existing rendering, camera, and resource management systems.</p>
+</div>
+<div class="paragraph">
+<p>Experience with Vulkan compute shaders is essential, as we’ll leverage compute capabilities to accelerate both audio processing and physics calculations. If you haven’t worked through the compute shader sections in the main tutorial, review them before proceeding—the parallel processing concepts and GPU memory management techniques translate directly to our subsystem implementations.</p>
+</div>
+<div class="paragraph">
+<p>A basic understanding of audio and physics concepts in game development will help you appreciate the design decisions we make throughout the implementation. While we’ll explain the fundamentals as we build each system, familiarity with concepts like sound attenuation, collision detection, and rigid body dynamics will deepen your understanding of how these subsystems serve the broader goals of interactive applications.</p>
+</div>
+<div class="paragraph">
+<p>You should also be familiar with the following chapters from the main tutorial:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Basic Vulkan concepts:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../03_Drawing_a_triangle/03_Drawing/01_Command_buffers.html" class="xref page">Command buffers</a></p>
+</li>
+<li>
+<p><a href="../../03_Drawing_a_triangle/02_Graphics_pipeline_basics/00_Introduction.html" class="xref page">Graphics pipelines</a></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><a href="../../04_Vertex_buffers/00_Vertex_input_description.html" class="xref page">Vertex</a> and <a href="../../04_Vertex_buffers/03_Index_buffer.html" class="xref page">index buffers</a></p>
+</li>
+<li>
+<p><a href="../../05_Uniform_buffers/00_Descriptor_set_layout_and_buffer.html" class="xref page">Uniform buffers</a></p>
+</li>
+<li>
+<p><a href="../../11_Compute_Shader.html" class="xref page">Compute shaders</a></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Let’s begin by exploring how to implement a basic audio subsystem and then enhance it with Vulkan’s computational capabilities.</p>
+</div>
+<div class="paragraph">
+<p><a href="../Loading_Models/09_conclusion.html" class="xref page">Previous: Loading Models Conclusion</a> | <a href="02_audio_basics.html" class="xref page">Next: Audio Basics</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

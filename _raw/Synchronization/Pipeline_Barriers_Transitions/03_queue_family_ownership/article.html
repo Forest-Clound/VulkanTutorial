@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Queue Family Ownership: The Handshake :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Queue Family Ownership: The Handshake</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_we_transfer_ownership">Why We Transfer Ownership</a></li><li data-level="1"><a href="#_the_release_and_acquire_handshake">The Release and Acquire Handshake</a><ul><li data-level="2"><a href="#_1_the_release_operation_source_queue">1. The Release Operation (Source Queue)</a></li><li data-level="2"><a href="#_2_the_acquire_operation_destination_queue">2. The Acquire Operation (Destination Queue)</a></li></ul></li><li data-level="1"><a href="#_orchestration_with_semaphores">Orchestration with Semaphores</a></li><li data-level="1"><a href="#_simple_engine_resource_handoff">Simple Engine: Resource Handoff</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_we_transfer_ownership"><a class="anchor" href="#_why_we_transfer_ownership"></a>Why We Transfer Ownership</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In many high-performance Vulkan engines, we don’t just use a single "Graphics" queue for everything. We might use a dedicated <strong>Transfer Queue</strong> for background asset streaming or a <strong>Compute Queue</strong> for asynchronous post-processing. However, Vulkan resources (buffers and images) are generally "owned" by a specific queue family if they were created with <code>vk::SharingMode::eExclusive</code>.</p>
+</div>
+<div class="paragraph">
+<p>If you want to move an image from your Transfer queue (where you just uploaded it) to your Graphics queue (where you want to draw it), you must perform an explicit <strong>Queue Family Ownership Transfer</strong>. This is a two-step "handshake" that involves a release operation on the source queue and an acquire operation on the destination queue.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_release_and_acquire_handshake"><a class="anchor" href="#_the_release_and_acquire_handshake"></a>The Release and Acquire Handshake</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The transfer happens by recording a pipeline barrier on both queues. Crucially, both barriers must specify the source and destination queue family indices.</p>
+</div>
+<div class="sect2">
+<h3 id="_1_the_release_operation_source_queue"><a class="anchor" href="#_1_the_release_operation_source_queue"></a>1. The Release Operation (Source Queue)</h3>
+<div class="paragraph">
+<p>On the queue that currently owns the resource, you record a barrier that "releases" it. The <code>srcQueueFamilyIndex</code> is your current queue, and the <code>dstQueueFamilyIndex</code> is the queue you are sending it to.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> releaseBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eAllTransfer,
+    .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+    .dstStageMask = vk::PipelineStageFlagBits2::eNone, <span class="hljs-comment">// No stage on this queue</span>
+    .dstAccessMask = vk::AccessFlagBits2::eNone,     <span class="hljs-comment">// No access on this queue</span>
+    .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .srcQueueFamilyIndex = transferQueueIndex,
+    .dstQueueFamilyIndex = graphicsQueueIndex,
+    .image = texture.image(),
+    .subresourceRange = subresourceRange
+};
+
+<span class="hljs-comment">// Record on Transfer Command Buffer</span>
+transferCommandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;releaseBarrier});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_2_the_acquire_operation_destination_queue"><a class="anchor" href="#_2_the_acquire_operation_destination_queue"></a>2. The Acquire Operation (Destination Queue)</h3>
+<div class="paragraph">
+<p>On the target queue, you record a barrier that "acquires" the resource. The indices remain the same, but now the <code>srcStageMask</code> and <code>srcAccessMask</code> are set to <code>eNone</code> because those stages happened on a different queue.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">auto</span> acquireBarrier = vk::ImageMemoryBarrier2{
+    .srcStageMask = vk::PipelineStageFlagBits2::eNone,
+    .srcAccessMask = vk::AccessFlagBits2::eNone,
+    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+    .oldLayout = vk::ImageLayout::eTransferDstOptimal,
+    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+    .srcQueueFamilyIndex = transferQueueIndex,
+    .dstQueueFamilyIndex = graphicsQueueIndex,
+    .image = texture.image(),
+    .subresourceRange = subresourceRange
+};
+
+<span class="hljs-comment">// Record on Graphics Command Buffer</span>
+graphicsCommandBuffer.pipelineBarrier2(vk::DependencyInfo{.imageMemoryBarrierCount = <span class="hljs-number">1</span>, .pImageMemoryBarriers = &amp;acquireBarrier});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_orchestration_with_semaphores"><a class="anchor" href="#_orchestration_with_semaphores"></a>Orchestration with Semaphores</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Recording the barriers is only half the battle. You also need to ensure that the Graphics queue doesn’t try to acquire the resource before the Transfer queue has released it. This is typically handled with a <strong>Semaphore</strong>. The Transfer queue signals a semaphore upon completion of its command buffer, and the Graphics queue waits on that same semaphore before executing its own acquire barrier.</p>
+</div>
+<div class="paragraph">
+<p>This handshake is one of the more complex parts of Vulkan synchronization, but it’s essential for building a multi-threaded, non-blocking engine architecture. In modern Vulkan, we prefer <strong>Timeline Semaphores</strong> for this orchestration, as they allow us to track this progress with a simple monotonic counter, which we’ll cover in detail in the next chapter.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_resource_handoff"><a class="anchor" href="#_simple_engine_resource_handoff"></a>Simple Engine: Resource Handoff</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we avoid the complexity of ownership transfers where possible by using <code>vk::SharingMode::eConcurrent</code> when creating our major buffers and images. If the hardware supports it, this allows multiple queue families (like our <code>transferQueue</code> and <code>graphicsQueue</code>) to access the same memory concurrently without an explicit "Release/Acquire" barrier.</p>
+</div>
+<div class="admonitionblock warning">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-warning" title="Warning"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>While <code>eConcurrent</code> is convenient, using it for <strong>images</strong> can result in lower performance on some hardware implementations compared to <code>eExclusive</code> with explicit ownership transfers. For buffers, the impact is generally negligible, but for high-performance image handling, the "handshake" is often preferred.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>However, even with <code>eConcurrent</code>, you still need to synchronize the <strong>execution</strong> of those queues! In <code>Simple Engine</code>, we use a dedicated <strong>Transfer Semaphore</strong> to ensure that our graphics queue doesn’t start sampling a texture until the transfer queue has finished its work. This is handled during the <code>Renderer::ProcessPendingMeshUploads</code> call, ensuring that all background uploads are correctly "visible" to the graphics hardware before the next frame begins.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_image_barrier.html" class="xref page">The Image Barrier</a> | Next: <a href="04_global_vs_local_barriers.html" class="xref page">Global vs. Local Barriers</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,59 @@
+@@ b001
+管理并发帧：重构主循环
+
+@@ b002
+目标：重叠而不乱套
+
+@@ b003
+在途帧系统的目的很简单：在 CPU 准备后续帧的同时让 GPU 保持忙碌。难点在于既不弄坏数据，又不引入无界的延迟。有了时间线信号量，我们可以用一个干净利落的方式来表达这件事：单个单调的值，表示“第 N 帧已完成”。
+
+@@ b004
+一种实用的结构
+
+@@ b005
+我们会用一圈按帧组织的数据（命令缓冲区、描述符集、瞬态缓冲区）。每一帧都关联着一个时间线值，标记出什么时候复用这些资源才是安全的。
+
+@@ b007
+用时间线把关的主循环
+
+@@ b008
+每一帧，从环里取出下一个 `FrameContext`。在动用它的任何资源之前，先确认全局时间线已经越过了这些资源上次使用时的值。
+
+@@ b010
+不靠栅栏的 CPU 节流
+
+@@ b011
+为了限制延迟（比如只允许 2–3 个在途帧），在开始新的一帧之前，先等待对应于“最老的在途帧已完成”的那个值。完全不需要逐帧的栅栏。
+
+@@ b013
+这种方式把流量控制集中到一个易于调试的计数器上。下一节我们会用同一个计数器对资源的销毁和复用做出精确、低开销的决策。
+
+@@ b014
+如何在简单引擎中实现
+
+@@ b015
+要在 `Simple Engine` 中实现这一点，我们将重构 `Renderer::Render` 方法。目前它靠 `inFlightFences[currentFrame]` 来让 CPU 停下来等待。我们将用一个单独的 `Renderer::frameTimeline` 信号量替换它。
+
+@@ b016
+新的逻辑是这样的：
+
+@@ b017
+**计算退休值（retire value）**：不再用 `waitForFences`，而是为当前帧槽位计算 `retireValue`。它就是这个槽位上次提交时被赋予的时间线值（比如 `frameTimelineValue[currentFrame]`）。
+
+@@ b018
+**在时间线上等待**：我们调用 `device.waitSemaphores` 来等待那个 `retireValue`。这就确保 GPU 已经用完与这个帧槽位关联的资源（命令缓冲区、描述符集）。
+
+@@ b019
+**提交时发出信号**：调用 `queue.submit2` 时，我们会附带一个 `vk::SemaphoreSubmitInfo`，用一个新递增的值向 `frameTimeline` 发出信号。
+
+@@ b020
+**更新帧槽位**：我们会把这个新的信号值存进 `frameTimelineValue[currentFrame]`，这样等环转回到这个槽位时，就可以等待它。
+
+@@ b021
+这次重构让我们可以彻底移除 `inFlightFences` 数组，简化资源管理，也更容易把其他异步系统接入同一个“主时钟”。
+
+@@ b022
+导航
+
+@@ b023
+上一页：[简介](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/01_introduction.html) \| 下一页：[资源生命周期](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/03_resource_lifetimes.html)

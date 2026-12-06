@@ -1,0 +1,57 @@
+b001 h1       L10    | Optimization Techniques: Squeezing the Silicon
+b002 p        L12    | Profiling has identified your bottlenecks. You know which layers are slow and whether you are bound by memory bandwidth or compute throughput. Now, it is time to apply the **Optimization Recipes** that turn a prototype into a production-grade inference engine.
+b003 p        L14    | In this chapter, we will master the three pillars of GPU optimization: **Data Reuse** (Tiling), **Instruction Efficiency** (Fusion), and **Hardware Acceleration** (FP16/Quantization). These aren’t just micro-optimizations; applied correctly, they can provide a **10x to 50x** speedup over naive implementations.
+b004 h2       L16    | The GPU Memory Hierarchy: The Speed of Light
+b005 p        L18    | To optimize, you must understand the "Cost of Distance."
+b006 row      L20    | Memory Type | Latency (Approx) | Bandwidth
+b007 row      L22    | **Registers** | 1 cycle | \> 100 TB/s
+b008 row      L23    | **Shared Memory (L1)** | 20-30 cycles | 10-20 TB/s
+b009 row      L24    | **VRAM (DRAM)** | 400-800 cycles | 0.5-2 TB/s
+b010 p        L26    | Every time your shader reads from VRAM, it’s like a person driving across the country to get a glass of water. **Optimization is the art of keeping that water in the kitchen (Shared Memory) or in your hand (Registers).**
+b011 h2       L28    | Shared Memory Tiling: The Software Cache
+b012 p        L30    | Most ML kernels (Convolution, Matrix Multiplication) are **Memory Bound**. The compute units are hungry for data, but the memory bus is too slow. The solution is **Shared Memory**—a pool of high-speed memory that lives directly on the Compute Unit.
+b013 h3       L32    | The Concept: Tile and Halo
+b014 p        L34    | Think of a 3x3 convolution. Every output pixel needs a 3x3 patch of input. If you calculate 256 output pixels (16x16 workgroup) naively: \* Each thread loads 9 pixels. \* Total loads: `⟦256 \times 9 = 2,304⟧` .
+b015 p        L36    | In a **Tiled** approach, the threads cooperatively load a single 18x18 "Tile" into shared memory. \* Total loads: `⟦18 \times 18 = 324⟧` . \* **The Gain**: `⟦7\times⟧` reduction in VRAM traffic.
+b016 h3       L38    | Implementing the Tile
+b017 p        L40    | To implement this, we must calculate the **Local ID** (position within the tile) and handle the **Halo** (the extra pixels needed around the edges).
+b018 code glsl     L43    (31 lines, kept as is)
+b019 h3       L76    | Avoiding Bank Conflicts
+b020 p        L78    | Shared memory is organized into **Banks**. If two threads in a warp try to access different numbers in the **same** bank at the same time, the GPU stalls. This is a **Bank Conflict**.
+b021 p        L80    | **Pro Tip**: If your tile width is a multiple of the bank count (usually 32), add 1 to the width: `shared float tile[18][19]`. This "swizzles" the memory layout so that vertical columns no longer fall into the same bank.
+b022 h2       L82    | Kernel Fusion: Fighting the Memory Wall
+b023 p        L84    | In a typical network, you might have: **Convolution `⟦\to⟧` Bias Add `⟦\to⟧` Batch Norm `⟦\to⟧` ReLU**.
+b024 p        L86    | If you implement these as four separate kernels, you are writing and reading from VRAM four times.
+b025 p        L88    | `⟦\text{Naive Traffic} = \text{Read(In)} + \text{Write(Conv)} + \text{Read(Conv)} + \text{Write(Bias)} + \dots⟧`
+b026 p        L90    | **Kernel Fusion** merges these into a single compute dispatch. The intermediate values stay in the GPU’s **Registers**.
+b027 h3       L92    | The Fused Recipe
+b028 p        L94    | A professional "Fused Convolution" kernel looks like this:
+b029 code glsl     L97    (13 lines, kept as is)
+b030 p        L112   | Fusion is the single most effective way to optimize deep networks like MobileNet or ResNet, where many layers are tiny and bandwidth-limited.
+b031 h2       L114   | Vectorization: NC/4HW4 Layout
+b032 p        L116   | Most GPUs have 128-bit wide memory buses. If you read a single `float` (32-bit), you are only using 25% of the potential bandwidth.
+b033 p        L118   | Advanced ML engines use **NC/4HW4** layout. This means you group 4 channels together into a single `vec4`.
+b034 li       L120   | Instead of `float data[]`, your buffer is `vec4 data[]`.
+b035 li       L121   | A single load instruction now fetches 4 channels at once.
+b036 li       L122   | The GPU hardware is optimized for `vec4` dot products.
+b037 p        L124   | `⟦\text{Throughput Gain} \approx 4\times⟧`
+b038 p        L126   | In your shader, your inner loop becomes:
+b039 code glsl     L129   (3 lines, kept as is)
+b040 h2       L134   | Subgroup Shuffles: Communication Without Memory
+b041 p        L136   | If you need to share data between threads (like in a Max-Pool or Softmax), don’t reach for Shared Memory immediately. Use **Subgroup Shuffles** (requires `GL_KHR_shader_subgroup_basic`).
+b042 p        L138   | A shuffle allows thread 0 to "reach out" and read a register directly from thread 1.
+b043 code glsl     L141   (3 lines, kept as is)
+b044 p        L146   | This is **10x faster** than Shared Memory because it never touches any memory controller—it happens entirely within the execution unit’s register file.
+b045 h2       L148   | Async Compute: Overlapping the World
+b046 p        L150   | Vulkan allows you to submit work to multiple **Queues**. If your ML inference is running on the **Compute Queue**, it can run simultaneously with your UI rendering on the **Graphics Queue**.
+b047 li       L152   | **The Secret**: If your GPU has idle compute units while it’s busy rasterizing shadows, the Compute Queue will "fill the gaps," effectively making your ML inference cost **Zero milliseconds** of frame time.
+b048 h3       L154   | The Multi-Queue Handshake
+b049 p        L156   | Use **Timeline Semaphores** to coordinate: 1. Graphics Queue signals "Frame Ready". 2. Compute Queue waits, runs Preprocessing + Inference, signals "Result Ready". 3. Graphics Queue waits, renders the AI labels on the next frame.
+b050 h2       L158   | Summary: The Optimization Workflow
+b051 li       L160   | **Fuse** everything. Never write intermediate results to VRAM.
+b052 li       L161   | **Vectorize** your data into `vec4` (NC/4HW4) to saturate the memory bus.
+b053 li       L162   | **Tile** high-intensity convolutions using Shared Memory.
+b054 li       L163   | **Use Subgroups** for reductions (Max, Sum) to avoid Shared Memory stalls.
+b055 li       L164   | **Overlap** everything with Async Compute.
+b056 p        L166   | With these techniques, you have transformed your Vulkan implementation from a functional prototype into a high-performance engine capable of real-time AI in the most demanding environments.
+b057 p        L168   | [Previous: Performance Profiling](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/04_performance_profiling.html) \| [Next: Desktop Applications](https://docs.vulkan.org/tutorial/latest/ML_Inference/Desktop_Applications/01_introduction.html)

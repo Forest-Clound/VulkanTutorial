@@ -1,0 +1,112 @@
+# Synchronization/introduction 译文 1/1（b001–b037）
+
+@@ b001
+同步 2：掌握 GPU/CPU 握手
+
+@@ b002
+简介
+
+@@ b003
+欢迎来到**同步 2（Synchronization 2）**教程系列！如果你在 Vulkan 上花过不少时间，很可能已经撞上过那堵“同步之墙（Sync Wall）”。就是这样的时刻：你的代码在开发机上跑得好好的，换一台机器却闪烁不停；或者你发现自己的高性能 GPU 有一半时间在等一个过度保守的屏障（barrier）。
+
+@@ b004
+同步可以说是 Vulkan 中最具挑战性的部分，但也是最强大的部分。它是我们用来精确告诉硬件数据如何流经管线的语言。在本系列中，我们将超越传统的 Vulkan 1.0 同步系统——那些支离破碎的位掩码和二值信号量（binary semaphore）——转而拥抱现代标准：**同步 2** 和**时间线信号量（timeline semaphore）**。
+
+@@ b005
+为什么需要新系统？
+
+@@ b006
+Vulkan 1.0 的同步在控制力上是一次突破，但它出了名地难以使用和理解。最初的管线屏障被拆分在多个结构体里，阶段掩码（stage mask）常常让人觉得是为十年前的硬件设计的——因为说起来，它确实是十年前设计的。截至本文撰写时，Vulkan 已经 10 岁了，现代技术和现代硬件带来了一些更好的做法，同时保持着同等的控制力。
+
+@@ b007
+同步 2 最初以扩展的形式到来，现在已是 Vulkan 1.3 的核心组成部分。它把所有东西统一到 `vk::DependencyInfo` 结构体中，从而简化了这幅图景。它提供了一种更清晰、更直观的依赖定义方式，使用 64 位掩码，能够以外科手术般的精度瞄准现代硬件单元——比如任务着色器（task shader）和网格着色器（mesh shader）。
+
+@@ b008
+当我们把它与**时间线信号量**结合使用时，就从“二值”信号（开或关）的世界进入了单调计数器（monotonic counter）的世界。这让我们可以把整个 GPU/CPU 的执行当作一条统一的时间线来对待，大幅简化了在途帧（frames in flight）和异步工作的管理。
+
+@@ b009
+你将学到什么
+
+@@ b010
+这可不只是一份 API 调用清单。我们要构建的是一套引擎级的同步架构。在整个系列中，我们将：
+
+@@ b011
+**解构依赖**：我们将深入底层，看看 GPU 究竟是如何处理内存的，以及为什么光靠“执行依赖（execution dependency）”还不足以防止数据损坏。
+
+@@ b012
+**掌握新屏障**：你将学会如何用 `vk::DependencyInfo` 取代旧式屏障，让代码更整洁、性能更好。
+
+@@ b013
+**驾驭时间线**：我们将把时间线信号量实现为引擎的“主时钟”，用更健壮的单调计数器取代栅栏（fence）和二值信号量。
+
+@@ b014
+**为并发而设计**：我们将重构引擎主循环，让它能处理多个在途帧，并实现与主图形工作重叠的异步计算和传输操作。
+
+@@ b015
+**利用现代 Vulkan**：我们将深入 Vulkan 1.4 的特性，包括**主机图像复制（host image copy）**和**动态渲染**中的瓦片本地读取，始终站在 API 的最前沿。
+
+@@ b016
+前置要求
+
+@@ b017
+本系列被定位为一个“高级主题”，直接建立在我们主 Vulkan 教程所奠定的基础之上。我们假设你已经熟悉：
+
+@@ b018
+基本的 Vulkan 渲染循环（命令缓冲区、管线和描述符集）。
+
+@@ b019
+现代 C++（RAII、智能指针和基本模板）。
+
+@@ b020
+图形管线的基本概念（顶点/片元阶段）。
+
+@@ b021
+如果你是 Vulkan 新手，我们强烈建议先完成[主教程](https://docs.vulkan.org/tutorial/latest/00_Introduction.html)。对于跟随我们引擎构建之旅的读者，本系列与[构建简单的引擎](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/introduction.html)教程完美互补，提供真正专业级渲染器所需的深入同步知识。
+
+@@ b022
+关于工具的说明
+
+@@ b023
+在本系列中，所有着色器示例都将使用 **Slang**。Slang 的生产力特性，以及它面向 Vulkan SPIR-V 的天然能力，使它成为现代同步的完美搭档。我们还会大量依靠 **LunarG 同步验证（synchronization validation）**层——当你要手动追查“读后写”（Write-After-Read，WAR）和“写后读”（Read-After-Write，RAW）冒险（hazard）时，它是你最好的朋友，这类冒险手动排查起来非常困难。
+
+@@ b024
+让我们从拆解一个依赖开始，看看它究竟是由什么构成的。
+
+@@ b025
+本系列章节
+
+@@ b026
+[依赖的剖析](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/01_introduction.html) - 理解数据如何在管线中移动这一核心机制。
+
+@@ b027
+[管线屏障与图像布局转换](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/01_introduction.html) - 掌握新的屏障系统。
+
+@@ b028
+[时间线信号量：主时钟](https://docs.vulkan.org/tutorial/latest/Synchronization/Timeline_Semaphores/01_introduction.html) - 迈向单调计数器的世界。
+
+@@ b029
+[在途帧架构](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/01_introduction.html) - 构建引擎的心跳。
+
+@@ b030
+[异步计算与执行重叠](https://docs.vulkan.org/tutorial/latest/Synchronization/Async_Compute_Overlap/01_introduction.html) - 让你的 GPU 工作并行化。
+
+@@ b031
+[传输队列与资产流送同步](https://docs.vulkan.org/tutorial/latest/Synchronization/Transfer_Queues_Streaming/01_introduction.html) - 流送资产而不卡顿。
+
+@@ b032
+[动态渲染中的同步](https://docs.vulkan.org/tutorial/latest/Synchronization/Dynamic_Rendering_Sync/01_introduction.html) - 无通道世界里的现代同步。
+
+@@ b033
+[主机图像复制与内存映射同步](https://docs.vulkan.org/tutorial/latest/Synchronization/Host_Image_Copies_Memory_Sync/01_introduction.html) - 直接的 CPU 到 GPU 内存管理。
+
+@@ b034
+[用同步验证调试](https://docs.vulkan.org/tutorial/latest/Synchronization/Synchronization_Validation/01_introduction.html) - 让工具帮你找到冒险。
+
+@@ b035
+[性能分析、合批与优化](https://docs.vulkan.org/tutorial/latest/Synchronization/Profiling_Optimization/01_introduction.html) - 榨出最后每一毫秒。
+
+@@ b036
+导航
+
+@@ b037
+下一页：[依赖的剖析](https://docs.vulkan.org/tutorial/latest/Synchronization/Anatomy_of_a_Dependency/01_introduction.html)

@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loading Models: Asset Pipeline Concepts :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Loading Models: Asset Pipeline Concepts</h1>
+<div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="#_understanding_asset_pipelines">1. Understanding Asset Pipelines</a>
+<ul class="sectlevel2">
+<li><a href="#_asset_organization_concepts">1.1. Asset Organization Concepts</a></li>
+<li><a href="#_asset_pipeline_concepts">1.2. Asset Pipeline Concepts</a></li>
+<li><a href="#_artist_engine_collaboration_concepts">1.3. Artist-Engine Collaboration Concepts</a></li>
+<li><a href="#_development_to_production_concepts">1.4. Development to Production Concepts</a></li>
+<li><a href="#_implementation_considerations">1.5. Implementation Considerations</a></li>
+</ul>
+</li>
+<li><a href="#_our_project_implementation">2. Our Project Implementation</a>
+<ul class="sectlevel2">
+<li><a href="#_file_formats_and_directory_structure">2.1. File Formats and Directory Structure</a></li>
+<li><a href="#_tools_and_libraries">2.2. Tools and Libraries</a></li>
+<li><a href="#_integration_with_engine_architecture">2.3. Integration with Engine Architecture</a></li>
+<li><a href="#_artist_workflow">2.4. Artist Workflow</a></li>
+<li><a href="#_runtime_loading">2.5. Runtime Loading</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="_understanding_asset_pipelines"><a class="anchor" href="#_understanding_asset_pipelines"></a>1. Understanding Asset Pipelines</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After exploring engine architecture and camera systems, it’s important to understand how 3D assets are managed in rendering engines. A well-designed asset pipeline is crucial for efficiently handling models, textures, and other resources in any production environment.</p>
+</div>
+<div class="sect2">
+<h3 id="_asset_organization_concepts"><a class="anchor" href="#_asset_organization_concepts"></a>1.1. Asset Organization Concepts</h3>
+<div class="paragraph">
+<p>When designing an asset organization system, consider these key principles:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Categorization</strong> - Group similar assets together</p>
+</li>
+<li>
+<p><strong>Hierarchy</strong> - Use a nested structure to manage complexity</p>
+</li>
+<li>
+<p><strong>Discoverability</strong> - Make assets easy to find and reference</p>
+</li>
+<li>
+<p><strong>Scalability</strong> - Design for growth as your project expands</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Here’s an example of how assets might be organized in a final product, demonstrating all four principles:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">assets/
+  ├── models/                  <span class="hljs-comment">// 3D model files (Categorization)</span>
+  │   ├── characters/          <span class="hljs-comment">// Character models (Hierarchy)</span>
+  │   │   ├── player/          <span class="hljs-comment">// Player character models (Hierarchy)</span>
+  │   │   └── npc/             <span class="hljs-comment">// Non-player character models (Hierarchy)</span>
+  │   ├── environments/        <span class="hljs-comment">// Environment models</span>
+  │   │   ├── indoor/          <span class="hljs-comment">// Indoor environment models</span>
+  │   │   └── outdoor/         <span class="hljs-comment">// Outdoor environment models</span>
+  │   └── props/               <span class="hljs-comment">// Prop models</span>
+  ├── textures/                <span class="hljs-comment">// Texture files (Categorization)</span>
+  │   ├── common/              <span class="hljs-comment">// Shared textures (Discoverability)</span>
+  │   └── high_resolution/     <span class="hljs-comment">// High-res textures for close-up views (Scalability)</span>
+  ├── shaders/                 <span class="hljs-comment">// Shader files</span>
+  │   ├── core/                <span class="hljs-comment">// Essential shaders (Discoverability)</span>
+  │   ├── effects/             <span class="hljs-comment">// Special effect shaders</span>
+  │   └── mobile/              <span class="hljs-comment">// Mobile-optimized shaders (Scalability)</span>
+  └── config/                  <span class="hljs-comment">// Configuration files</span>
+      └── quality_presets/     <span class="hljs-comment">// Different quality settings (Scalability)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This example demonstrates all four principles:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Categorization</strong>: Assets are grouped by type (models, textures, shaders, config)</p>
+</li>
+<li>
+<p><strong>Hierarchy</strong>: Assets are organized in a nested structure (e.g., models &gt; characters &gt; player)</p>
+</li>
+<li>
+<p><strong>Discoverability</strong>: Common assets are placed in dedicated folders (e.g., common textures, core shaders) making them easy to find</p>
+</li>
+<li>
+<p><strong>Scalability</strong>: The structure accommodates different quality levels and platform-specific assets (e.g., high-resolution textures, mobile shaders, quality presets)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The specific organization should be tailored to your project’s needs, but the underlying principles remain consistent across different engines.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_asset_pipeline_concepts"><a class="anchor" href="#_asset_pipeline_concepts"></a>1.2. Asset Pipeline Concepts</h3>
+<div class="paragraph">
+<p>A professional asset pipeline typically involves several stages, regardless of the specific engine implementation:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Creation</strong> - Artists create models in 3D modeling software</p>
+</li>
+<li>
+<p><strong>Export</strong> - Models are exported to interchange formats suitable for game engines</p>
+</li>
+<li>
+<p><strong>Validation</strong> - Models are checked for issues (e.g., incorrect scale, missing textures)</p>
+</li>
+<li>
+<p><strong>Optimization</strong> - Models are optimized for runtime performance</p>
+</li>
+<li>
+<p><strong>Conversion</strong> - Development assets are converted to production-ready formats</p>
+</li>
+<li>
+<p><strong>Integration</strong> - Assets are imported into the engine</p>
+</li>
+<li>
+<p><strong>Runtime Loading</strong> - The engine loads assets efficiently during execution</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>When designing an asset pipeline, consider these important factors:</p>
+</div>
+<div class="sect3">
+<h4 id="_file_format_selection"><a class="anchor" href="#_file_format_selection"></a>1.2.1. File Format Selection</h4>
+<div class="paragraph">
+<p>Different file formats offer different trade-offs:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Interchange Formats</strong> (e.g., glTF, FBX, Collada)</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Widely supported by modeling tools, preserve most data</p>
+</li>
+<li>
+<p>Cons: May contain unnecessary data, not optimized for runtime</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Runtime Formats</strong> (e.g., glb, engine-specific binary formats)</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Optimized for loading speed and memory usage</p>
+</li>
+<li>
+<p>Cons: May not be editable outside the engine</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_texture_compression"><a class="anchor" href="#_texture_compression"></a>1.2.2. Texture Compression</h4>
+<div class="paragraph">
+<p>Texture compression is crucial for performance:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Development Formats</strong> (e.g., PNG, JPEG)</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Lossless or high quality, widely supported by editing tools</p>
+</li>
+<li>
+<p>Cons: Large file sizes, not optimized for GPU</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Runtime Formats</strong> (e.g., ktx, compressed GPU formats)</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Smaller file sizes, directly usable by GPU</p>
+</li>
+<li>
+<p>Cons: May have quality loss, platform-specific considerations</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_asset_bundling"><a class="anchor" href="#_asset_bundling"></a>1.2.3. Asset Bundling</h4>
+<div class="paragraph">
+<p>Consider how assets are packaged:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Separate Files</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Easier to update individual assets, simpler version control</p>
+</li>
+<li>
+<p>Cons: More file operations, potential for missing dependencies</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Bundled Assets</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Pros: Fewer file operations, guaranteed dependencies</p>
+</li>
+<li>
+<p>Cons: Larger atomic updates, more complex version control</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_artist_engine_collaboration_concepts"><a class="anchor" href="#_artist_engine_collaboration_concepts"></a>1.3. Artist-Engine Collaboration Concepts</h3>
+<div class="paragraph">
+<p>Successful integration of art assets into a rendering engine requires clear communication and established workflows between artists and programmers. Here are key concepts to consider:</p>
+</div>
+<div class="sect3">
+<h4 id="_technical_specifications"><a class="anchor" href="#_technical_specifications"></a>1.3.1. Technical Specifications</h4>
+<div class="paragraph">
+<p>Regardless of the specific engine, you’ll need to define:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Coordinate System</strong> - Different applications use different coordinate systems (e.g., Y-up vs. Z-up)</p>
+</li>
+<li>
+<p><strong>Scale</strong> - Establish a consistent scale (e.g., 1 unit = 1 meter or 1 unit = 1 foot)</p>
+</li>
+<li>
+<p><strong>Origin Placement</strong> - Define where the origin point should be for different asset types</p>
+</li>
+<li>
+<p><strong>Level of Detail</strong> - Specify polygon count ranges for different asset types and usage scenarios</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_workflow_documentation"><a class="anchor" href="#_workflow_documentation"></a>1.3.2. Workflow Documentation</h4>
+<div class="paragraph">
+<p>Create documentation that addresses:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Naming Conventions</strong> - Consistent naming helps with organization and automation</p>
+</li>
+<li>
+<p><strong>Material Standards</strong> - Define how materials should be structured (e.g., PBR parameters)</p>
+</li>
+<li>
+<p><strong>Export Settings</strong> - Document the correct export settings for your chosen interchange formats</p>
+</li>
+<li>
+<p><strong>Quality Checklists</strong> - Provide criteria for validating assets before submission</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_technical_art_bridge"><a class="anchor" href="#_technical_art_bridge"></a>1.3.3. Technical Art Bridge</h4>
+<div class="paragraph">
+<p>Consider establishing a technical art role that:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Creates tools to streamline the art-to-engine pipeline</p>
+</li>
+<li>
+<p>Validates assets before they enter the engine</p>
+</li>
+<li>
+<p>Provides feedback to artists on technical requirements</p>
+</li>
+<li>
+<p>Helps troubleshoot issues when assets don’t appear correctly in-engine</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_development_to_production_concepts"><a class="anchor" href="#_development_to_production_concepts"></a>1.4. Development to Production Concepts</h3>
+<div class="paragraph">
+<p>The transition from artist-friendly development assets to optimized production assets involves several important concepts:</p>
+</div>
+<div class="sect3">
+<h4 id="_development_vs_production_assets"><a class="anchor" href="#_development_vs_production_assets"></a>1.4.1. Development vs. Production Assets</h4>
+<div class="paragraph">
+<p>Understanding the different needs at each stage:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Development Assets</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Prioritize editability and iteration speed</p>
+</li>
+<li>
+<p>Use formats that are widely supported by content creation tools</p>
+</li>
+<li>
+<p>May be larger and less optimized for runtime performance</p>
+</li>
+<li>
+<p>Focus on preserving maximum quality and information</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Production Assets</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Prioritize runtime performance and memory efficiency</p>
+</li>
+<li>
+<p>Use formats optimized for the target platform(s)</p>
+</li>
+<li>
+<p>Apply appropriate compression and optimization techniques</p>
+</li>
+<li>
+<p>Balance quality against performance requirements</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_asset_validation"><a class="anchor" href="#_asset_validation"></a>1.4.2. Asset Validation</h4>
+<div class="paragraph">
+<p>Implement validation at key points in the pipeline:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Pre-Submission Validation</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Check for adherence to technical specifications</p>
+</li>
+<li>
+<p>Verify that all required textures and materials are present</p>
+</li>
+<li>
+<p>Ensure proper scale, orientation, and origin placement</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Pre-Conversion Validation</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Verify that assets can be successfully processed by conversion tools</p>
+</li>
+<li>
+<p>Check for issues that might cause problems during conversion</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Post-Conversion Validation</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Verify that converted assets maintain visual fidelity</p>
+</li>
+<li>
+<p>Check for performance issues or memory consumption problems</p>
+</li>
+<li>
+<p>Ensure compatibility with target platforms</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_automation_considerations"><a class="anchor" href="#_automation_considerations"></a>1.4.3. Automation Considerations</h4>
+<div class="paragraph">
+<p>As projects grow, automation becomes increasingly important:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Batch Processing</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Develop scripts or tools to process multiple assets at once</p>
+</li>
+<li>
+<p>Implement automated validation checks</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Continuous Integration</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Consider integrating asset processing into your CI/CD pipeline</p>
+</li>
+<li>
+<p>Automatically validate and convert assets when they’re committed</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Versioning</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Track changes to assets and their processed versions</p>
+</li>
+<li>
+<p>Implement dependency tracking to rebuild only what’s necessary</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementation_considerations"><a class="anchor" href="#_implementation_considerations"></a>1.5. Implementation Considerations</h3>
+<div class="paragraph">
+<p>When implementing a model loading system in any rendering engine, several key considerations should guide your approach:</p>
+</div>
+<div class="sect3">
+<h4 id="_abstraction_layers"><a class="anchor" href="#_abstraction_layers"></a>1.5.1. Abstraction Layers</h4>
+<div class="paragraph">
+<p>Design your model loading system with appropriate abstraction layers:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>File Format Layer</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Handles parsing specific file formats (e.g., glTF, FBX)</p>
+</li>
+<li>
+<p>Isolates format-specific code to make supporting multiple formats easier</p>
+</li>
+<li>
+<p>Converts from file format structures to your engine’s internal structures</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Resource Management Layer</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Manages memory and GPU resources</p>
+</li>
+<li>
+<p>Handles caching and reference counting</p>
+</li>
+<li>
+<p>Provides a consistent interface regardless of the underlying file format</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Scene Graph Layer</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Organizes models in a hierarchical structure</p>
+</li>
+<li>
+<p>Manages transformations and parent-child relationships</p>
+</li>
+<li>
+<p>Facilitates operations like culling and scene traversal</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>1.5.2. Performance Considerations</h4>
+<div class="paragraph">
+<p>Balance flexibility with performance:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Asynchronous Loading</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Consider loading models in background threads to avoid blocking the main thread</p>
+</li>
+<li>
+<p>Implement a system for handling partially loaded models</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Memory Management</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Develop strategies for handling large models</p>
+</li>
+<li>
+<p>Consider level-of-detail (LOD) systems for complex scenes</p>
+</li>
+<li>
+<p>Implement streaming for very large environments</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Batching and Instancing</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Group similar models for efficient rendering</p>
+</li>
+<li>
+<p>Use instancing for repeated elements</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_extensibility"><a class="anchor" href="#_extensibility"></a>1.5.3. Extensibility</h4>
+<div class="paragraph">
+<p>Design for future expansion:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Material System</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Create a flexible material system that can represent various shading models</p>
+</li>
+<li>
+<p>Support both simple and complex materials</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Animation System</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Design for different animation types (skeletal, morph targets, etc.)</p>
+</li>
+<li>
+<p>Consider how animations will interact with physics and gameplay systems</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Custom Data</strong></p>
+<div class="ulist">
+<ul>
+<li>
+<p>Allow for engine-specific metadata to be associated with models</p>
+</li>
+<li>
+<p>Support custom properties for gameplay or rendering purposes</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Understanding these concepts provides a solid foundation for designing and implementing model loading systems in any rendering engine. By carefully considering abstraction, performance, and extensibility from the beginning, you can create a robust system that will scale with your project’s needs and adapt to changing requirements.</p>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_our_project_implementation"><a class="anchor" href="#_our_project_implementation"></a>2. Our Project Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we’ve explored the general concepts of asset pipelines, let’s discuss how our specific project will implement these concepts.</p>
+</div>
+<div class="sect2">
+<h3 id="_file_formats_and_directory_structure"><a class="anchor" href="#_file_formats_and_directory_structure"></a>2.1. File Formats and Directory Structure</h3>
+<div class="paragraph">
+<p>For our engine, we’ll use the following file formats and directory structure:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Model Format</strong>: We’ll use glTF 2.0 binary format (.glb) with embedded KTX2 textures. This format offers several advantages:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Compact binary representation for efficient storage and loading</p>
+</li>
+<li>
+<p>Ability to embed textures, reducing file operations</p>
+</li>
+<li>
+<p>Support for animations, skinning, and PBR materials</p>
+</li>
+<li>
+<p>Industry standard with wide tool support</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Texture Format</strong>: We’ll use KTX2 with Basis Universal compression for textures, which provides:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Significant size reduction compared to PNG/JPEG</p>
+</li>
+<li>
+<p>GPU-ready formats that can be directly uploaded</p>
+</li>
+<li>
+<p>Cross-platform compatibility through transcoding</p>
+</li>
+<li>
+<p>Support for mipmaps and various compression formats</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Directory Structure</strong>:</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">assets/
+  ├── models/                  <span class="hljs-comment">// 3D model files</span>
+  │   ├── characters/          <span class="hljs-comment">// Character models</span>
+  │   │   └── viking.glb       <span class="hljs-comment">// Example character model</span>
+  │   ├── environments/        <span class="hljs-comment">// Environment models</span>
+  │   │   └── room.glb         <span class="hljs-comment">// Example environment model</span>
+  │   └── props/               <span class="hljs-comment">// Prop models</span>
+  │       └── furniture.glb    <span class="hljs-comment">// Example prop model</span>
+  └── shaders/                 <span class="hljs-comment">// Shader files</span>
+      └── pbr.slang            <span class="hljs-comment">// PBR shader</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_tools_and_libraries"><a class="anchor" href="#_tools_and_libraries"></a>2.2. Tools and Libraries</h3>
+<div class="paragraph">
+<p>We’ll use the following tools and libraries to implement our asset pipeline:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Model Loading</strong>: We’ll use the tinygltf library to parse glTF files. This library provides:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Comprehensive support for the glTF 2.0 specification</p>
+</li>
+<li>
+<p>Efficient parsing of binary glTF files</p>
+</li>
+<li>
+<p>Access to all glTF components (meshes, materials, animations, etc.)</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Texture Loading</strong>: We’ll use the KTX-Software library to load KTX2 textures, which offers:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Support for loading and transcoding Basis Universal compressed textures</p>
+</li>
+<li>
+<p>Efficient mipmap handling</p>
+</li>
+<li>
+<p>Integration with Vulkan texture formats</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Asset Conversion</strong>: For converting development assets to production assets, we’ll use:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>KTX-Tools for texture conversion (PNG/JPEG to KTX2)</p>
+</li>
+<li>
+<p>glTF-Transform for model processing and optimization</p>
+</li>
+<li>
+<p>Custom scripts for automating the conversion process</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integration_with_engine_architecture"><a class="anchor" href="#_integration_with_engine_architecture"></a>2.3. Integration with Engine Architecture</h3>
+<div class="paragraph">
+<p>Our model loading system will integrate with the engine architecture from previous chapters:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Resource Management</strong>: We’ll leverage the resource management system from the Engine Architecture chapter to:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Cache loaded models and textures</p>
+</li>
+<li>
+<p>Implement reference counting for efficient memory management</p>
+</li>
+<li>
+<p>Support asynchronous loading of models</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Component System</strong>: We’ll create the following components:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>ModelComponent: Manages model rendering and animation</p>
+</li>
+<li>
+<p>MaterialComponent: Handles material properties and textures</p>
+</li>
+<li>
+<p>These components will work with the TransformComponent from the Camera Transformations chapter</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Rendering Pipeline</strong>: Our model loading system will integrate with the rendering pipeline by:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Providing mesh data for the geometry pass</p>
+</li>
+<li>
+<p>Supporting PBR materials for the lighting pass</p>
+</li>
+<li>
+<p>Enabling instanced rendering for repeated models</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_artist_workflow"><a class="anchor" href="#_artist_workflow"></a>2.4. Artist Workflow</h3>
+<div class="paragraph">
+<p>Our workflow for artists will be:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Development Phase</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Artists create models in tools like Blender or Maya</p>
+</li>
+<li>
+<p>Export to standard glTF (.gltf) with separate PNG/JPEG textures</p>
+</li>
+<li>
+<p>Test with glTF viewers to ensure correct appearance</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Technical Requirements</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Right-handed coordinate system with Y-up</p>
+</li>
+<li>
+<p>1 unit = 1 meter scale</p>
+</li>
+<li>
+<p>PBR materials using the metallic-roughness workflow</p>
+</li>
+<li>
+<p>Textures with power-of-two dimensions</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Conversion Process</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Validate models against technical requirements</p>
+</li>
+<li>
+<p>Convert textures to KTX2 with Basis Universal compression</p>
+</li>
+<li>
+<p>Embed textures into glb files</p>
+</li>
+<li>
+<p>Optimize models (remove unused vertices, compress meshes, etc.)</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Integration</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Place converted assets in the appropriate directories</p>
+</li>
+<li>
+<p>Register assets in the resource management system</p>
+</li>
+<li>
+<p>Create entities with appropriate components</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_runtime_loading"><a class="anchor" href="#_runtime_loading"></a>2.5. Runtime Loading</h3>
+<div class="paragraph">
+<p>At runtime, our engine will:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Load Models</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Parse glb files using tinygltf</p>
+</li>
+<li>
+<p>Extract mesh data, materials, and animations</p>
+</li>
+<li>
+<p>Create Vulkan buffers for vertices and indices</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Process Materials</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Load embedded KTX2 textures</p>
+</li>
+<li>
+<p>Create Vulkan image views and samplers</p>
+</li>
+<li>
+<p>Set up descriptor sets for PBR rendering</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Handle Animations</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Parse animation data from glTF</p>
+</li>
+<li>
+<p>Implement skeletal animation system</p>
+</li>
+<li>
+<p>Support animation blending and transitions</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Render Models</strong>:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Use the scene graph to organize models hierarchically</p>
+</li>
+<li>
+<p>Apply transformations from the transform component</p>
+</li>
+<li>
+<p>Render with appropriate materials and shaders</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By implementing these specific approaches, our engine will have a robust and efficient asset pipeline that aligns with the general concepts discussed earlier in this chapter.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_model_system.html" class="xref page">Next: Implementing the Model Loading System</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

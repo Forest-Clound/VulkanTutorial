@@ -1,0 +1,102 @@
+# Descriptor layout and buffer :: 描述符布局与缓冲区 — b001–b069（代码块不译）
+
+@@ b001
+描述符布局与缓冲区
+@@ b002
+简介
+@@ b003
+现在，我们已经能够为每个顶点向顶点着色器传递任意属性了，但全局变量怎么办呢？从这一章开始，我们将进入 3D 图形，而这需要一个模型-视图-投影矩阵（model-view-projection matrix）。我们可以把它作为顶点数据包含进来，但那样是浪费内存，而且每次变换改变时都得更新顶点缓冲区。变换很容易每一帧都会改变。
+@@ b004
+在 Vulkan 中解决这个问题的正确方式是使用*资源描述符*（resource descriptor）。描述符是着色器自由访问缓冲区、图像等资源的一种方式。我们将建立一个包含变换矩阵的缓冲区，让顶点着色器通过描述符来访问它们。描述符的使用由三个部分组成：
+@@ b005
+在创建管线时指定描述符集布局（descriptor set layout）
+@@ b006
+从描述符池（descriptor pool）中分配描述符集
+@@ b007
+在渲染时绑定描述符集
+@@ b008
+*描述符集布局*指定管线将要访问的资源类型，就像渲染通道指定将要访问的附件类型一样。*描述符集*指定将要绑定到描述符上的实际缓冲区或图像资源，就像帧缓冲区指定要绑定到渲染通道附件上的实际图像视图一样。之后，描述符集会在绘制命令时被绑定，就像顶点缓冲区和帧缓冲区一样。
+@@ b009
+描述符有很多种类型，但在本章中我们使用统一缓冲区对象（uniform buffer object，UBO）。我们会在以后的章节中看到其他类型的描述符，但基本流程是一样的。假设我们把想让顶点着色器拿到的数据放在这样一个 C 结构体里：
+@@ b011
+顶点着色器
+@@ b012
+然后我们就可以把这些数据复制到 `vk::raii::Buffer` 中，让顶点着色器像下面这样通过统一缓冲区对象描述符来访问它：
+@@ b014
+我们会每帧更新模型、视图和投影矩阵，让上一章中的矩形在 3D 空间中旋转。我假设你已经熟悉 MVP 变换。如果不熟悉，请参阅第一章提到的[那份资料](https://www.opengl-tutorial.org/beginners-tutorials/tutorial-3-matrices/)。
+@@ b015
+按照上面的说明修改顶点着色器，加入统一缓冲区对象。带有 `SV_Position` 的那一行改为使用这些变换来计算裁剪坐标中的最终位置。与 2D 三角形不同，裁剪坐标的最后一个分量可能不是 `1`，这会在转换到屏幕上最终的归一化设备坐标时引发一次除法。这个除法在透视投影中称为*透视除法*（perspective division），它对于让近处的物体看起来比远处的大至关重要。
+@@ b016
+片元着色器
+@@ b017
+片元着色器和前几章保持一致：
+@@ b019
+描述符集布局
+@@ b020
+下一步是在 C++ 一侧定义这个 UBO，并把顶点着色器里的这个描述符告诉 Vulkan。
+@@ b022
+我们可以使用 GLM 中的数据类型来和着色器里的定义完全对应。矩阵中的数据与着色器期望的二进制表示兼容，所以稍后我们可以直接把一个 `UniformBufferObject` `memcpy` 到 `vk::raii::Buffer` 里。
+@@ b023
+在创建管线时，我们需要提供着色器中用到的每个描述符绑定的细节，就像我们之前必须为每个顶点属性及其 `location` 索引提供细节一样。我们将设置一个新函数来定义所有这些信息，叫做 `createDescriptorSetLayout`。它应当在创建管线之前被调用，因为我们马上要用到它。
+@@ b025
+每个绑定都需要通过一个 `vk::DescriptorSetLayoutBinding` 结构体来描述。
+@@ b027
+前两个字段指定着色器中使用的 `binding` 和描述符的类型，这里也就是统一缓冲区对象。着色器变量可以表示一个统一缓冲区对象的数组，`descriptorCount` 指定数组中值的个数。例如，这可以用来为骨骼动画中骨架里的每根骨骼各指定一个变换。我们的 MVP 变换在单个统一缓冲区对象中，所以我们使用的 `descriptorCount` 是 `1`。
+@@ b028
+我们还需要指定描述符将在哪些着色器阶段中被引用。`stageFlags` 字段可以是若干 `vk::ShaderStageFlagBits` 值的组合，或者是值 `vk::ShaderStageFlagBits::eAllGraphics`。在我们的例子里，只有顶点着色器引用这个描述符。
+@@ b029
+`pImmutableSamplers` 字段只与图像采样相关的描述符有关，我们稍后会看到这类描述符。你可以让它保持默认值。
+@@ b030
+所有描述符绑定会合并到一个 `vk::raii::DescriptorSetLayout` 对象中。在 `pipelineLayout` 上面定义一个新的类成员：
+@@ b032
+然后我们就可以用 `vk::raii::DescriptorSetLayout` 的构造函数来创建它。这个函数接受一个简单的 `vk::DescriptorSetLayoutCreateInfo`，其中带有绑定数组：
+@@ b034
+我们需要在创建管线时指定描述符集布局，以告知 Vulkan 着色器将使用哪些描述符。描述符集布局在管线布局（pipeline layout）对象中指定。修改 `vk::PipelineLayoutCreateInfo`，让它引用这个布局对象：
+@@ b036
+你可能会好奇，为什么这里可以指定多个描述符集布局，明明单个布局就已经包含了所有绑定。我们会在下一章再回到这个问题，那一章会讨论描述符池和描述符集。
+@@ b037
+统一缓冲区
+@@ b038
+在下一章中，我们会为着色器指定包含 UBO 数据的那个缓冲区，但首先我们要创建这个缓冲区。我们每一帧都要向统一缓冲区复制新数据，所以在这里使用暂存缓冲区实在没什么意义。在这种情况下，它只会带来额外的开销，很可能降低而不是提升性能。
+@@ b039
+我们应该有多个缓冲区，因为可能同时有多个在途帧，而我们不想在前一帧还在读取缓冲区时就为准备下一帧而更新它！因此，我们需要拥有与在途帧数量相同的统一缓冲区，并写入当前没有被 GPU 读取的那个统一缓冲区。
+@@ b040
+为此，为 `uniformBuffers` 和 `uniformBuffersMemory` 添加新的类成员：
+@@ b042
+类似地，创建一个新函数 `createUniformBuffers`，它在 `createIndexBuffer` 之后被调用，负责分配这些缓冲区：
+@@ b044
+我们在创建之后立即用 `vk::raii::DeviceMemory::mapMemory` 映射缓冲区，得到一个指针，稍后就可以向它写入数据。缓冲区在应用程序的整个生命周期里都保持映射到这个指针。这种技术叫做**“持久映射”**（persistent mapping），在所有 Vulkan 实现上都有效。每次需要更新缓冲区时都不必重新映射，这能提升性能，因为映射并不是没有代价的。
+@@ b045
+更新统一数据
+@@ b046
+创建一个新函数 `updateUniformBuffer`，并在 `drawFrame` 函数里、提交下一帧之前加上对它的调用：
+@@ b048
+这个函数每一帧都会生成一个新的变换，让几何体转起来。为了实现这个功能，我们需要包含两个新的头文件：
+@@ b050
+`glm/gtc/matrix_transform.hpp` 头文件提供了一些函数，可以用来生成模型变换（例如 `glm::rotate`）、视图变换（例如 `glm::lookAt`）和投影变换（例如 `glm::perspective`）。
+@@ b051
+`chrono` 标准库头文件提供了用来精确计时的函数。我们将用它来确保几何体以每秒 90 度的速度旋转，不受帧率影响。
+@@ b053
+`updateUniformBuffer` 函数开头是一些逻辑，用来以浮点精度计算从渲染开始到现在经过的时间（以秒为单位）。
+@@ b054
+现在我们来定义统一缓冲区对象中的模型、视图和投影变换。模型旋转就是一个使用 `time` 变量绕 Z 轴的简单旋转：
+@@ b056
+`glm::rotate` 函数接受一个已有的变换、旋转角度和旋转轴作为参数。`glm::mat4(1.0f)` 构造函数返回一个单位矩阵。使用 `time * glm::radians(90.0f)` 作为旋转角度，就达到了每秒旋转 90 度的目的。
+@@ b058
+对于视图变换，我决定从上方以 45 度角观察几何体。`glm::lookAt` 函数接受视点位置、中心位置和向上轴作为参数。
+@@ b060
+我选择使用垂直视场角（field of view）为 45 度的透视投影。其余参数是宽高比（aspect ratio）以及近平面和远平面。重要的是使用当前的交换范围来计算宽高比，以便把窗口调整大小之后的新宽度和高度考虑进去。
+@@ b061
+GLM 最初是为 OpenGL 设计的，在 OpenGL 中，裁剪坐标的 Y 坐标与 Vulkan 相比是颠倒的。如果你不在某个地方对此做出补偿，渲染出来的图像就会上下颠倒。
+@@ b062
+一种常见的补偿方法是将投影矩阵中 Y 缩放因子的符号翻转（`ubo.proj[1][1] *= -1;`）。这样做可行，但它同时翻转了投影矩阵的手性（handedness），于是凡是启用背面剔除（back-face culling）的地方都得跟着翻转 `frontFace`，而且下游任何假定标准右手投影的代码都可能被它绊倒。我们改为在视口阶段应用同样的修正，那里完全不会影响投影矩阵。回到你在[命令缓冲区](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/01_Command_buffers.html)一章中设置的 `vk::Viewport`，给它一个负的高度：
+@@ b064
+把 `y` 设为整个高度、把 `height` 设为它的相反数，就会在视口变换（viewport transform）中翻转 Y 轴；视口变换在裁剪之后应用——它对最终图像的净效果与翻转投影矩阵完全相同，但投影矩阵本身、因而它的手性，都保持原样。这是 Vulkan 的核心功能（由 `VK_KHR_maintenance1` 提升而来），所以不需要启用任何额外的特性或扩展。
+@@ b065
+现在所有变换都定义好了，我们可以把统一缓冲区对象里的数据复制到当前的统一缓冲区。做法与我们之前处理顶点缓冲区时完全相同，只是不用暂存缓冲区。如前所述，统一缓冲区只映射一次，所以我们可以直接写入它，不必再次映射：
+@@ b067
+以这种方式使用 UBO，并不是向着色器传递频繁变化的值的最有效方式。向着色器传递一小块数据的更高效方式是*推送常量*（push constant）。我们也许会在以后的章节中讲到它。
+@@ b068
+在[下一章](https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/01_Descriptor_pool_and_sets.html)中，我们将讨论描述符集，它会把 `vk::raii::Buffer` 真正绑定到统一缓冲区描述符上，让着色器能够访问这些变换数据。
+@@ b069
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/22_descriptor_layout.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

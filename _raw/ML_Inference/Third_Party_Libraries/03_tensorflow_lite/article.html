@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TensorFlow Lite :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">TensorFlow Lite</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_mobile_first_philosophy">The Mobile-First Philosophy</a><ul><li data-level="2"><a href="#_the_battery_constraint">The Battery Constraint</a></li><li data-level="2"><a href="#_the_size_constraint">The Size Constraint</a></li><li data-level="2"><a href="#_the_performance_constraint">The Performance Constraint</a></li><li data-level="2"><a href="#_the_diversity_constraint">The Diversity Constraint</a></li></ul></li><li data-level="1"><a href="#_the_architecture_designed_for_efficiency">The Architecture: Designed for Efficiency</a><ul><li data-level="2"><a href="#_the_flatbuffers_format">The FlatBuffers Format</a></li><li data-level="2"><a href="#_the_operator_set_focused_and_optimized">The Operator Set: Focused and Optimized</a></li><li data-level="2"><a href="#_the_interpreter_lightweight_and_fast">The Interpreter: Lightweight and Fast</a></li><li data-level="2"><a href="#_the_delegate_system_hardware_acceleration">The Delegate System: Hardware Acceleration</a></li></ul></li><li data-level="1"><a href="#_quantization_the_killer_feature">Quantization: The Killer Feature</a><ul><li data-level="2"><a href="#_what_is_quantization">What Is Quantization?</a></li><li data-level="2"><a href="#_how_quantization_works">How Quantization Works</a></li><li data-level="2"><a href="#_types_of_quantization">Types of Quantization</a></li><li data-level="2"><a href="#_practical_quantization_workflow">Practical Quantization Workflow</a></li></ul></li><li data-level="1"><a href="#_integration_with_vulkan_applications">Integration with Vulkan Applications</a><ul><li data-level="2"><a href="#_the_basic_approach_separate_contexts">The Basic Approach: Separate Contexts</a></li><li data-level="2"><a href="#_using_the_gpu_delegate">Using the GPU Delegate</a></li><li data-level="2"><a href="#_advanced_shared_memory_platform_specific">Advanced: Shared Memory (Platform-Specific)</a></li><li data-level="2"><a href="#_mobile_specific_considerations">Mobile-Specific Considerations</a></li></ul></li><li data-level="1"><a href="#_practical_example_image_classification">Practical Example: Image Classification</a><ul><li data-level="2"><a href="#_the_scenario">The Scenario</a></li><li data-level="2"><a href="#_model_selection">Model Selection</a></li><li data-level="2"><a href="#_android_integration">Android Integration</a></li><li data-level="2"><a href="#_vulkan_integration">Vulkan Integration</a></li><li data-level="2"><a href="#_performance_optimization">Performance Optimization</a></li></ul></li><li data-level="1"><a href="#_when_tensorflow_lite_makes_sense">When TensorFlow Lite Makes Sense</a><ul><li data-level="2"><a href="#_ideal_use_cases">Ideal Use Cases</a></li><li data-level="2"><a href="#_when_to_consider_alternatives">When to Consider Alternatives</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When Google set out to bring machine learning to mobile devices, they faced a fundamental challenge: TensorFlow, their flagship ML framework, was far too large and complex for phones and embedded systems. A full TensorFlow runtime might be hundreds of megabytes, consume significant battery power, and require resources that simply don’t exist on mobile hardware.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite emerged from this constraint. It’s not just a smaller version of TensorFlow—it’s a complete rethinking of what an inference runtime should be for resource-constrained devices. Every design decision prioritizes size, efficiency, and battery life over flexibility and ease of development.</p>
+</div>
+<div class="paragraph">
+<p>This chapter explores TensorFlow Lite in depth: what makes it different from full TensorFlow, why it’s the dominant choice for mobile ML deployment, how to integrate it with Vulkan applications, and when it’s the right tool for your needs.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_mobile_first_philosophy"><a class="anchor" href="#_the_mobile_first_philosophy"></a>The Mobile-First Philosophy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Understanding TensorFlow Lite requires understanding the constraints it was designed for. Mobile devices aren’t just smaller computers—they operate under fundamentally different constraints that shape every aspect of software design.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_battery_constraint"><a class="anchor" href="#_the_battery_constraint"></a>The Battery Constraint</h3>
+<div class="paragraph">
+<p>Desktop computers plug into the wall. Servers live in data centers with unlimited power. Mobile devices run on batteries that users expect to last all day. Every milliwatt matters.</p>
+</div>
+<div class="paragraph">
+<p>Machine learning is computationally intensive, and computation consumes power. A naive ML implementation might drain a phone’s battery in an hour. TensorFlow Lite’s entire design is shaped by the need to minimize power consumption while still delivering accurate, fast inference.</p>
+</div>
+<div class="paragraph">
+<p>This affects everything: the file format (smaller models load faster, consuming less power), the runtime (optimized for efficiency over flexibility), the quantization support (integer operations consume less power than floating-point), and the hardware acceleration (delegating to specialized low-power AI accelerators when available).</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_size_constraint"><a class="anchor" href="#_the_size_constraint"></a>The Size Constraint</h3>
+<div class="paragraph">
+<p>Mobile apps compete for limited storage space. Users delete apps that are too large. Every megabyte of your app size is a barrier to installation and retention.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite’s runtime is about 300KB for the core functionality. With all operators included, it’s still under 1MB. Compare this to full TensorFlow’s hundreds of megabytes. This dramatic size reduction comes from aggressive optimization: removing training code, eliminating unnecessary operators, using compact binary formats, and minimizing dependencies.</p>
+</div>
+<div class="paragraph">
+<p>The models themselves are also optimized for size. TensorFlow Lite’s quantization tools can reduce model size by 4x (from 32-bit floats to 8-bit integers) with minimal accuracy loss. For mobile deployment, this size reduction is often more valuable than the speed improvement.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_performance_constraint"><a class="anchor" href="#_the_performance_constraint"></a>The Performance Constraint</h3>
+<div class="paragraph">
+<p>Mobile processors are less powerful than desktop CPUs or server GPUs. They’re designed for efficiency, not raw performance. Yet users expect ML features to feel instant—no one wants to wait seconds for their camera app to recognize a scene.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite achieves this through multiple strategies: aggressive optimization of common operations, hardware acceleration through delegates (GPU, NPU, DSP), and quantization (integer operations are faster than floating-point on most mobile processors). The result is inference that’s fast enough for real-time applications even on mid-range phones.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_diversity_constraint"><a class="anchor" href="#_the_diversity_constraint"></a>The Diversity Constraint</h3>
+<div class="paragraph">
+<p>Unlike server deployment where you control the hardware, mobile deployment means supporting thousands of different devices. Android alone spans hundreds of manufacturers, each with different processors, GPUs, and AI accelerators. iOS is more uniform but still has multiple generations of devices with different capabilities.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite handles this diversity through its delegate system. The same model can run on CPU (works everywhere), GPU via OpenGL ES or Vulkan (most modern devices), NPU (high-end devices with neural processing units), or specialized accelerators (Google’s Edge TPU, Qualcomm’s Hexagon DSP, etc.). The runtime automatically selects the best available option, with graceful fallback if specialized hardware isn’t available.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_architecture_designed_for_efficiency"><a class="anchor" href="#_the_architecture_designed_for_efficiency"></a>The Architecture: Designed for Efficiency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>TensorFlow Lite’s architecture reflects its mobile-first philosophy. Every component is optimized for the constraints we just discussed.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_flatbuffers_format"><a class="anchor" href="#_the_flatbuffers_format"></a>The FlatBuffers Format</h3>
+<div class="paragraph">
+<p>The model format itself is a key innovation. TensorFlow Lite uses FlatBuffers, a serialization library Google developed specifically for efficiency.</p>
+</div>
+<div class="paragraph">
+<p>Traditional serialization formats like JSON or Protocol Buffers require parsing: you read the file, build an in-memory representation, then access the data. This parsing takes time and memory. For a 50MB model, you might need 100MB of memory during loading (the file plus the parsed representation), and loading might take seconds.</p>
+</div>
+<div class="paragraph">
+<p>FlatBuffers eliminates parsing. The file format is designed so you can memory-map it and access data directly from the mapped memory. Loading is nearly instantaneous—just map the file into memory. Memory usage is minimal—just the file size, no additional parsed representation.</p>
+</div>
+<div class="paragraph">
+<p>This matters enormously on mobile devices where memory is precious and users expect instant app startup. A TensorFlow Lite model loads in milliseconds, not seconds, and uses half the memory of equivalent formats.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_operator_set_focused_and_optimized"><a class="anchor" href="#_the_operator_set_focused_and_optimized"></a>The Operator Set: Focused and Optimized</h3>
+<div class="paragraph">
+<p>TensorFlow supports hundreds of operations. TensorFlow Lite supports a carefully curated subset—the operations that actually appear in production mobile models.</p>
+</div>
+<div class="paragraph">
+<p>This isn’t a limitation; it’s a feature. By focusing on a smaller set of operations, TensorFlow Lite can optimize them aggressively. Each operation has hand-tuned implementations for different architectures: ARM NEON SIMD instructions for mobile CPUs, optimized GPU kernels, specialized implementations for NPUs.</p>
+</div>
+<div class="paragraph">
+<p>The operator set includes everything needed for common mobile ML tasks: convolutions (2D, depthwise, grouped), pooling, normalization, activation functions, fully connected layers, and more. If your model uses only these operations (which most production models do), you get highly optimized inference. If your model uses exotic operations, you might need to stick with full TensorFlow or implement custom operations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_interpreter_lightweight_and_fast"><a class="anchor" href="#_the_interpreter_lightweight_and_fast"></a>The Interpreter: Lightweight and Fast</h3>
+<div class="paragraph">
+<p>The TensorFlow Lite interpreter is the runtime that executes models. It’s designed to be small, fast, and predictable.</p>
+</div>
+<div class="paragraph">
+<p>Unlike full TensorFlow’s complex graph execution engine, the TensorFlow Lite interpreter is straightforward: it walks through the model’s operations in order, executing each one. There’s no dynamic graph construction, no automatic differentiation, no training machinery. Just forward inference, as fast as possible.</p>
+</div>
+<div class="paragraph">
+<p>This simplicity has benefits beyond size and speed. The interpreter’s behavior is predictable and easy to reason about. Memory usage is deterministic. Execution time is consistent. These properties matter for mobile apps where unpredictable behavior leads to poor user experience.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_delegate_system_hardware_acceleration"><a class="anchor" href="#_the_delegate_system_hardware_acceleration"></a>The Delegate System: Hardware Acceleration</h3>
+<div class="paragraph">
+<p>The delegate system is TensorFlow Lite’s solution to hardware diversity. A delegate is a plugin that can accelerate inference on specific hardware.</p>
+</div>
+<div class="paragraph">
+<p>The GPU delegate uses OpenGL ES or Vulkan to run operations on the mobile GPU. The NNAPI delegate (Android Neural Networks API) uses whatever AI accelerator the device provides—might be a DSP, NPU, or specialized AI chip. The Hexagon delegate specifically targets Qualcomm’s Hexagon DSP. The Core ML delegate uses Apple’s Core ML framework on iOS.</p>
+</div>
+<div class="paragraph">
+<p>From your application’s perspective, using a delegate is simple: you create the delegate, attach it to the interpreter, and inference automatically uses the accelerated hardware. If the delegate can’t handle an operation, it falls back to CPU execution. This graceful degradation means your app works on all devices, but runs faster on devices with specialized hardware.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_quantization_the_killer_feature"><a class="anchor" href="#_quantization_the_killer_feature"></a>Quantization: The Killer Feature</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If there’s one feature that defines TensorFlow Lite, it’s quantization. This technique is central to TensorFlow Lite’s value proposition for mobile deployment.</p>
+</div>
+<div class="sect2">
+<h3 id="_what_is_quantization"><a class="anchor" href="#_what_is_quantization"></a>What Is Quantization?</h3>
+<div class="paragraph">
+<p>Neural networks typically use 32-bit floating-point numbers for weights and activations. Each weight is 4 bytes. A model with 25 million parameters is 100MB.</p>
+</div>
+<div class="paragraph">
+<p>Quantization converts these to 8-bit integers. Each weight becomes 1 byte. The same 25 million parameter model is now 25MB—a 4x reduction.</p>
+</div>
+<div class="paragraph">
+<p>But doesn’t this hurt accuracy? Surprisingly, not much. For many models, quantization causes less than 1% accuracy loss. Some models even improve slightly (the reduced precision acts as regularization, preventing overfitting).</p>
+</div>
+<div class="paragraph">
+<p>The benefits go beyond size:</p>
+</div>
+<div class="paragraph">
+<p><strong>Faster Inference</strong>: Integer operations are faster than floating-point on most mobile processors. Quantized models run 2-4x faster.</p>
+</div>
+<div class="paragraph">
+<p><strong>Lower Power</strong>: Integer operations consume less power. This extends battery life—crucial for mobile devices.</p>
+</div>
+<div class="paragraph">
+<p><strong>Hardware Acceleration</strong>: Many mobile AI accelerators are optimized for integer operations. Quantized models can leverage this specialized hardware.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_how_quantization_works"><a class="anchor" href="#_how_quantization_works"></a>How Quantization Works</h3>
+<div class="paragraph">
+<p>The basic idea is simple: map the range of floating-point values to the range of 8-bit integers (0-255 or -128 to 127).</p>
+</div>
+<div class="paragraph">
+<p>For example, if your weights range from -2.0 to 2.0, you map -2.0 to -128 and 2.0 to 127. Every value in between maps proportionally. A weight of 0.0 maps to 0, a weight of 1.0 maps to 64, and so on.</p>
+</div>
+<div class="paragraph">
+<p>This mapping is defined by two parameters: <strong>scale</strong> and <strong>zero-point</strong>. The scale determines how much each integer step represents in floating-point space. The zero-point determines which integer represents 0.0.</p>
+</div>
+<div class="paragraph">
+<p>During inference, operations work with integers. When you need to multiply two quantized values, you multiply the integers, then adjust the result using the scales. This is still faster than floating-point multiplication because integer operations are cheaper.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_types_of_quantization"><a class="anchor" href="#_types_of_quantization"></a>Types of Quantization</h3>
+<div class="paragraph">
+<p>TensorFlow Lite supports several quantization schemes, each with different tradeoffs:</p>
+</div>
+<div class="paragraph">
+<p><strong>Dynamic Range Quantization</strong>: The simplest approach. Weights are quantized to int8, but activations remain float32. This reduces model size by 4x and provides some speedup (loading weights is faster), but doesn’t give the full performance benefit of integer-only inference.</p>
+</div>
+<div class="paragraph">
+<p>Use this when: You want smaller models with minimal effort and can accept modest speedup.</p>
+</div>
+<div class="paragraph">
+<p><strong>Full Integer Quantization</strong>: Both weights and activations are int8. This provides maximum size reduction and speedup, but requires a representative dataset for calibration (to determine the range of activations).</p>
+</div>
+<div class="paragraph">
+<p>Use this when: You need maximum performance and have a representative dataset.</p>
+</div>
+<div class="paragraph">
+<p><strong>Float16 Quantization</strong>: Weights are converted to 16-bit floats. This provides 2x size reduction with negligible accuracy loss. It’s a middle ground between full precision and int8 quantization.</p>
+</div>
+<div class="paragraph">
+<p>Use this when: You want size reduction but your model is sensitive to int8 quantization.</p>
+</div>
+<div class="paragraph">
+<p><strong>Quantization-Aware Training</strong>: Instead of quantizing after training, you simulate quantization during training. The model learns to be robust to quantization, resulting in better accuracy than post-training quantization.</p>
+</div>
+<div class="paragraph">
+<p>Use this when: Post-training quantization causes unacceptable accuracy loss.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_practical_quantization_workflow"><a class="anchor" href="#_practical_quantization_workflow"></a>Practical Quantization Workflow</h3>
+<div class="paragraph">
+<p>Here’s how you typically quantize a model for TensorFlow Lite:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Train your model in TensorFlow or Keras (full float32 precision)</p>
+</li>
+<li>
+<p>Convert to TensorFlow Lite format with quantization:</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">converter = tf.lite.TFLiteConverter.from_keras_model(model)
+converter.optimizations = [tf.lite.Optimize.DEFAULT]
+converter.representative_dataset = representative_dataset_gen
+converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
+converter.inference_input_type = tf.int8
+converter.inference_output_type = tf.int8
+tflite_model = converter.convert()</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Validate the quantized model: run inference on test data, compare accuracy to the original model</p>
+</li>
+<li>
+<p>If accuracy is acceptable, deploy. If not, try quantization-aware training.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <code>representative_dataset_gen</code> is a function that yields sample inputs. The converter runs these through the model to determine the range of activations, which informs the quantization parameters. This dataset doesn’t need to be large—a few hundred examples is usually sufficient.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_integration_with_vulkan_applications"><a class="anchor" href="#_integration_with_vulkan_applications"></a>Integration with Vulkan Applications</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now let’s discuss the practical question: how do you integrate TensorFlow Lite with a Vulkan-based application?</p>
+</div>
+<div class="sect2">
+<h3 id="_the_basic_approach_separate_contexts"><a class="anchor" href="#_the_basic_approach_separate_contexts"></a>The Basic Approach: Separate Contexts</h3>
+<div class="paragraph">
+<p>The simplest integration treats TensorFlow Lite and Vulkan as separate systems that communicate through CPU memory.</p>
+</div>
+<div class="paragraph">
+<p>Your Vulkan application renders frames, processes user input, and manages game state. When you need ML inference, you:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Copy relevant data from GPU memory to CPU memory (e.g., a rendered frame)</p>
+</li>
+<li>
+<p>Preprocess the data as needed (resize, normalize, etc.)</p>
+</li>
+<li>
+<p>Run TensorFlow Lite inference (which might use GPU internally via its GPU delegate)</p>
+</li>
+<li>
+<p>Process the inference results on CPU</p>
+</li>
+<li>
+<p>Copy results back to GPU memory if needed for rendering</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This approach is straightforward and works well for many applications. The overhead of CPU-GPU transfers is acceptable if inference doesn’t happen every frame or if the inference time dominates the transfer time.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_the_gpu_delegate"><a class="anchor" href="#_using_the_gpu_delegate"></a>Using the GPU Delegate</h3>
+<div class="paragraph">
+<p>TensorFlow Lite’s GPU delegate can accelerate inference on mobile GPUs. On Android, it uses OpenGL ES or Vulkan internally. This raises an interesting question: can you share GPU resources between your Vulkan rendering and TensorFlow Lite’s GPU inference?</p>
+</div>
+<div class="paragraph">
+<p>The short answer is: not directly, but you can minimize overhead.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite’s GPU delegate creates its own Vulkan context (or OpenGL ES context). It doesn’t share memory or synchronization primitives with your application’s Vulkan context. However, both contexts use the same physical GPU, so they can run concurrently if the GPU has sufficient resources.</p>
+</div>
+<div class="paragraph">
+<p>To minimize overhead:</p>
+</div>
+<div class="paragraph">
+<p><strong>Batch Inference</strong>: Instead of running inference every frame, batch multiple frames together. This amortizes the context switching overhead.</p>
+</div>
+<div class="paragraph">
+<p><strong>Async Execution</strong>: Run inference on a separate thread. While the GPU processes your rendering commands, the CPU can prepare the next inference request. This overlaps computation and reduces perceived latency.</p>
+</div>
+<div class="paragraph">
+<p><strong>Optimize Transfers</strong>: Minimize data transfers between CPU and GPU. If possible, keep data on CPU (e.g., use CPU-based preprocessing) to avoid round-trips.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_shared_memory_platform_specific"><a class="anchor" href="#_advanced_shared_memory_platform_specific"></a>Advanced: Shared Memory (Platform-Specific)</h3>
+<div class="paragraph">
+<p>On some platforms, you can share memory between your Vulkan context and TensorFlow Lite’s GPU delegate using external memory extensions. This is advanced and platform-specific, but it can eliminate data copies.</p>
+</div>
+<div class="paragraph">
+<p>The general approach:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Allocate memory using Vulkan’s external memory extensions (VK_KHR_external_memory)</p>
+</li>
+<li>
+<p>Export the memory handle (file descriptor on Linux/Android, handle on Windows)</p>
+</li>
+<li>
+<p>Import this memory into TensorFlow Lite’s GPU delegate (requires custom delegate implementation or modifications)</p>
+</li>
+<li>
+<p>Both contexts can now access the same memory, eliminating copies</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This is complex and not officially supported by TensorFlow Lite’s standard GPU delegate. It requires deep understanding of both Vulkan and TensorFlow Lite internals. For most applications, the simpler separate-contexts approach is sufficient.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mobile_specific_considerations"><a class="anchor" href="#_mobile_specific_considerations"></a>Mobile-Specific Considerations</h3>
+<div class="paragraph">
+<p>On mobile platforms, additional considerations apply:</p>
+</div>
+<div class="paragraph">
+<p><strong>Android</strong>: TensorFlow Lite has excellent Android support. Use the GPU delegate for acceleration, or NNAPI delegate to leverage device-specific AI accelerators. Be aware of Android’s memory limits—large models might cause out-of-memory errors on low-end devices.</p>
+</div>
+<div class="paragraph">
+<p><strong>iOS</strong>: Use the Core ML delegate for best performance on iOS. Core ML leverages the Apple Neural Engine on devices that have it (iPhone 8 and later, iPad Pro 2018 and later). The integration is seamless—just enable the delegate and Core ML handles the rest.</p>
+</div>
+<div class="paragraph">
+<p><strong>Battery Life</strong>: Monitor power consumption during development. Continuous ML inference can drain batteries quickly. Consider strategies like reducing inference frequency, using smaller models, or only running inference when necessary (e.g., when the user is actively using the feature).</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_practical_example_image_classification"><a class="anchor" href="#_practical_example_image_classification"></a>Practical Example: Image Classification</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s walk through a complete example: integrating TensorFlow Lite image classification into a Vulkan-based mobile game.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_scenario"><a class="anchor" href="#_the_scenario"></a>The Scenario</h3>
+<div class="paragraph">
+<p>You’re building a mobile game with a camera-based feature. Players point their camera at real-world objects, and the game identifies them. You need real-time inference (at least 10 FPS) on mid-range Android devices.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_model_selection"><a class="anchor" href="#_model_selection"></a>Model Selection</h3>
+<div class="paragraph">
+<p>You choose MobileNetV2, a model designed for mobile devices. It’s small (14MB), fast (30ms inference on mid-range phones), and accurate (71% top-1 accuracy on ImageNet).</p>
+</div>
+<div class="paragraph">
+<p>You download the pre-trained model from TensorFlow Hub and convert it to TensorFlow Lite format with quantization:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python"><span class="hljs-keyword">import</span> tensorflow <span class="hljs-keyword">as</span> tf
+
+<span class="hljs-comment"># Load the model</span>
+model = tf.keras.applications.MobileNetV2(weights=<span class="hljs-string">'imagenet'</span>)
+
+<span class="hljs-comment"># Convert to TensorFlow Lite with quantization</span>
+converter = tf.lite.TFLiteConverter.from_keras_model(model)
+converter.optimizations = [tf.lite.Optimize.DEFAULT]
+tflite_model = converter.convert()
+
+<span class="hljs-comment"># Save the model</span>
+<span class="hljs-keyword">with</span> open(<span class="hljs-string">'mobilenet_v2_quantized.tflite'</span>, <span class="hljs-string">'wb'</span>) <span class="hljs-keyword">as</span> f:
+    f.write(tflite_model)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The quantized model is 3.5MB—small enough to bundle with your app without significantly increasing download size.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_android_integration"><a class="anchor" href="#_android_integration"></a>Android Integration</h3>
+<div class="paragraph">
+<p>In your Android app, you integrate TensorFlow Lite:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-java hljs" data-lang="java" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Load the model</span>
+Interpreter tflite = <span class="hljs-keyword">new</span> Interpreter(loadModelFile());
+
+<span class="hljs-comment">// Enable GPU delegate for acceleration</span>
+GpuDelegate delegate = <span class="hljs-keyword">new</span> GpuDelegate();
+Interpreter.Options options = <span class="hljs-keyword">new</span> Interpreter.Options();
+options.addDelegate(delegate);
+tflite = <span class="hljs-keyword">new</span> Interpreter(loadModelFile(), options);
+
+<span class="hljs-comment">// Prepare input buffer (224x224x3 image, normalized to [0,1])</span>
+ByteBuffer inputBuffer = ByteBuffer.allocateDirect(<span class="hljs-number">224</span> * <span class="hljs-number">224</span> * <span class="hljs-number">3</span> * <span class="hljs-number">4</span>);
+inputBuffer.order(ByteOrder.nativeOrder());
+
+<span class="hljs-comment">// Prepare output buffer (1000 classes)</span>
+<span class="hljs-keyword">float</span>[][] output = <span class="hljs-keyword">new</span> <span class="hljs-keyword">float</span>[<span class="hljs-number">1</span>][<span class="hljs-number">1000</span>];
+
+<span class="hljs-comment">// Run inference</span>
+tflite.run(inputBuffer, output);
+
+<span class="hljs-comment">// Process results</span>
+<span class="hljs-keyword">int</span> predictedClass = argmax(output[<span class="hljs-number">0</span>]);
+String label = labels[predictedClass];</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">java</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy JAVA code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vulkan_integration"><a class="anchor" href="#_vulkan_integration"></a>Vulkan Integration</h3>
+<div class="paragraph">
+<p>Your Vulkan rendering pipeline captures camera frames. To integrate inference:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Capture Frame</strong>: Your Vulkan pipeline renders the camera feed to a texture</p>
+</li>
+<li>
+<p><strong>Read Back</strong>: Use <code>vkCmdCopyImageToBuffer</code> to copy the texture to a staging buffer</p>
+</li>
+<li>
+<p><strong>Map Memory</strong>: Map the staging buffer to CPU memory</p>
+</li>
+<li>
+<p><strong>Preprocess</strong>: Resize to 224×224, normalize to [0,1], convert to the format TensorFlow Lite expects</p>
+</li>
+<li>
+<p><strong>Inference</strong>: Run TensorFlow Lite inference on a background thread</p>
+</li>
+<li>
+<p><strong>Display Results</strong>: When inference completes, update UI with the predicted label</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>The key is running inference asynchronously. While the GPU renders the next frame, the CPU processes the previous frame’s inference. This overlaps computation and maintains smooth frame rates.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_optimization"><a class="anchor" href="#_performance_optimization"></a>Performance Optimization</h3>
+<div class="paragraph">
+<p>Initial testing shows 40ms inference time—25 FPS, acceptable but not great. You optimize:</p>
+</div>
+<div class="paragraph">
+<p><strong>Use GPU Delegate</strong>: Reduces inference to 20ms (50 FPS). The GPU delegate leverages the mobile GPU for convolution operations.</p>
+</div>
+<div class="paragraph">
+<p><strong>Reduce Input Size</strong>: MobileNetV2 can accept smaller inputs. Using 192×192 instead of 224×224 reduces inference to 15ms (66 FPS) with minimal accuracy loss.</p>
+</div>
+<div class="paragraph">
+<p><strong>Quantization</strong>: The model is already quantized, but you ensure the GPU delegate uses integer operations. This provides another 20% speedup, bringing inference to 12ms (83 FPS).</p>
+</div>
+<div class="paragraph">
+<p><strong>Batch Inference</strong>: Instead of running inference every frame, you run it every 3 frames. This reduces average overhead and maintains 60 FPS rendering while still providing responsive object recognition.</p>
+</div>
+<div class="paragraph">
+<p>The final implementation feels instant to users, runs smoothly on mid-range devices, and has minimal battery impact.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_when_tensorflow_lite_makes_sense"><a class="anchor" href="#_when_tensorflow_lite_makes_sense"></a>When TensorFlow Lite Makes Sense</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>TensorFlow Lite isn’t always the right choice. Here’s when it shines and when to consider alternatives.</p>
+</div>
+<div class="sect2">
+<h3 id="_ideal_use_cases"><a class="anchor" href="#_ideal_use_cases"></a>Ideal Use Cases</h3>
+<div class="paragraph">
+<p><strong>Mobile Applications</strong>: If you’re deploying on Android or iOS, TensorFlow Lite is the default choice. The ecosystem, tooling, and optimization are unmatched.</p>
+</div>
+<div class="paragraph">
+<p><strong>Size-Constrained Environments</strong>: When binary size matters (mobile apps, embedded systems), TensorFlow Lite’s small runtime is a major advantage.</p>
+</div>
+<div class="paragraph">
+<p><strong>Battery-Powered Devices</strong>: The efficiency optimizations make TensorFlow Lite ideal for devices running on batteries.</p>
+</div>
+<div class="paragraph">
+<p><strong>Quantization-Friendly Models</strong>: If your model quantizes well (most vision models do), TensorFlow Lite’s quantization support provides huge benefits.</p>
+</div>
+<div class="paragraph">
+<p><strong>Standard Architectures</strong>: If your model uses common operations (convolutions, pooling, standard activations), TensorFlow Lite’s optimized operator set is perfect.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_when_to_consider_alternatives"><a class="anchor" href="#_when_to_consider_alternatives"></a>When to Consider Alternatives</h3>
+<div class="paragraph">
+<p><strong>Desktop/Server Deployment</strong>: On desktop or server, TensorFlow Lite’s mobile optimizations are less relevant. ONNX Runtime or full TensorFlow might be better choices.</p>
+</div>
+<div class="paragraph">
+<p><strong>Custom Operations</strong>: If your model uses exotic operations not in TensorFlow Lite’s operator set, you’ll need to implement custom operations or use a different runtime.</p>
+</div>
+<div class="paragraph">
+<p><strong>Dynamic Models</strong>: Models with dynamic shapes or control flow are harder to deploy with TensorFlow Lite. ONNX Runtime handles these better.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cross-Framework Compatibility</strong>: If you’re training in PyTorch, converting to TensorFlow Lite requires an extra step (PyTorch → ONNX → TensorFlow → TensorFlow Lite). ONNX Runtime might be simpler.</p>
+</div>
+<div class="paragraph">
+<p><strong>Tight Vulkan Integration</strong>: If you need to share memory and synchronization primitives between ML inference and Vulkan rendering, custom Vulkan compute shaders might be more appropriate than TensorFlow Lite.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>TensorFlow Lite is Google’s solution for mobile ML deployment, designed from the ground up for resource-constrained devices. Its mobile-first philosophy shapes every aspect: the FlatBuffers format for instant loading, the focused operator set for aggressive optimization, the lightweight interpreter for predictable performance, and the delegate system for hardware acceleration.</p>
+</div>
+<div class="paragraph">
+<p>Quantization is TensorFlow Lite’s killer feature, providing 4x size reduction and 2-4x speedup with minimal accuracy loss. The tooling makes quantization accessible, and the runtime handles quantized inference efficiently.</p>
+</div>
+<div class="paragraph">
+<p>Integration with Vulkan applications typically uses separate contexts, with data transferred through CPU memory. While not as tightly integrated as custom Vulkan compute shaders, this approach is simple, reliable, and performs well for most applications.</p>
+</div>
+<div class="paragraph">
+<p>TensorFlow Lite excels for mobile deployment, size-constrained environments, and battery-powered devices. For desktop deployment or tight Vulkan integration, consider alternatives like ONNX Runtime or custom implementations.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_onnx_runtime.html" class="xref page">Previous: ONNX Runtime</a> | <a href="04_pytorch_mobile.html" class="xref page">Next: PyTorch Mobile</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

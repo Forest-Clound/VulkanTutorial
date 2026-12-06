@@ -1,0 +1,89 @@
+<!--
+captured with html_to_md.py
+title: AI + RenderDoc Integration: Automated GPU Analysis
+title_source: article heading
+lang: en
+container: <article> class="doc", 1 <article> elements in the page, 4733 characters of text
+warning: 1 elements of navigation, sharing buttons and other site chrome removed
+-->
+
+# AI + RenderDoc Integration: Automated GPU Analysis
+
+## Introduction {#_introduction}
+
+**RenderDoc** is the standard tool for Vulkan debugging — it lets you freeze a frame and inspect every draw call, descriptor set, and pipeline state object on the GPU. But a complex scene can have thousands of events in a single frame, and finding the one draw call responsible for shadow acne or a missing texture is often slow, manual work.
+
+Combining RenderDoc’s state-tracking with an AI agent turns some of that manual search into something closer to a scripted audit.
+
+## Programmatic inspection {#_programmatic_inspection}
+
+To connect AI with RenderDoc, you go through the **RenderDoc command-line tool (`renderdoccmd`)** instead of the GUI. This lets an agent (such as Goose) browse a GPU capture programmatically.
+
+Say you’re facing a black screen: the draw call is happening, but you don’t know which of the pipeline states is misconfigured. Working through the RenderDoc UI by hand can easily take an hour for a case like this.
+
+With an agent that can run `rdc-cli`, you can instead ask it directly: **"Analyze the latest RenderDoc capture. Find the draw call for the 'MainPass' and audit the descriptor sets. Why is the fragment shader receiving a zero-value for the diffuse texture?"**
+
+The agent exports the pipeline state (as JSON or Markdown), compares it against your C++ source via the Context Bridge, and reports back what it finds.
+
+## Example: a missing texture {#_example_a_missing_texture}
+
+Say you’re debugging a missing texture. In RenderDoc, the texture looks bound, but the shader output is black.
+
+### Step 1: Ask for a targeted state check {#_step_1_ask_for_a_targeted_state_check}
+
+Instead of clicking through tabs, ask directly: **"Goose, use the RenderDoc tool to check the `VkSampler` state for the third draw call in the 'G-Buffer' pass."**
+
+### Step 2: The finding {#_step_2_the_finding}
+
+The agent exports the sampler state and finds `minLod` set to `10.0f`, while the texture only has 5 mip levels.
+
+**"You are binding a sampler that is forcing the GPU to sample from a non-existent mip-level. This is why the texture appears black. Check your `SamplerBuilder` in `VulkanContext.cpp`."**
+
+### Step 3: The fix {#_step_3_the_fix}
+
+Since the agent also has your source code, it can propose a fix directly — for example, refactoring the sampler creation logic to clamp `minLod` to the actual mip count of the bound image.
+
+## Connecting Goose to RenderDoc {#_connecting_goose_to_renderdoc}
+
+To automate this kind of analysis, give your agent access to the **RenderDoc command-line tool (`renderdoccmd`)** so it can treat a `.rdc` capture like a document it can query.
+
+1. **Make sure RenderDoc is on your PATH.** The `renderdoccmd` binary (or `renderdoccmd.exe` on Windows) needs to be reachable from your terminal.
+
+```bash
+# On Windows (PowerShell)
+$env:Path += ";C:\Program Files\RenderDoc"
+# On Linux
+export PATH=$PATH:/usr/bin/renderdoc
+```
+
+2. **Capture a frame.** Use the RenderDoc GUI to capture a frame from your Vulkan application and save it as `debug_capture.rdc`.
+3. **Ask the agent to inspect it.** In your Goose session, ask it to list draw calls and find the one using a specific shader.
+
+```text
+Goose, list all draw calls in 'debug_capture.rdc' using 'renderdoccmd'.
+Find the one using 'MainPass' and export its full
+pipeline state to a structured file named 'state.txt'.
+```
+
+4. **Run the comparison against source.** Once the state is exported, ask the assistant to compare it with your source.
+
+```text
+Compare 'state.txt' with the 'VkGraphicsPipelineCreateInfo'
+logic in 'Renderer.cpp'. Are there any mismatches in the
+depth test settings or cull mode that could explain
+why our geometry is missing?
+```
+
+5. **Fix at the source.** The agent identifies that `depthTestEnable` is `VK_FALSE` in the capture when it should be `VK_TRUE` in your code, finds the line responsible, and offers a fix.
+
+## Why structured state helps {#_why_structured_state_helps}
+
+An AI model can’t usefully "look at" the RenderDoc GUI, but it can work well with structured data. Once you export GPU state to a format it can parse, it can catch things like redundant pipeline rebinds — for instance, the same pipeline bound five times in a command buffer with no draw calls in between.
+
+It can also check memory alignment (does a 12-byte vertex buffer offset satisfy a 16-byte hardware requirement?), and cross-reference a validation layer error against the exact point in the RenderDoc timeline where it originated.
+
+## Summary {#_summary}
+
+Feeding RenderDoc’s structured state to an AI agent turns some GPU debugging from clicking through nested menus into asking a direct question and checking the answer. It won’t replace understanding what the pipeline state means, but it does cut down on the manual comparison work.
+
+Next: [Shader Debugging & Log Parsing](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/06_debugging/04_shader_debugging_logs.html)

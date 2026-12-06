@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Foot Placement on Uneven Terrain :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Foot Placement on Uneven Terrain</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_this_is_harder_than_it_sounds">Why This Is Harder Than It Sounds</a></li><li data-level="1"><a href="#_the_foot_placement_pipeline">The Foot Placement Pipeline</a></li><li data-level="1"><a href="#_implementing_the_pelvis_adjustment">Implementing the Pelvis Adjustment</a></li><li data-level="1"><a href="#_applying_the_ik_and_foot_rotation">Applying the IK and Foot Rotation</a></li><li data-level="1"><a href="#_blending_ik_in_and_out">Blending IK In and Out</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_this_is_harder_than_it_sounds"><a class="anchor" href="#_why_this_is_harder_than_it_sounds"></a>Why This Is Harder Than It Sounds</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Foot placement is the first practical application most developers want from an IK system, and it reveals several subtleties that the algorithm descriptions above don’t fully prepare you for. Getting the feet to touch the ground sounds simple: cast a ray downward from each foot, find where it hits the terrain, and run IK to place the foot there. In practice, there are at least three additional problems you need to solve before this looks correct.</p>
+</div>
+<div class="paragraph">
+<p>The first problem is <strong>body height</strong>. If you push the feet down to meet the terrain, but the character’s body height (the position of the root joint, typically the pelvis or hips) doesn’t adjust, you will get a character whose feet are sinking into the floor on one side of a slope while floating in the air on the other. The pelvis needs to move down to accommodate the terrain’s lowest foot contact point.</p>
+</div>
+<div class="paragraph">
+<p>The second problem is <strong>foot rotation</strong>. Dropping the foot down to the terrain surface is only half the correction—the foot also needs to <strong>rotate</strong> to match the terrain normal. A foot planted on a slope should angle itself to conform to the slope, not remain horizontal as if standing on flat ground. This requires computing the terrain normal at the contact point and rotating the foot to align with it.</p>
+</div>
+<div class="paragraph">
+<p>The third problem is <strong>smoothing</strong>. If you apply IK corrections directly every frame, the feet will jump to the exact IK solution with no inertia. When the terrain surface changes rapidly—say, the character steps from a slope onto a flat area—the foot will snap instantly. In reality, a foot has momentum and should approach its target position over several frames. We need to smooth the IK targets in time, not just compute them.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_foot_placement_pipeline"><a class="anchor" href="#_the_foot_placement_pipeline"></a>The Foot Placement Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A complete foot placement system has four distinct stages that run in order every frame:</p>
+</div>
+<div class="paragraph">
+<p><strong>Stage 1 — Raycast.</strong> For each foot, fire a ray downward (in world space, along the gravity direction) from a position above the foot. The ray origin should be high enough to account for the character potentially being above the terrain—typically the character’s full height above the foot position. Record the hit point and the surface normal at each contact.</p>
+</div>
+<div class="paragraph">
+<p><strong>Stage 2 — Smooth the targets.</strong> Apply a low-pass filter to the hit positions and normals over time. A simple exponential moving average is sufficient: <code>smoothed = lerp(smoothed, raw, smoothing_factor * delta_time)</code>. The smoothing factor controls how quickly the foot "catches up" to the terrain—higher values mean faster response but more snapping. A value around 8 to 12 typically produces natural-looking results.</p>
+</div>
+<div class="paragraph">
+<p><strong>Stage 3 — Adjust the pelvis.</strong> Determine how much each foot needs to move vertically (down from its animated position to the smoothed terrain contact). Take the larger of the two vertical adjustments, and move the entire character’s root joint down by that amount. This ensures neither foot needs to extend more than necessary to reach the terrain.</p>
+</div>
+<div class="paragraph">
+<p><strong>Stage 4 — Solve IK.</strong> Run the IK solver (CCD or FABRIK) on each leg chain, with the smoothed hit point as the target. Then rotate the foot joint to align with the smoothed terrain normal.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_pelvis_adjustment"><a class="anchor" href="#_implementing_the_pelvis_adjustment"></a>Implementing the Pelvis Adjustment</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The pelvis adjustment is handled before the IK solve. We query the desired foot positions and compute the necessary downward offset:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">FootPlacementData</span> {</span>
+    glm::vec3 target_position;  <span class="hljs-comment">// Smoothed world-space target for the foot</span>
+    glm::vec3 surface_normal;   <span class="hljs-comment">// Smoothed terrain normal at the contact point</span>
+    <span class="hljs-keyword">float</span>     ik_weight;        <span class="hljs-comment">// 0 = no IK, 1 = full IK (for blending)</span>
+};
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">FootPlacementState</span> {</span>
+    FootPlacementData left;
+    FootPlacementData right;
+    glm::vec3 smoothed_pelvis_offset; <span class="hljs-comment">// Low-pass filtered pelvis height adjustment</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">update_foot_targets</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> PhysicsWorld&amp;  world,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;     left_foot_world,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;     right_foot_world,
+    <span class="hljs-keyword">float</span>                character_height,
+    <span class="hljs-keyword">float</span>                delta_time,
+    FootPlacementState&amp;  state)</span>
+</span>{
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> SMOOTHING = <span class="hljs-number">10.0f</span>;
+
+    <span class="hljs-keyword">auto</span> raycast_foot = [&amp;](<span class="hljs-keyword">const</span> glm::vec3&amp; foot_world) -&gt; <span class="hljs-built_in">std</span>::pair&lt;glm::vec3, glm::vec3&gt; {
+        glm::vec3 ray_origin = foot_world + glm::vec3(<span class="hljs-number">0</span>, character_height, <span class="hljs-number">0</span>);
+        glm::vec3 ray_dir    = glm::vec3(<span class="hljs-number">0</span>, <span class="hljs-number">-1</span>, <span class="hljs-number">0</span>);
+        <span class="hljs-keyword">float</span>     ray_length = character_height * <span class="hljs-number">2.0f</span>;
+
+        <span class="hljs-comment">// Use the abstract PhysicsWorld::raycast() — keeps this code engine-agnostic.</span>
+        <span class="hljs-keyword">float</span>     out_distance;
+        glm::vec3 out_normal;
+        JPH::BodyID out_body_id;
+
+        <span class="hljs-keyword">if</span> (world.raycast(ray_origin, ray_dir, ray_length,
+                          out_distance, out_normal, out_body_id))
+        {
+            glm::vec3 hit_point = ray_origin + ray_dir * out_distance;
+            <span class="hljs-keyword">return</span> { hit_point, out_normal };
+        }
+        <span class="hljs-comment">// No hit: keep the animated foot position, flat normal</span>
+        <span class="hljs-keyword">return</span> { foot_world, glm::vec3(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>) };
+    };
+
+    <span class="hljs-keyword">auto</span> [left_pos, left_normal]   = raycast_foot(left_foot_world);
+    <span class="hljs-keyword">auto</span> [right_pos, right_normal] = raycast_foot(right_foot_world);
+
+    <span class="hljs-keyword">float</span> t = glm::clamp(SMOOTHING * delta_time, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    state.left.target_position  = glm::mix(state.left.target_position,  left_pos,    t);
+    state.left.surface_normal   = glm::normalize(glm::mix(state.left.surface_normal,   left_normal,  t));
+    state.right.target_position = glm::mix(state.right.target_position, right_pos,   t);
+    state.right.surface_normal  = glm::normalize(glm::mix(state.right.surface_normal,  right_normal, t));
+
+    <span class="hljs-comment">// Pelvis adjustment: push the pelvis down by the maximum foot drop</span>
+    <span class="hljs-keyword">float</span> left_drop  = left_foot_world.y  - state.left.target_position.y;
+    <span class="hljs-keyword">float</span> right_drop = right_foot_world.y - state.right.target_position.y;
+    <span class="hljs-keyword">float</span> pelvis_drop = <span class="hljs-built_in">std</span>::max(<span class="hljs-number">0.0f</span>, <span class="hljs-built_in">std</span>::max(left_drop, right_drop));
+
+    <span class="hljs-function">glm::vec3 <span class="hljs-title">desired_pelvis_offset</span><span class="hljs-params">(<span class="hljs-number">0</span>, -pelvis_drop, <span class="hljs-number">0</span>)</span></span>;
+    state.smoothed_pelvis_offset = glm::mix(
+        state.smoothed_pelvis_offset, desired_pelvis_offset, t);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Notice the use of <code>std::max(0.0f, …​)</code> on the pelvis drop. We only push the pelvis <strong>down</strong>, never up. If the terrain is higher than the animated foot position (the character is about to step on a raised surface), the IK will bend the leg to handle it; we don’t want the pelvis being pushed skyward on slopes that rise quickly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_applying_the_ik_and_foot_rotation"><a class="anchor" href="#_applying_the_ik_and_foot_rotation"></a>Applying the IK and Foot Rotation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After adjusting the pelvis, the leg chain has been repositioned slightly. We then run the IK solver on each leg, followed by the foot rotation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">apply_foot_ik</span><span class="hljs-params">(
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp;          nodes,
+    <span class="hljs-keyword">const</span> IKChain&amp;              leg_chain,
+    <span class="hljs-keyword">uint32_t</span>                    foot_node_idx,
+    <span class="hljs-keyword">const</span> FootPlacementData&amp;    foot_data,
+    <span class="hljs-keyword">const</span> glm::vec3&amp;            up_axis)</span>
+</span>{
+    <span class="hljs-comment">// Run the IK solver to place the foot at the target position</span>
+    solve_ccd(nodes, leg_chain, foot_data.target_position);
+
+    <span class="hljs-comment">// Now rotate the foot to align with the terrain normal.</span>
+    <span class="hljs-comment">// The foot's "up" direction in its local space needs to align with the surface normal.</span>
+    Node&amp; foot = nodes[foot_node_idx];
+
+    <span class="hljs-comment">// The foot's current world-space up direction</span>
+    <span class="hljs-comment">// (assuming the foot's local Y is the "up" direction—adjust for your rig)</span>
+    glm::vec3 foot_current_up = glm::normalize(
+        glm::mat3(foot.world_matrix) * glm::vec3(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>));
+
+    <span class="hljs-keyword">float</span> dot = glm::clamp(glm::dot(foot_current_up, foot_data.surface_normal), <span class="hljs-number">-1.0f</span>, <span class="hljs-number">1.0f</span>);
+    <span class="hljs-keyword">if</span> (dot &lt; <span class="hljs-number">0.9999f</span>) {
+        <span class="hljs-keyword">float</span>     angle = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">acos</span>(dot);
+        glm::vec3 axis  = glm::normalize(glm::cross(foot_current_up, foot_data.surface_normal));
+
+        glm::quat world_correction = glm::angleAxis(angle, axis);
+        glm::quat new_world_rot    = world_correction * foot.get_world_rotation();
+
+        glm::quat parent_world_rot = (foot.parent_index != INVALID_NODE_INDEX)
+            ? nodes[foot.parent_index].get_world_rotation()
+            : glm::quat(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+
+        foot.local_rotation = glm::inverse(parent_world_rot) * new_world_rot;
+        foot.mark_dirty();
+        update_world_matrices_subtree(nodes, foot_node_idx);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_blending_ik_in_and_out"><a class="anchor" href="#_blending_ik_in_and_out"></a>Blending IK In and Out</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There is one more thing we need to handle: the IK system must not fight the animation system when the character is in motion. Consider what happens when a character starts walking. Their feet are lifting off the ground constantly—the animated foot trajectory deliberately lifts each foot through the air during the swing phase. If we run foot placement IK during the swing, the IK system will immediately try to pull the foot back down to the ground, preventing it from lifting at all.</p>
+</div>
+<div class="paragraph">
+<p>The solution is to gate the IK correction with a <strong>plant weight</strong>: a per-foot value that is 1.0 when the foot should be firmly planted and 0.0 when the foot is in the air. The plant weight transitions smoothly between these extremes.</p>
+</div>
+<div class="paragraph">
+<p>The plant weight can be derived from the animation itself. Most animation systems annotate walk cycles with <strong>foot contact events</strong>—keyframe-triggered events that mark the moments when each foot makes and breaks contact with the ground. If your animation tool generates these events, listen for them to drive the plant weight.</p>
+</div>
+<div class="paragraph">
+<p>If foot contact events are not available, you can derive the plant weight heuristically: when the foot’s animated velocity (the rate of change of its world position across frames) drops below a threshold, treat the foot as planted. This works reasonably well for walk cycles but can fail for faster gaits.</p>
+</div>
+<div class="paragraph">
+<p>Once you have the plant weight, apply it as a blend between the animated position and the IK-corrected position:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// After computing the IK target position, blend it with the animated position</span>
+<span class="hljs-comment">// based on the plant weight. A weight of 1.0 uses full IK; 0.0 uses animation.</span>
+glm::vec3 blended_target = glm::mix(
+    animated_foot_position,
+    foot_data.target_position,
+    foot_data.ik_weight
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This makes the foot placement system a layer that enhances the base animation rather than overriding it. When the foot is planted, IK brings it to precise contact with the terrain. When the foot is in the air, IK gracefully fades out, letting the animation play undisturbed.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_fabrik.html" class="xref page">Previous: FABRIK</a> | <a href="05_look_at.html" class="xref page">Next: Look-At Controllers</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

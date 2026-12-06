@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skin Once, Use Everywhere :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Skin Once, Use Everywhere</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_payoff">The Payoff</a></li><li data-level="1"><a href="#_consumer_1_the_rasterizer">Consumer 1: The Rasterizer</a></li><li data-level="1"><a href="#_consumer_2_the_ray_tracing_acceleration_structure">Consumer 2: The Ray Tracing Acceleration Structure</a></li><li data-level="1"><a href="#_consumer_3_physics_system_integration">Consumer 3: Physics System Integration</a><ul><li data-level="2"><a href="#_approach_1_bone_proxy_colliders_recommended">Approach 1: Bone-Proxy Colliders (Recommended)</a></li><li data-level="2"><a href="#_approach_2_mesh_accurate_physics_queries_advanced">Approach 2: Mesh-Accurate Physics Queries (Advanced)</a></li></ul></li><li data-level="1"><a href="#_putting_it_together_the_data_flow">Putting It Together: The Data Flow</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_payoff"><a class="anchor" href="#_the_payoff"></a>The Payoff</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous two sections, we built a compute skinning pipeline that transforms a rest-pose vertex buffer into an animated vertex buffer, and deposits the results into a dedicated output SSBO. Now we collect the payoff from that investment.</p>
+</div>
+<div class="paragraph">
+<p>The premise of "Skin Once, Use Everywhere" is that every system that needs animated vertex data should read from the same output buffer. We do not run separate skinning passes for the rasterizer and the ray tracer. We do not approximate the physics collision by using T-pose geometry. We skin once, and everyone gets the same, correct, animated mesh. This section explains how to wire up each of those consumers.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_consumer_1_the_rasterizer"><a class="anchor" href="#_consumer_1_the_rasterizer"></a>Consumer 1: The Rasterizer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This is the simplest consumer to wire up because the output vertex buffer was already created with the <code>VK_BUFFER_USAGE_VERTEX_BUFFER_BIT</code> flag. From Vulkan’s perspective, it is just a vertex buffer. The rasterizer does not know or care that it was written by a compute shader.</p>
+</div>
+<div class="paragraph">
+<p>The change is minimal. Instead of binding your rest-pose vertex buffer when issuing a draw call for a skinned mesh, you bind the output vertex buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">draw_skinned_mesh</span><span class="hljs-params">(
+    VkCommandBuffer cmd,
+    <span class="hljs-keyword">const</span> SkinComputeResources&amp; skin,
+    VkBuffer index_buffer,
+    <span class="hljs-keyword">uint32_t</span> index_count)</span>
+</span>{
+    <span class="hljs-comment">// The key change: bind the COMPUTE OUTPUT buffer as the vertex source,</span>
+    <span class="hljs-comment">// not the original rest-pose vertex buffer.</span>
+    VkDeviceSize offset = <span class="hljs-number">0</span>;
+    vkCmdBindVertexBuffers(cmd, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, &amp;skin.output_vertex_buffer, &amp;offset);
+    vkCmdBindIndexBuffer(cmd, index_buffer, <span class="hljs-number">0</span>, VK_INDEX_TYPE_UINT32);
+
+    <span class="hljs-comment">// Draw as normal - the rasterizer will read animated positions and normals</span>
+    vkCmdDrawIndexed(cmd, index_count, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>One important note: the <strong>index buffer</strong> is unchanged. The topology of the mesh—which vertices form which triangles—doesn’t change when a character animates. Only the vertex positions, normals, and tangents change. The index buffer always references the rest-pose vertex layout, which now maps directly onto our output buffer’s structure since we kept the vertex order identical.</p>
+</div>
+<div class="paragraph">
+<p>Your vertex shader for skinned meshes also becomes simpler. It no longer needs to perform any skinning math. It simply reads the already-animated position and normal from the buffer and proceeds to clip-space transformation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// skinned_mesh.vert.slang</span>
+<span class="hljs-comment">// The vertex shader for skinned meshes does NO skinning itself.</span>
+<span class="hljs-comment">// The compute shader already did the work.</span>
+<span class="hljs-comment">// Field order matches OutputVertex in renderer_advanced_types.h:</span>
+<span class="hljs-comment">// position, normal, texcoord, tangent.</span>
+<span class="hljs-keyword">struct</span> VertexInput {
+    <span class="hljs-type">float3</span> position  : <span class="hljs-built_in">POSITION</span>;
+    <span class="hljs-type">float3</span> normal    : <span class="hljs-built_in">NORMAL</span>;
+    <span class="hljs-type">float2</span> texcoord  : <span class="hljs-built_in">TEXCOORD0</span>;
+    <span class="hljs-type">float4</span> tangent   : <span class="hljs-built_in">TANGENT</span>;
+};
+
+<span class="hljs-keyword">struct</span> VertexOutput {
+    <span class="hljs-type">float4</span> clip_pos  : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">float3</span> world_pos : <span class="hljs-built_in">TEXCOORD1</span>;
+    <span class="hljs-type">float3</span> normal    : <span class="hljs-built_in">TEXCOORD2</span>;
+    <span class="hljs-type">float2</span> texcoord  : <span class="hljs-built_in">TEXCOORD0</span>;
+};
+
+<span class="hljs-keyword">cbuffer</span> CameraUBO {
+    <span class="hljs-type">float4x4</span> view;
+    <span class="hljs-type">float4x4</span> projection;
+};
+
+<span class="hljs-meta">[shader("vertex")]</span>
+VertexOutput main(VertexInput input)
+{
+    VertexOutput output;
+    <span class="hljs-comment">// The position is already in world space — compute shader handled the animation.</span>
+    output.clip_pos  = <span class="hljs-built_in">mul</span>(projection, <span class="hljs-built_in">mul</span>(view, <span class="hljs-type">float4</span>(input.position, <span class="hljs-number">1.0</span>)));
+    output.world_pos = input.position;
+    output.normal    = input.normal;
+    output.texcoord  = input.texcoord;
+    <span class="hljs-keyword">return</span> output;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_consumer_2_the_ray_tracing_acceleration_structure"><a class="anchor" href="#_consumer_2_the_ray_tracing_acceleration_structure"></a>Consumer 2: The Ray Tracing Acceleration Structure</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Ray tracing in Vulkan requires a two-level hierarchy of acceleration structures. The <strong>Bottom-Level Acceleration Structure (BLAS)</strong> stores the actual geometry—the triangles of a specific mesh. The <strong>Top-Level Acceleration Structure (TLAS)</strong> stores instances of BLASes, each with a transform matrix, and is what the ray tracing shaders actually traverse.</p>
+</div>
+<div class="paragraph">
+<p>For static geometry, you build the BLAS once and never touch it again. For animated, skinned geometry, the vertex positions change every frame, which means the BLAS must also be updated every frame.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan supports this through <strong>BLAS updates</strong>, also called <strong>BLAS refits</strong>. A refit operation is a fast, in-place update of the acceleration structure that re-triangulates the BVH (Bounding Volume Hierarchy) tree without reconstructing it from scratch. Refits are significantly faster than full rebuilds (typically 5-10x faster), making them suitable for per-frame updates on skinned geometry.</p>
+</div>
+<div class="paragraph">
+<p>The key to making this work with our shared buffer is simple: when we specify the geometry for the BLAS, we point it at our compute shader’s output buffer, not the rest-pose buffer.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Called at initialization: create the initial BLAS pointing at our output buffer.</span>
+<span class="hljs-comment">// The BLAS uses our output buffer as its geometry source.</span>
+VkAccelerationStructureGeometryKHR geometry{};
+geometry.sType        = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+
+<span class="hljs-keyword">auto</span>&amp; triangles = geometry.geometry.triangles;
+triangles.sType          = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
+triangles.vertexFormat   = VK_FORMAT_R32G32B32_SFLOAT;
+triangles.vertexStride   = <span class="hljs-keyword">sizeof</span>(OutputVertex); <span class="hljs-comment">// Stride of our output vertex layout</span>
+
+<span class="hljs-comment">// The crucial line: use the output vertex buffer's device address as the geometry source</span>
+triangles.vertexData.deviceAddress = get_buffer_device_address(device, skin.output_vertex_buffer);
+triangles.maxVertex      = skin.vertex_count - <span class="hljs-number">1</span>;
+triangles.indexType      = VK_INDEX_TYPE_UINT32;
+triangles.indexData.deviceAddress = get_buffer_device_address(device, skin.index_buffer);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Then, every frame—after the compute skinning dispatch and its pipeline barrier—we issue a BLAS refit:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Called every frame, after the skinning barrier</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">update_blas</span><span class="hljs-params">(
+    VkCommandBuffer cmd,
+    VkAccelerationStructureKHR blas,
+    <span class="hljs-keyword">const</span> VkAccelerationStructureBuildGeometryInfoKHR&amp; build_info_template,
+    <span class="hljs-keyword">uint32_t</span> primitive_count)</span>
+</span>{
+    VkAccelerationStructureBuildGeometryInfoKHR build_info = build_info_template;
+
+    <span class="hljs-comment">// Specify UPDATE mode (not BUILD) — this is the "refit" operation</span>
+    build_info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+    build_info.srcAccelerationStructure = blas; <span class="hljs-comment">// Refit in-place</span>
+    build_info.dstAccelerationStructure = blas;
+
+    VkAccelerationStructureBuildRangeInfoKHR range_info{};
+    range_info.primitiveCount = primitive_count; <span class="hljs-comment">// Number of triangles</span>
+
+    <span class="hljs-keyword">const</span> VkAccelerationStructureBuildRangeInfoKHR* p_range_info = &amp;range_info;
+    vkCmdBuildAccelerationStructuresKHR(cmd, <span class="hljs-number">1</span>, &amp;build_info, &amp;p_range_info);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>After the refit completes, the BLAS contains the updated geometry, and any ray tracing queries during this frame will intersect the animated mesh correctly. The character’s shadows, reflections, and ambient occlusion will all respond to their animated pose, not their T-pose.</p>
+</div>
+<div class="paragraph">
+<p>One important caveat: BLAS refits work best when the topology doesn’t change and the vertex positions don’t move dramatically between frames. They are optimal for smooth skeletal animation. If your animation involves vertices moving large distances (such as cloth simulation or a very fast action), a full BLAS rebuild may produce better ray traversal performance, at the cost of the additional rebuild time.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_consumer_3_physics_system_integration"><a class="anchor" href="#_consumer_3_physics_system_integration"></a>Consumer 3: Physics System Integration</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The physics system is perhaps the most nuanced consumer of the skinned vertex buffer. Unlike the rasterizer and ray tracer—which can directly address GPU buffers—most physics engines (Bullet, Jolt, PhysX) are CPU-side libraries. They calculate collisions and forces entirely on the CPU and have no direct access to GPU memory.</p>
+</div>
+<div class="paragraph">
+<p>This creates a tension: our animated vertex data is on the GPU, but the physics engine needs it on the CPU.</p>
+</div>
+<div class="paragraph">
+<p>There are two approaches to resolving this, and the right choice depends on your use case.</p>
+</div>
+<div class="sect2">
+<h3 id="_approach_1_bone_proxy_colliders_recommended"><a class="anchor" href="#_approach_1_bone_proxy_colliders_recommended"></a>Approach 1: Bone-Proxy Colliders (Recommended)</h3>
+<div class="paragraph">
+<p>For character ragdolls and most gameplay physics, reading back the full mesh vertex buffer is unnecessary and expensive. Instead, we attach simplified <strong>collision shapes</strong>—capsules, boxes, or spheres—to specific bones in the skeleton. We already established this pattern in the "Physics Syncing" section of the previous chapter.</p>
+</div>
+<div class="paragraph">
+<p>In this approach, we never need to read the actual mesh vertices from the GPU. The physics system operates on the bone proxies, which are driven by the skeleton’s joint transforms. Those transforms are already on the CPU (we computed them in the joint matrix calculation step). The mesh skinning on the GPU is purely visual—it makes the character <strong>look</strong> correct.</p>
+</div>
+<div class="paragraph">
+<p>This is the right approach for 95% of character physics use cases. It is cheap, robust, and gives artists direct control over the collision geometry.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_approach_2_mesh_accurate_physics_queries_advanced"><a class="anchor" href="#_approach_2_mesh_accurate_physics_queries_advanced"></a>Approach 2: Mesh-Accurate Physics Queries (Advanced)</h3>
+<div class="paragraph">
+<p>Occasionally, you need physics accuracy that bone proxies cannot provide. Examples include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Cloth and soft-body simulation</strong> where the physics engine must know every vertex’s position</p>
+</li>
+<li>
+<p><strong>Mesh-accurate collision</strong> for very detailed objects like a character’s cape interacting with geometry</p>
+</li>
+<li>
+<p><strong>Physics-based sound triggers</strong> that fire when specific mesh regions collide</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In these cases, you need to read back some or all of the output vertex buffer from the GPU to the CPU. This is done using a <strong>staging buffer</strong> and a GPU-to-CPU memory transfer.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// Only do this if you truly need mesh-accurate CPU-side physics.</span>
+<span class="hljs-comment">// This is expensive: it stalls the GPU pipeline and involves a memory copy.</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">readback_vertices_to_physics</span><span class="hljs-params">(
+    VkCommandBuffer cmd,
+    VkBuffer output_vertex_buffer,
+    VkBuffer staging_buffer,  <span class="hljs-comment">// CPU-visible (host-coherent) staging buffer</span>
+    <span class="hljs-keyword">uint32_t</span> vertex_count,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;PhysicsVertex&gt;&amp; physics_verts_out)</span>
+</span>{
+    VkBufferCopy copy_region{};
+    copy_region.srcOffset = <span class="hljs-number">0</span>;
+    copy_region.dstOffset = <span class="hljs-number">0</span>;
+    copy_region.size = vertex_count * <span class="hljs-keyword">sizeof</span>(OutputVertex);
+
+    <span class="hljs-comment">// Copy from GPU-local output buffer to CPU-accessible staging buffer</span>
+    vkCmdCopyBuffer(cmd, output_vertex_buffer, staging_buffer, <span class="hljs-number">1</span>, &amp;copy_region);
+
+    <span class="hljs-comment">// After the command buffer executes and fences signal, map the staging buffer</span>
+    <span class="hljs-comment">// and copy the data into the physics system's vertex array.</span>
+    <span class="hljs-comment">// (This part happens after vkQueueSubmit and fence wait)</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach adds latency: you are reading data that was computed <strong>this frame</strong> into physics that will affect <strong>next frame’s</strong> simulation. For most games, this one-frame lag is acceptable and invisible. For very fast gameplay requiring tight timing, you may need to architect around this latency.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_putting_it_together_the_data_flow"><a class="anchor" href="#_putting_it_together_the_data_flow"></a>Putting It Together: The Data Flow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It is worth pausing to appreciate the data flow we have built:</p>
+</div>
+<div class="literalblock">
+<div class="content">
+<pre tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">[glTF File on Disk]
+         |
+         | (load at startup)
+         v
+[CPU: Rest-Pose Vertices]  ──upload──&gt;  [GPU: Input Vertex Buffer]
+[CPU: Inverse Bind Matrices]            (never changes again)
+         |
+    (each frame)
+         |
+[CPU: Animation Update]
+[CPU: Scene Graph Update]
+[CPU: Compute Joint Matrices]  ──upload──&gt;  [GPU: Joint Matrix Buffer]
+                                             (updated each frame)
+         |
+    (GPU Compute Dispatch)
+         v
+         [GPU: Output Vertex Buffer]  (animated, correct, up to date)
+        /           |              \
+       v            v               v
+[Rasterizer]  [Ray Tracing BLAS]  [Physics Readback (if needed)]</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Every part of the rendering and simulation stack reads from a single, authoritative source of animated vertex data. If the character’s arm is raised, the shadow, the reflection, the collision, and the rasterized image all show the arm raised. There is no inconsistency, no double-computation, and no T-pose artifacts.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we turn our attention to the quality of the animation itself. We have been assuming linear keyframe interpolation, which is simple but produces robotic, mechanical movement. We will implement cubic spline interpolation for smooth, natural curves, and add the ability to blend between multiple animation clips—including the critical transition from animation to physics-driven ragdoll.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_compute_skinning.html" class="xref page">Previous: The Compute Skinning Pipeline</a> | <a href="05_interpolation_blending.html" class="xref page">Next: Interpolation &amp; Blending</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

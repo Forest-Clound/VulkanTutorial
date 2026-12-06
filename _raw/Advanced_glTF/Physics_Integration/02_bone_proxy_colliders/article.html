@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bone Proxy Colliders :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Bone Proxy Colliders</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_not_use_the_real_mesh">Why Not Use the Real Mesh?</a></li><li data-level="1"><a href="#_choosing_the_right_shape">Choosing the Right Shape</a></li><li data-level="1"><a href="#_defining_collider_properties_in_gltf_extras">Defining Collider Properties in glTF Extras</a></li><li data-level="1"><a href="#_creating_the_physics_bodies">Creating the Physics Bodies</a></li><li data-level="1"><a href="#_updating_kinematic_bodies_each_frame">Updating Kinematic Bodies Each Frame</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_not_use_the_real_mesh"><a class="anchor" href="#_why_not_use_the_real_mesh"></a>Why Not Use the Real Mesh?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most intuitive approach to character physics collision is to use the actual mesh surface as the collision geometry. After all, the compute shader already produces an animated vertex buffer—why not hand that directly to the physics engine and let it work with the real shape?</p>
+</div>
+<div class="paragraph">
+<p>The answer is performance and stability. A physics engine’s collision detection system works best with simple, convex shapes. The moment you give it a concave mesh—which is what almost every character body part is—the engine must switch to a much more expensive decomposition algorithm to handle the concavity correctly. A typical humanoid character mesh has tens of thousands of vertices. Running full mesh-vs-mesh collision detection for even a small crowd of characters would make your frame budget disappear instantly.</p>
+</div>
+<div class="paragraph">
+<p>More subtly, complex collision shapes produce more contact points per frame, which places a larger burden on the constraint solver. A physics constraint solver works by iteratively resolving all of the contact forces and joint constraints in a scene until it finds a configuration that violates none of them. More contacts mean more iterations, and more iterations mean more time—often with diminishing returns, since the extra precision of the complex shapes rarely produces visible improvements in gameplay.</p>
+</div>
+<div class="paragraph">
+<p>The solution the industry settled on decades ago is <strong>proxy colliders</strong>: simple shapes that are "close enough" to the bone’s volume to produce believable collisions, but simple enough that the physics engine can process them at the speed required for real-time simulation. The word "proxy" is deliberate—these shapes are stand-ins for the real geometry, not representations of it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_the_right_shape"><a class="anchor" href="#_choosing_the_right_shape"></a>Choosing the Right Shape</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>For humanoid characters, two shapes cover the vast majority of cases: the <strong>capsule</strong> and the <strong>box</strong>.</p>
+</div>
+<div class="paragraph">
+<p>A capsule is a cylinder with hemispherical caps. It is the ideal shape for limbs because it is rotationally symmetric, smooth (which prevents tunneling artifacts at joints), and requires only two parameters to define: a half-height and a radius. The physics engine can perform capsule-vs-capsule collision detection extremely efficiently. Long bones—the humerus (upper arm), ulna/radius (forearm), femur (thigh), tibia (shin)—are all well-approximated by capsules.</p>
+</div>
+<div class="paragraph">
+<p>A box is better suited for the torso and pelvis, which are roughly rectangular and benefit from having distinct width, height, and depth dimensions. Boxes can also represent the skull reasonably well. They are slightly more expensive than capsules, but still vastly cheaper than convex mesh colliders.</p>
+</div>
+<div class="paragraph">
+<p>For hands and feet, you have a choice. A single capsule per hand (representing the palm and fingers as a unified blob) is the cheapest option and is fine for most games. If you need more precise hand interaction—for a game where characters grip objects, for example—you can use a small box for the palm and individual small capsules for each finger, but you should profile this carefully.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_defining_collider_properties_in_gltf_extras"><a class="anchor" href="#_defining_collider_properties_in_gltf_extras"></a>Defining Collider Properties in glTF Extras</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Chapter 2 we introduced the concept of glTF "extras"—the arbitrary JSON metadata that can be attached to any node in a glTF file. This is the right place to store your collider definitions. By embedding the collider parameters in the glTF asset, you keep the physics setup co-located with the skeleton data, and you give artists a way to tune the shapes directly in Blender without touching engine code.</p>
+</div>
+<div class="paragraph">
+<p>A typical collider extra for a forearm bone might look like this in your Blender custom properties:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-json hljs" data-lang="json">{
+  <span class="hljs-attr">"physics"</span>: {
+    <span class="hljs-attr">"collider"</span>: <span class="hljs-string">"capsule"</span>,
+    <span class="hljs-attr">"radius"</span>: <span class="hljs-number">0.045</span>,
+    <span class="hljs-attr">"half_height"</span>: <span class="hljs-number">0.13</span>,
+    <span class="hljs-attr">"mass"</span>: <span class="hljs-number">1.2</span>,
+    <span class="hljs-attr">"collision_group"</span>: <span class="hljs-string">"arm"</span>,
+    <span class="hljs-attr">"collision_mask"</span>: <span class="hljs-string">"world,props"</span>
+  }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">json</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy JSON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>collider</code> field specifies the shape type. The <code>radius</code> and <code>half_height</code> define the capsule’s dimensions in the bone’s local coordinate space. The <code>mass</code> gives the physics engine the weight of this body segment (important for realistic ragdoll behavior—a forearm should weigh significantly less than a torso). The <code>collision_group</code> and <code>collision_mask</code> fields we will use for self-collision filtering in a later section.</p>
+</div>
+<div class="paragraph">
+<p>On the C++ side, we extend the node parsing code from Chapter 2 to also extract physics metadata:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ColliderDef</span> {</span>
+    <span class="hljs-keyword">enum</span> <span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Shape</span> {</span> CAPSULE, BOX, NONE };
+    Shape shape     = Shape::NONE;
+    <span class="hljs-keyword">float</span> radius    = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-keyword">float</span> half_height = <span class="hljs-number">0.0f</span>;
+    glm::vec3 box_half_extents = {};
+    <span class="hljs-keyword">float</span> mass      = <span class="hljs-number">1.0f</span>;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> collision_group;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> collision_mask;
+};
+
+<span class="hljs-function">ColliderDef <span class="hljs-title">parse_collider_extras</span><span class="hljs-params">(<span class="hljs-keyword">const</span> tinygltf::Value&amp; extras)</span>
+</span>{
+    ColliderDef def;
+    <span class="hljs-keyword">if</span> (!extras.Has(<span class="hljs-string">"physics"</span>)) <span class="hljs-keyword">return</span> def;
+
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; phys = extras.Get(<span class="hljs-string">"physics"</span>);
+    <span class="hljs-keyword">if</span> (!phys.Has(<span class="hljs-string">"collider"</span>)) <span class="hljs-keyword">return</span> def;
+
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> shape_str = phys.Get(<span class="hljs-string">"collider"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+    <span class="hljs-keyword">if</span>      (shape_str == <span class="hljs-string">"capsule"</span>) def.shape = ColliderDef::Shape::CAPSULE;
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (shape_str == <span class="hljs-string">"box"</span>)     def.shape = ColliderDef::Shape::BOX;
+    <span class="hljs-keyword">else</span>                             <span class="hljs-keyword">return</span> def; <span class="hljs-comment">// unknown shape, skip</span>
+
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"radius"</span>))       def.radius       = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(phys.Get(<span class="hljs-string">"radius"</span>).GetNumberAsDouble());
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"half_height"</span>))  def.half_height  = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(phys.Get(<span class="hljs-string">"half_height"</span>).GetNumberAsDouble());
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"mass"</span>))         def.mass         = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(phys.Get(<span class="hljs-string">"mass"</span>).GetNumberAsDouble());
+
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"box_half_extents"</span>)) {
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; ext = phys.Get(<span class="hljs-string">"box_half_extents"</span>);
+        def.box_half_extents = {
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ext.Get(<span class="hljs-number">0</span>).GetNumberAsDouble()),
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ext.Get(<span class="hljs-number">1</span>).GetNumberAsDouble()),
+            <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ext.Get(<span class="hljs-number">2</span>).GetNumberAsDouble())
+        };
+    }
+
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"collision_group"</span>)) def.collision_group = phys.Get(<span class="hljs-string">"collision_group"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+    <span class="hljs-keyword">if</span> (phys.Has(<span class="hljs-string">"collision_mask"</span>))  def.collision_mask  = phys.Get(<span class="hljs-string">"collision_mask"</span>).Get&lt;<span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&gt;();
+
+    <span class="hljs-keyword">return</span> def;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Notice that we return early with a default <code>NONE</code> shape if the extras don’t contain the data we expect. This graceful degradation is important: bones without physics metadata should simply have no collider, rather than crashing the loader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_creating_the_physics_bodies"><a class="anchor" href="#_creating_the_physics_bodies"></a>Creating the Physics Bodies</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With the collider definitions parsed, we can create the actual physics bodies. Each bone with a collider definition needs a <strong>rigid body</strong>: a physics object that has a position, orientation, mass, and collision shape, and that participates in the physics simulation.</p>
+</div>
+<div class="paragraph">
+<p>During the animation phase, we drive these rigid bodies from the scene graph (making them <strong>kinematic</strong>—they follow our transforms rather than being simulated). During the ragdoll phase, we flip them to <strong>dynamic</strong>—they become simulated objects that produce transforms for us to read back. We will handle that state switch in the ragdoll handoff section; for now, we create them all as kinematic.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">BoneBody</span> {</span>
+    <span class="hljs-keyword">uint32_t</span>    node_index;      <span class="hljs-comment">// Index into our scene graph Node array</span>
+    JPH::BodyID physics_body;    <span class="hljs-comment">// Jolt Physics body ID</span>
+    ColliderDef collider_def;    <span class="hljs-comment">// The parameters we parsed from extras</span>
+};
+
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt; <span class="hljs-title">create_bone_bodies</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-keyword">const</span> Skin&amp; skin,
+    PhysicsWorld&amp; physics_world)</span>
+</span>{
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt; bodies;
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> joint_idx = <span class="hljs-number">0</span>; joint_idx &lt; skin.joints.size(); ++joint_idx) {
+        <span class="hljs-keyword">uint32_t</span> node_index = skin.joints[joint_idx];
+        <span class="hljs-keyword">const</span> Node&amp; node    = nodes[node_index];
+
+        <span class="hljs-keyword">if</span> (node.collider_def.shape == ColliderDef::Shape::NONE) <span class="hljs-keyword">continue</span>;
+
+        <span class="hljs-comment">// Create the collision shape from the parsed definition using Jolt</span>
+        JPH::Ref&lt;JPH::Shape&gt; shape;
+        <span class="hljs-keyword">if</span> (node.collider_def.shape == ColliderDef::Shape::CAPSULE) {
+            shape = <span class="hljs-keyword">new</span> JPH::CapsuleShape(
+                node.collider_def.half_height,
+                node.collider_def.radius);
+        } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (node.collider_def.shape == ColliderDef::Shape::BOX) {
+            shape = <span class="hljs-keyword">new</span> JPH::BoxShape(JPH::Vec3(
+                node.collider_def.box_half_extents.x,
+                node.collider_def.box_half_extents.y,
+                node.collider_def.box_half_extents.z));
+        }
+
+        <span class="hljs-keyword">if</span> (!shape) <span class="hljs-keyword">continue</span>;
+
+        <span class="hljs-comment">// Create the rigid body at the bone's current world position.</span>
+        <span class="hljs-comment">// We start it as KINEMATIC - it will be driven by the animation system.</span>
+        JPH::BodyCreationSettings settings;
+        settings.SetShape(shape);
+        settings.mMassPropertiesOverride.mMass = node.collider_def.mass;
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+
+        PhysicsPose pose = decompose_to_pose(node.world_matrix);
+        settings.mPosition = JPH::Vec3(pose.position.x, pose.position.y, pose.position.z);
+        settings.mRotation = JPH::Quat(pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
+        settings.mMotionType = JPH::EMotionType::Kinematic;
+
+        JPH::BodyID body = physics_world.create_body(settings);
+
+        bodies.push_back({ node_index, body, node.collider_def });
+    }
+
+    <span class="hljs-keyword">return</span> bodies;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>decompose_to_pose</code> function is worth examining briefly. Physics engines typically represent a body’s state as a position and a quaternion, not as a 4x4 matrix. We need to decompose the scene graph’s matrix representation into these components:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function">PhysicsPose <span class="hljs-title">decompose_to_pose</span><span class="hljs-params">(<span class="hljs-keyword">const</span> glm::mat4&amp; world_matrix)</span>
+</span>{
+    PhysicsPose pose;
+    <span class="hljs-comment">// Extract translation directly from the last column</span>
+    pose.position = glm::vec3(world_matrix[<span class="hljs-number">3</span>]);
+
+    <span class="hljs-comment">// Extract rotation by normalizing the 3x3 basis vectors to remove scale,</span>
+    <span class="hljs-comment">// then constructing a quaternion from the pure rotation matrix.</span>
+    glm::mat3 rot_scale = glm::mat3(world_matrix);
+    glm::mat3 rotation;
+    rotation[<span class="hljs-number">0</span>] = glm::normalize(rot_scale[<span class="hljs-number">0</span>]);
+    rotation[<span class="hljs-number">1</span>] = glm::normalize(rot_scale[<span class="hljs-number">1</span>]);
+    rotation[<span class="hljs-number">2</span>] = glm::normalize(rot_scale[<span class="hljs-number">2</span>]);
+    pose.orientation = glm::quat_cast(rotation);
+
+    <span class="hljs-keyword">return</span> pose;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_kinematic_bodies_each_frame"><a class="anchor" href="#_updating_kinematic_bodies_each_frame"></a>Updating Kinematic Bodies Each Frame</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Every frame, while the character is animated (not ragdolling), we need to update each bone’s physics body to match the scene graph’s current world matrix. This is the "Animation to Physics" direction of the bi-directional link we discussed in Chapter 2.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">sync_animation_to_physics</span><span class="hljs-params">(
+    <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node&gt;&amp; nodes,
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;BoneBody&gt;&amp; bodies,
+    PhysicsWorld&amp; physics_world)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; bone_body : bodies) {
+        <span class="hljs-keyword">const</span> Node&amp; node = nodes[bone_body.node_index];
+        PhysicsPose pose = decompose_to_pose(node.world_matrix);
+
+        <span class="hljs-comment">// Move the kinematic body to the animated position.</span>
+        <span class="hljs-comment">// The physics engine will compute the velocity automatically,</span>
+        <span class="hljs-comment">// based on how far it moved since last frame. This velocity</span>
+        <span class="hljs-comment">// becomes critical during the ragdoll handoff.</span>
+        physics_world.move_kinematic(bone_body.physics_body, pose);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>There is a subtle but important reason to use <code>move_kinematic</code> rather than simply teleporting the body to the new position: most physics engines use the delta between the previous and current position to estimate the body’s velocity. When we later flip the body to dynamic mode for the ragdoll, the physics engine needs a realistic initial velocity so the ragdoll doesn’t start from a dead stop. If we had been teleporting the body rather than moving it continuously, that velocity estimate would be wrong, and the ragdoll handoff would look wrong.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_constraints_and_joint_limits.html" class="xref page">Next: Constraints &amp; Joint Limits</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

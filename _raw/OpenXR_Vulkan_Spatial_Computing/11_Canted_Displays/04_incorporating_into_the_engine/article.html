@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_evolving_the_camera_system">Evolving the Camera System</a></li><li data-level="1"><a href="#_handling_canted_view_matrices">Handling Canted View Matrices</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The introduction of <strong>Canted Displays</strong> and <strong>Asymmetric Frustums</strong> requires us to move away from the "parallel eyes" assumption in our `simple_game_engine’s camera system. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/camera_component.cpp">camera_component.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_evolving_the_camera_system"><a class="anchor" href="#_evolving_the_camera_system"></a>Evolving the Camera System</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>camera.cpp</code>, we must update how we calculate the projection matrix to handle the asymmetric FOVs provided by OpenXR.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// camera.cpp</span>
+<span class="hljs-function">glm::mat4 <span class="hljs-title">Camera::getAsymmetricProjection</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrFovf&amp; fov, <span class="hljs-keyword">float</span> nearZ, <span class="hljs-keyword">float</span> farZ)</span> </span>{
+    <span class="hljs-keyword">float</span> tanLeft = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleLeft);
+    <span class="hljs-keyword">float</span> tanRight = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleRight);
+    <span class="hljs-keyword">float</span> tanUp = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleUp);
+    <span class="hljs-keyword">float</span> tanDown = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleDown);
+
+    <span class="hljs-keyword">float</span> tanWidth = tanRight - tanLeft;
+    <span class="hljs-keyword">float</span> tanHeight = tanUp - tanDown;
+
+    <span class="hljs-comment">// Build the asymmetric projection matrix</span>
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">projection</span><span class="hljs-params">(<span class="hljs-number">0.0f</span>)</span></span>;
+    projection[<span class="hljs-number">0</span>][<span class="hljs-number">0</span>] = <span class="hljs-number">2.0f</span> / tanWidth;
+    projection[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] = <span class="hljs-number">2.0f</span> / tanHeight;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">0</span>] = (tanRight + tanLeft) / tanWidth;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">1</span>] = (tanUp + tanDown) / tanHeight;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">2</span>] = -farZ / (farZ - nearZ);
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">3</span>] = <span class="hljs-number">-1.0f</span>;
+    projection[<span class="hljs-number">3</span>][<span class="hljs-number">2</span>] = -(farZ * nearZ) / (farZ - nearZ);
+
+    <span class="hljs-keyword">return</span> projection;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_canted_view_matrices"><a class="anchor" href="#_handling_canted_view_matrices"></a>Handling Canted View Matrices</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>engine.cpp</code>, when we update the camera, we must ensure we use the full 6-DOF pose for each eye, not just a simple X-offset.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// engine.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Engine::Update</span><span class="hljs-params">(XrTime predictedTime)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">auto</span> [leftView, rightView] = xrContext.locateViews(predictedTime);
+
+    <span class="hljs-comment">// Instead of a single offset, we pass the full view matrices</span>
+    <span class="hljs-comment">// which may include rotation (canting)</span>
+    activeCamera-&gt;setEyeViewMatrix(<span class="hljs-number">0</span>, xrPoseToMatrix(leftView.pose));
+    activeCamera-&gt;setEyeViewMatrix(<span class="hljs-number">1</span>, xrPoseToMatrix(rightView.pose));
+
+    <span class="hljs-comment">// Set the asymmetric projections we calculated above</span>
+    activeCamera-&gt;setEyeProjectionMatrix(<span class="hljs-number">0</span>, getAsymmetricProjection(leftView.fov, ...));
+    activeCamera-&gt;setEyeProjectionMatrix(<span class="hljs-number">1</span>, getAsymmetricProjection(rightView.fov, ...));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By supporting canted views and asymmetric frustums, our engine becomes compatible with high-end "enthusiast" headsets. Proper projection matrix calculation is the difference between a world that looks "right" and one that feels slightly distorted or "warped" as you move your head. Because we’ve already integrated the OpenXR handshake, our <code>xrContext</code> can provide the exact FOV tangents and poses required for these calculations.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_viewport_swizzling.html" class="xref page">Previous</a> | <a href="../12_CAVE_Architecture/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

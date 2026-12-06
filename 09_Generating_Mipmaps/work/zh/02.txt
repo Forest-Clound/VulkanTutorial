@@ -1,0 +1,73 @@
+# 09 Generating Mipmaps :: 生成 Mipmap — 第 2 部分（b052–b084）
+
+@@ b052
+线性过滤支持
+
+@@ b053
+使用像 `vk::raii::CommandBuffer::blitImage` 这样的内置函数来生成全部 mip 级别非常方便，但遗憾的是，并不能保证所有平台都支持它。它要求我们使用的纹理图像格式支持线性过滤，这一点可以用 `vk::raii::PhysicalDevice::getFormatProperties` 函数来检查。我们会在 `generateMipmaps` 函数里为此添加一个检查。
+
+@@ b054
+首先，添加一个指定图像格式的参数：
+
+@@ b056
+在 `generateMipmaps` 函数中，使用 `vk::raii::PhysicalDevice::getFormatProperties` 来查询纹理图像格式的属性：
+
+@@ b058
+`vk::FormatProperties` 结构体有三个字段：`linearTilingFeatures`、`optimalTilingFeatures` 和 `bufferFeatures`，分别描述该格式在不同使用方式下可以如何使用。我们以最优平铺（optimal tiling）方式创建纹理图像，所以要检查的是 `optimalTilingFeatures`。线性过滤特性是否受支持，可以用 `vk::FormatFeatureFlagBits::eSampledImageFilterLinear` 来检查：
+
+@@ b060
+这种情况下有两种替代方案。你可以编写一个函数，在常用的纹理图像格式中寻找一个*确实*支持线性 blit 的格式；也可以借助 [stb_image_resize](https://github.com/nothings/stb/blob/master/stb_image_resize.h) 这样的库，在软件中实现 Mipmap 生成。之后就能用加载原始图像的相同方式，把每个 mip 级别加载进图像。
+
+@@ b061
+值得注意的是，实践中在运行时生成 mip 级别本来就不常见。它们通常会被预先生成，和基础级别一起存进纹理文件，以提高加载速度。用软件实现缩放、从文件加载多个级别，留给读者作为练习。
+
+@@ b062
+采样器
+
+@@ b063
+`vk::raii::Image` 保存着 Mipmap 数据，而 `vk::raii::Sampler` 控制渲染时如何读取这些数据。Vulkan 允许我们指定 `minLod`、`maxLod`、`mipLodBias` 和 `mipmapMode`（“Lod” 的意思是 “Level of Detail”）。采样纹理时，采样器按照下面的伪代码选择 mip 级别：
+
+@@ b065
+如果 `samplerInfo.mipmapMode` 是 `vk::SamplerMipmapMode::eNearest`，`lod` 就选出要采样的 mip 级别。如果 mipmap 模式是 `vk::SamplerMipmapMode::eLinear`，`lod` 会用来选出两个要采样的 mip 级别。这两个级别分别被采样，结果再做线性混合。
+
+@@ b066
+采样操作也会受到 `lod` 的影响：
+
+@@ b068
+如果物体离相机较近，就使用 `magFilter` 作为过滤器；离相机更远时则使用 `minFilter`。正常情况下，`lod` 是非负的，只有在贴近相机时才为 0。`mipLodBias` 让我们可以强制 Vulkan 使用比正常情况更低的 `lod` 和 `level`。
+
+@@ b069
+要看到本章的效果，我们需要为 `textureSampler` 选定一些值。我们已经把 `minFilter` 和 `magFilter` 设成了 `vk::Filter::eLinear`，只需要再为 `minLod`、`maxLod`、`mipLodBias` 和 `mipmapMode` 选定值。
+
+@@ b071
+在上面的代码里，我们给采样器设置了缩小（minification）和放大（magnification）都使用线性过滤，以及 mip 级别之间的线性插值。我们还把 mip 级别偏置设成了 0.0f。
+
+@@ b072
+`minLod` 和 `maxLod` 通过钳制最小和最大的 LOD 值，来切实限定要使用的 mip 级别范围。把 `minLod` 设为 `0.0f`、`maxLod` 设为 `vk::LodClampNone`，就能确保整个 mip 级别范围都会被用到。
+
+@@ b073
+现在运行你的程序，应该会看到如下画面：
+
+@@ b075
+差别并不大，因为我们的场景实在简单。不过仔细看的话，还是能发现一些细微差别。
+
+@@ b076
+Mipmap 对比
+
+@@ b077
+最明显的差别是纸上的字迹。使用 Mipmap 时，字迹被平滑了；不使用 Mipmap 时，字迹边缘生硬，还有摩尔纹伪影造成的空隙。
+
+@@ b078
+你可以随意摆弄采样器的设置，看看它们如何影响 Mipmap 的使用。例如，修改 `minLod` 就能强制采样器不使用最低的那几个 mip 级别：
+
+@@ b080
+这些设置会产生下面这幅图像：
+
+@@ b082
+这就是物体离相机更远时，会使用更高 mip 级别的效果。
+
+@@ b083
+[下一章](https://docs.vulkan.org/tutorial/latest/10_Multisampling.html)将带我们一步步了解多重采样，生成更平滑的图像。
+
+@@ b084
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/29_mipmapping.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

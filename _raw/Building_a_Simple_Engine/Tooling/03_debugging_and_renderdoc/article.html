@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tooling: Debugging with VK_KHR_debug_utils and RenderDoc :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Tooling: Debugging with VK_KHR_debug_utils and RenderDoc</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_debugging_vulkan_applications">Debugging Vulkan Applications</a><ul><li data-level="2"><a href="#_using_vk_khr_debug_utils">Using VK_KHR_debug_utils</a></li><li data-level="2"><a href="#_using_renderdoc">Using RenderDoc</a></li><li data-level="2"><a href="#_combining_vk_khr_debug_utils_and_renderdoc">Combining VK_KHR_debug_utils and RenderDoc</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_debugging_vulkan_applications"><a class="anchor" href="#_debugging_vulkan_applications"></a>Debugging Vulkan Applications</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Debugging graphics applications can be challenging due to their complex, parallel nature and the fact that much of the processing happens on the GPU. Vulkan, with its explicit design, provides powerful debugging tools that can help identify and fix issues in your application. In this section, we’ll explore two key approaches to debugging Vulkan applications:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Using the VK_KHR_debug_utils extension for in-application debugging</p>
+</li>
+<li>
+<p>Using external tools like RenderDoc for frame capture and analysis</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_using_vk_khr_debug_utils"><a class="anchor" href="#_using_vk_khr_debug_utils"></a>Using VK_KHR_debug_utils</h3>
+<div class="paragraph">
+<p>The VK_KHR_debug_utils extension provides a comprehensive set of tools for debugging Vulkan applications. It allows you to:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Label objects with meaningful names</p>
+</li>
+<li>
+<p>Mark the beginning and end of command buffer regions</p>
+</li>
+<li>
+<p>Insert debug markers</p>
+</li>
+<li>
+<p>Set up debug messengers to receive validation layer messages</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Let’s explore how to use these features with C++20 modules and vk::raii.</p>
+</div>
+<div class="sect3">
+<h4 id="_setting_up_debug_messaging"><a class="anchor" href="#_setting_up_debug_messaging"></a>Setting Up Debug Messaging</h4>
+<div class="paragraph">
+<p>First, let’s set up a debug messenger to receive validation layer messages:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-comment">// Debug callback function</span>
+<span class="hljs-function">VKAPI_ATTR VkBool32 VKAPI_CALL <span class="hljs-title">debug_callback</span><span class="hljs-params">(
+    VkDebugUtilsMessageSeverityFlagBitsEXT message_severity,
+    VkDebugUtilsMessageTypeFlagsEXT message_type,
+    <span class="hljs-keyword">const</span> VkDebugUtilsMessengerCallbackDataEXT* callback_data,
+    <span class="hljs-keyword">void</span>* user_data)</span> </span>{
+
+    <span class="hljs-comment">// Convert severity to string</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> severity;
+    <span class="hljs-keyword">if</span> (message_severity &amp; VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT) {
+        severity = <span class="hljs-string">"VERBOSE"</span>;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (message_severity &amp; VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT) {
+        severity = <span class="hljs-string">"INFO"</span>;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (message_severity &amp; VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
+        severity = <span class="hljs-string">"WARNING"</span>;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (message_severity &amp; VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {
+        severity = <span class="hljs-string">"ERROR"</span>;
+    }
+
+    <span class="hljs-comment">// Convert type to string</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span> type;
+    <span class="hljs-keyword">if</span> (message_type &amp; VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT) {
+        type = <span class="hljs-string">"GENERAL"</span>;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (message_type &amp; VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) {
+        type = <span class="hljs-string">"VALIDATION"</span>;
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (message_type &amp; VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT) {
+        type = <span class="hljs-string">"PERFORMANCE"</span>;
+    }
+
+    <span class="hljs-comment">// Log the message</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"["</span> &lt;&lt; severity &lt;&lt; <span class="hljs-string">": "</span> &lt;&lt; type &lt;&lt; <span class="hljs-string">"] "</span>
+              &lt;&lt; callback_data-&gt;pMessage &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+
+    <span class="hljs-comment">// Return false to indicate the Vulkan call should not be aborted</span>
+    <span class="hljs-keyword">return</span> VK_FALSE;
+}
+
+<span class="hljs-comment">// Create a debug messenger using vk::raii</span>
+vk::<span class="hljs-function">raii::DebugUtilsMessengerEXT <span class="hljs-title">create_debug_messenger</span><span class="hljs-params">(vk::raii::Instance&amp; instance)</span> </span>{
+    vk::DebugUtilsMessengerCreateInfoEXT create_info{};
+    create_info.setMessageSeverity(
+        vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+        vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo |
+        vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+        vk::DebugUtilsMessageSeverityFlagBitsEXT::eError
+    );
+    create_info.setMessageType(
+        vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
+        vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
+        vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance
+    );
+    create_info.setPfnUserCallback(debug_callback);
+
+    <span class="hljs-keyword">return</span> vk::raii::DebugUtilsMessengerEXT(instance, create_info);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_object_naming"><a class="anchor" href="#_object_naming"></a>Object Naming</h4>
+<div class="paragraph">
+<p>One of the most useful features of VK_KHR_debug_utils is the ability to give meaningful names to Vulkan objects. This makes debugging much easier, as you can identify objects in validation layer messages and tools like RenderDoc:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Helper function to set a name on any Vulkan handle</span>
+<span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+<span class="hljs-keyword">void</span> <span class="hljs-title">set_object_name</span><span class="hljs-params">(vk::raii::Device&amp; device, T handle, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span> </span>{
+    vk::DebugUtilsObjectNameInfoEXT name_info{};
+    name_info.setObjectType(get_object_type&lt;T&gt;());
+    name_info.setObjectHandle(<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">uint64_t</span>&gt;(<span class="hljs-keyword">static_cast</span>&lt;T&gt;(handle)));
+    name_info.setPObjectName(name.c_str());
+
+    device.setDebugUtilsObjectNameEXT(name_info);
+}
+
+<span class="hljs-comment">// Example usage</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">name_vulkan_objects</span><span class="hljs-params">(vk::raii::Device&amp; device)</span> </span>{
+    <span class="hljs-comment">// Name the device itself</span>
+    set_object_name(device, *device, <span class="hljs-string">"Main Device"</span>);
+
+    <span class="hljs-comment">// Name a buffer</span>
+    vk::BufferCreateInfo buffer_info{};
+    <span class="hljs-comment">// ... set buffer creation parameters</span>
+    vk::<span class="hljs-function">raii::Buffer <span class="hljs-title">buffer</span><span class="hljs-params">(device, buffer_info)</span></span>;
+    set_object_name(device, *buffer, <span class="hljs-string">"Vertex Buffer"</span>);
+
+    <span class="hljs-comment">// Name a pipeline</span>
+    vk::raii::Pipeline pipeline = create_graphics_pipeline(device);
+    set_object_name(device, *pipeline, <span class="hljs-string">"Main Render Pipeline"</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_command_buffer_labeling"><a class="anchor" href="#_command_buffer_labeling"></a>Command Buffer Labeling</h4>
+<div class="paragraph">
+<p>You can also label regions of command buffer execution, which helps identify where issues occur during rendering:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">record_command_buffer</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmd_buffer)</span> </span>{
+    cmd_buffer.begin({vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
+
+    <span class="hljs-comment">// Begin a labeled region</span>
+    vk::DebugUtilsLabelEXT label_info{};
+    label_info.setPLabelName(<span class="hljs-string">"Shadow Pass"</span>);
+    label_info.setColor(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}); <span class="hljs-comment">// Black for shadow pass</span>
+    cmd_buffer.beginDebugUtilsLabelEXT(label_info);
+
+    <span class="hljs-comment">// Record shadow pass commands</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// End the labeled region</span>
+    cmd_buffer.endDebugUtilsLabelEXT();
+
+    <span class="hljs-comment">// Begin another labeled region</span>
+    label_info.setPLabelName(<span class="hljs-string">"Main Render Pass"</span>);
+    label_info.setColor(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>}); <span class="hljs-comment">// Green for main pass</span>
+    cmd_buffer.beginDebugUtilsLabelEXT(label_info);
+
+    <span class="hljs-comment">// Record main render pass commands</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// Insert a marker within this region</span>
+    cmd_buffer.insertDebugUtilsLabelEXT({
+        <span class="hljs-string">"Drawing Opaque Objects"</span>,
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>}
+    });
+
+    <span class="hljs-comment">// More rendering commands</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// End the labeled region</span>
+    cmd_buffer.endDebugUtilsLabelEXT();
+
+    cmd_buffer.end();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_queue_labeling"><a class="anchor" href="#_queue_labeling"></a>Queue Labeling</h4>
+<div class="paragraph">
+<p>Similarly, you can label operations submitted to a queue:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">submit_work</span><span class="hljs-params">(vk::raii::Queue&amp; <span class="hljs-built_in">queue</span>, vk::raii::CommandBuffer&amp; cmd_buffer)</span> </span>{
+    <span class="hljs-comment">// Begin a labeled region for the queue submission</span>
+    vk::DebugUtilsLabelEXT label_info{};
+    label_info.setPLabelName(<span class="hljs-string">"Frame Rendering"</span>);
+    label_info.setColor(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;<span class="hljs-keyword">float</span>, <span class="hljs-number">4</span>&gt;{<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.5f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>}); <span class="hljs-comment">// Blue for frame</span>
+    <span class="hljs-built_in">queue</span>.beginDebugUtilsLabelEXT(label_info);
+
+    <span class="hljs-comment">// Submit the command buffer</span>
+    vk::SubmitInfo submit_info{};
+    submit_info.setCommandBufferCount(<span class="hljs-number">1</span>);
+    submit_info.setPCommandBuffers(&amp;(*cmd_buffer));
+    <span class="hljs-built_in">queue</span>.submit(submit_info, <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-comment">// End the labeled region</span>
+    <span class="hljs-built_in">queue</span>.endDebugUtilsLabelEXT();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_renderdoc"><a class="anchor" href="#_using_renderdoc"></a>Using RenderDoc</h3>
+<div class="paragraph">
+<p>RenderDoc is a graphics frame debugger and capture/analysis tool (not a compiler). It allows you to capture frames from your application and analyze them in detail. It’s particularly useful for Vulkan applications due to its comprehensive support for the API.</p>
+</div>
+<div class="sect3">
+<h4 id="_integrating_renderdoc_with_your_application"><a class="anchor" href="#_integrating_renderdoc_with_your_application"></a>Integrating RenderDoc with Your Application</h4>
+<div class="paragraph">
+<p>You can integrate RenderDoc directly into your application using its in-application API:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;renderdoc_app.h&gt;</span></span>
+
+<span class="hljs-comment">// Load the RenderDoc API</span>
+RENDERDOC_API_1_4_1* renderdoc_api = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">load_renderdoc_api</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(_WIN32)</span>
+    HMODULE renderdoc_module = LoadLibraryA(<span class="hljs-string">"renderdoc.dll"</span>);
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    <span class="hljs-keyword">void</span>* renderdoc_module = dlopen(<span class="hljs-string">"librenderdoc.so"</span>, RTLD_NOW | RTLD_NOLOAD);
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+    <span class="hljs-keyword">if</span> (!renderdoc_module) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"RenderDoc not loaded in this application"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">if</span> defined(_WIN32)</span>
+    pRENDERDOC_GetAPI get_api = (pRENDERDOC_GetAPI)GetProcAddress(renderdoc_module, <span class="hljs-string">"RENDERDOC_GetAPI"</span>);
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    pRENDERDOC_GetAPI get_api = (pRENDERDOC_GetAPI)dlsym(renderdoc_module, <span class="hljs-string">"RENDERDOC_GetAPI"</span>);
+    <span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+    <span class="hljs-keyword">if</span> (!get_api) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to get RenderDoc API function"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-keyword">int</span> ret = get_api(eRENDERDOC_API_Version_1_4_1, (<span class="hljs-keyword">void</span>**)&amp;renderdoc_api);
+    <span class="hljs-keyword">if</span> (ret != <span class="hljs-number">1</span>) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to initialize RenderDoc API"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"RenderDoc API initialized successfully"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}
+
+<span class="hljs-comment">// Trigger a capture</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">capture_frame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">if</span> (renderdoc_api) {
+        renderdoc_api-&gt;TriggerCapture();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_analyzing_captures"><a class="anchor" href="#_analyzing_captures"></a>Analyzing Captures</h4>
+<div class="paragraph">
+<p>Once you’ve captured a frame, you can analyze it in the RenderDoc application. Here are some key features to look for:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Pipeline State</strong>: Examine the full graphics pipeline state for each draw call</p>
+</li>
+<li>
+<p><strong>Resource Inspection</strong>: View the contents of buffers, textures, and other resources</p>
+</li>
+<li>
+<p><strong>Shader Debugging</strong>: Step through shader execution for specific pixels</p>
+</li>
+<li>
+<p><strong>Timing Information</strong>: Analyze performance of different parts of your frame</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_best_practices_for_renderdoc"><a class="anchor" href="#_best_practices_for_renderdoc"></a>Best Practices for RenderDoc</h4>
+<div class="paragraph">
+<p>To get the most out of RenderDoc:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Use Object Names</strong>: As discussed earlier, naming your Vulkan objects makes them much easier to identify in RenderDoc (you’ll see them in the Resource Inspector and Pipeline State views).</p>
+</li>
+<li>
+<p><strong>Use Command Buffer Labels</strong>: These appear in RenderDoc’s Event Browser and help you navigate to the relevant draw/dispatch quickly.</p>
+</li>
+<li>
+<p><strong>Capture the Problem Frame</strong>: Trigger a capture exactly when the issue occurs (via hotkey or the in-application API) to minimize unrelated events and noise.</p>
+</li>
+<li>
+<p><strong>Minimize to a Repro</strong>: Create a minimal reproducible scene or toggle features off to isolate the problem. If you reduce resolution, make sure it doesn’t alter ordering/timing in a way that hides the bug.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_combining_vk_khr_debug_utils_and_renderdoc"><a class="anchor" href="#_combining_vk_khr_debug_utils_and_renderdoc"></a>Combining VK_KHR_debug_utils and RenderDoc</h3>
+<div class="paragraph">
+<p>The real power comes from combining these approaches:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Use VK_KHR_debug_utils to add rich debugging information to your application</p>
+</li>
+<li>
+<p>Use RenderDoc to capture and analyze frames with this information</p>
+</li>
+<li>
+<p>Use validation layers to catch API usage errors</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Here’s an example of setting up a debugging environment that combines these approaches:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-keyword">import</span> <span class="hljs-built_in">std</span>;
+<span class="hljs-keyword">import</span> vulkan_raii;
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">DebugManager</span> {</span>
+<span class="hljs-keyword">public</span>:
+    DebugManager() {
+        <span class="hljs-comment">// Try to load RenderDoc API</span>
+        load_renderdoc_api();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setup_instance_debugging</span><span class="hljs-params">(vk::raii::Context&amp; context, vk::InstanceCreateInfo&amp; create_info)</span> </span>{
+        <span class="hljs-comment">// Add validation layers</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; validation_layers = {<span class="hljs-string">"VK_LAYER_KHRONOS_validation"</span>};
+        create_info.setPEnabledLayerNames(validation_layers);
+
+        <span class="hljs-comment">// Add debug utils extension</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>*&gt; extensions = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+        <span class="hljs-comment">// Add any existing extensions</span>
+        <span class="hljs-keyword">if</span> (create_info.enabledExtensionCount &gt; <span class="hljs-number">0</span>) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; create_info.enabledExtensionCount; i++) {
+                extensions.push_back(create_info.ppEnabledExtensionNames[i]);
+            }
+        }
+        create_info.setPEnabledExtensionNames(extensions);
+
+        <span class="hljs-comment">// Store debug messenger create info for instance creation</span>
+        debug_create_info.setMessageSeverity(
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eError
+        );
+        debug_create_info.setMessageType(
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
+            vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
+            vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance
+        );
+        debug_create_info.setPfnUserCallback(debug_callback);
+
+        <span class="hljs-comment">// Add to pNext chain</span>
+        debug_create_info.pNext = create_info.pNext;
+        create_info.pNext = &amp;debug_create_info;
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setup_debug_messenger</span><span class="hljs-params">(vk::raii::Instance&amp; instance)</span> </span>{
+        debug_messenger = vk::raii::DebugUtilsMessengerEXT(instance, debug_create_info);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T&gt;
+    <span class="hljs-keyword">void</span> <span class="hljs-title">set_name</span><span class="hljs-params">(vk::raii::Device&amp; device, T handle, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; name)</span> </span>{
+        <span class="hljs-keyword">try</span> {
+            vk::DebugUtilsObjectNameInfoEXT name_info{};
+            name_info.setObjectType(get_object_type&lt;T&gt;());
+            name_info.setObjectHandle(<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">uint64_t</span>&gt;(<span class="hljs-keyword">static_cast</span>&lt;T&gt;(handle)));
+            name_info.setPObjectName(name.c_str());
+
+            device.setDebugUtilsObjectNameEXT(name_info);
+        } <span class="hljs-keyword">catch</span> (vk::SystemError&amp; err) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to set object name: "</span> &lt;&lt; err.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">capture_next_frame</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">if</span> (renderdoc_api) {
+            renderdoc_api-&gt;TriggerCapture();
+        }
+    }
+
+<span class="hljs-keyword">private</span>:
+    vk::DebugUtilsMessengerCreateInfoEXT debug_create_info{};
+    vk::raii::DebugUtilsMessengerEXT debug_messenger{<span class="hljs-literal">nullptr</span>};
+    RENDERDOC_API_1_4_1* renderdoc_api = <span class="hljs-literal">nullptr</span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>Effective debugging is essential for developing complex Vulkan applications. By combining the power of VK_KHR_debug_utils for in-application debugging and RenderDoc for frame capture and analysis, you can quickly identify and fix issues in your rendering pipeline.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore crash handling and minidumps, which are crucial for diagnosing issues that occur in production environments.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_cicd.html" class="xref page">Previous: CI/CD for Vulkan Projects</a> | <a href="04_crash_minidump.html" class="xref page">Next: Crash Handling and Minidumps</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

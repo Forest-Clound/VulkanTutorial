@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vulkan Integration :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vulkan Integration</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_updating_the_renderer_class">Updating the Renderer Class</a></li><li data-level="1"><a href="#_updating_the_initialization">Updating the Initialization</a></li><li data-level="1"><a href="#_updating_the_cleanup">Updating the Cleanup</a></li><li data-level="1"><a href="#_updating_the_rendering_process">Updating the Rendering Process</a></li><li data-level="1"><a href="#_pbr_shader_reference">PBR Shader Reference</a></li><li data-level="1"><a href="#_compiling_the_shader">Compiling the Shader</a></li><li data-level="1"><a href="#_testing_the_implementation_with_gltf_models">Testing the Implementation with glTF Models</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ll integrate our PBR implementation with the rest of the Vulkan rendering pipeline. We’ll update our renderer class to support advanced lighting techniques that can be used with glTF models and their PBR materials. The techniques we develop here will be applied in the Loading_Models chapter when we load and render glTF models.</p>
+</div>
+<div class="paragraph">
+<p>To keep the flow concrete and avoid repeating earlier theory, use this quick roadmap:</p>
+</div>
+<div class="paragraph">
+<p>1) Extend the renderer with PBR pipeline objects and a material push-constant block
+2) Create the PBR pipeline (layout, shaders, blending, formats) alongside the main pipeline
+3) Record draws: bind PBR pipeline, bind geometry, and push per-material constants per mesh
+4) Clean up via RAII (no special teardown required)</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>We won’t re-explain PBR theory or push-constant fundamentals here. See <a href="03_push_constants.html" class="xref page">push constants</a>, and <a href="01_introduction.html" class="xref page">Introduction</a> (and <a href="../Loading_Models/05_pbr_rendering.html" class="xref page">PBR Rendering</a>) for PBR concepts.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>The PBR pass slots into the graphics pipeline as shown below:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/rendering_pipeline_flowchart.png" alt="Rendering pipeline flowchart showing where the PBR pass fits" width="600">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_renderer_class"><a class="anchor" href="#_updating_the_renderer_class"></a>Updating the Renderer Class</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>First, let’s update our renderer class to include the new members we need for our PBR implementation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">Renderer</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// ... existing members ...</span>
+
+    <span class="hljs-comment">// PBR pipeline</span>
+    vk::raii::PipelineLayout pbrPipelineLayout;
+    vk::raii::Pipeline pbrPipeline;
+
+    <span class="hljs-comment">// Push constant block for PBR material properties</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PushConstantBlock</span> {</span>
+        glm::vec4 baseColorFactor;
+        <span class="hljs-keyword">float</span> metallicFactor;
+        <span class="hljs-keyword">float</span> roughnessFactor;
+        <span class="hljs-keyword">int</span> baseColorTextureSet;
+        <span class="hljs-keyword">int</span> physicalDescriptorTextureSet;
+        <span class="hljs-keyword">int</span> normalTextureSet;
+        <span class="hljs-keyword">int</span> occlusionTextureSet;
+        <span class="hljs-keyword">int</span> emissiveTextureSet;
+        <span class="hljs-keyword">float</span> alphaMask;
+        <span class="hljs-keyword">float</span> alphaMaskCutoff;
+    };
+
+    <span class="hljs-comment">// ... existing methods ...</span>
+
+    <span class="hljs-comment">// New methods</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">createPBRPipeline</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">pushMaterialProperties</span><span class="hljs-params">(vk::CommandBuffer commandBuffer, <span class="hljs-keyword">const</span> Model* model, <span class="hljs-keyword">uint32_t</span> materialIndex)</span></span>;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’ve added members for the PBR pipeline and a struct for PBR material properties. We’ve also added methods for creating the PBR pipeline and pushing material properties to the shader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_initialization"><a class="anchor" href="#_updating_the_initialization"></a>Updating the Initialization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Next, we need to update the initialization process to create our PBR pipeline:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::Initialize</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; appName, <span class="hljs-keyword">bool</span> enableValidationLayers)</span> </span>{
+    <span class="hljs-comment">// ... existing initialization code ...</span>
+
+    <span class="hljs-comment">// Create graphics pipeline</span>
+    <span class="hljs-keyword">if</span> (!createGraphicsPipeline()) {
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-comment">// Create PBR pipeline</span>
+    <span class="hljs-keyword">if</span> (!createPBRPipeline()) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Failed to create PBR pipeline"</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-comment">// ... rest of initialization code ...</span>
+
+    initialized = <span class="hljs-literal">true</span>;
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_cleanup"><a class="anchor" href="#_updating_the_cleanup"></a>Updating the Cleanup</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We also need to update the cleanup process to destroy our PBR pipeline:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Cleanup</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... existing cleanup code ...</span>
+
+    <span class="hljs-comment">// With vk::raii, pipeline and pipeline layout objects are automatically destroyed</span>
+    <span class="hljs-comment">// when they go out of scope, so we don't need explicit destruction calls</span>
+
+    <span class="hljs-comment">// ... rest of cleanup code ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_updating_the_rendering_process"><a class="anchor" href="#_updating_the_rendering_process"></a>Updating the Rendering Process</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Finally, we need to update the rendering process to use our PBR pipeline and push material properties:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::recordCommandBuffer</span><span class="hljs-params">(vk::CommandBuffer commandBuffer, <span class="hljs-keyword">uint32_t</span> imageIndex)</span> </span>{
+    <span class="hljs-comment">// ... existing command buffer recording code ...</span>
+
+    <span class="hljs-comment">// Bind the PBR pipeline</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *pbrPipeline);
+
+    <span class="hljs-comment">// For each model in the scene</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; model : models) {
+        <span class="hljs-comment">// Bind vertex and index buffers</span>
+        vk::Buffer vertexBuffers[] = {model-&gt;vertexBuffer};
+        vk::DeviceSize offsets[] = {<span class="hljs-number">0</span>};
+        commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, vertexBuffers, offsets);
+        commandBuffer.bindIndexBuffer(model-&gt;indexBuffer, <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+        <span class="hljs-comment">// For each mesh in the model</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; mesh : model-&gt;meshes) {
+            <span class="hljs-comment">// Push material properties</span>
+            pushMaterialProperties(commandBuffer, model, mesh.materialIndex);
+
+            <span class="hljs-comment">// Bind descriptor sets</span>
+            commandBuffer.bindDescriptorSets(
+                vk::PipelineBindPoint::eGraphics,
+                *pbrPipelineLayout,
+                <span class="hljs-number">0</span>,
+                <span class="hljs-number">1</span>,
+                &amp;descriptorSets[imageIndex],
+                <span class="hljs-number">0</span>,
+                <span class="hljs-literal">nullptr</span>
+            );
+
+            <span class="hljs-comment">// Draw</span>
+            commandBuffer.drawIndexed(mesh.indexCount, <span class="hljs-number">1</span>, mesh.firstIndex, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+        }
+    }
+
+    <span class="hljs-comment">// ... rest of command buffer recording code ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_pbr_shader_reference"><a class="anchor" href="#_pbr_shader_reference"></a>PBR Shader Reference</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter reuses the exact PBR shader defined in the previous section to avoid duplication and drift. Please refer to <a href="04_lighting_implementation.html" class="xref page">Implementing the PBR Shader</a> for the full pbr.slang source and detailed explanations. Here we focus strictly on Vulkan integration: pipeline layout, descriptor bindings, push constants, and draw submission.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_compiling_the_shader"><a class="anchor" href="#_compiling_the_shader"></a>Compiling the Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After creating the shader file, we need to compile it using slangc. This is typically done as part of the build process, but we can also do it manually:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">slangc shaders/pbr.slang -target spirv -profile spirv_1_4 -o shaders/pbr.spv</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_testing_the_implementation_with_gltf_models"><a class="anchor" href="#_testing_the_implementation_with_gltf_models"></a>Testing the Implementation with glTF Models</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To test our implementation, we can use glTF models, which already have PBR materials defined that are compatible with our implementation. In the Loading_Models chapter, we’ll learn how to load these models, but for now, let’s assume we have a way to load them.</p>
+</div>
+<div class="paragraph">
+<p>Here’s an example of how to set up a test scene with glTF models:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::renderTestScene</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Set up camera</span>
+    glm::vec3 cameraPos = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">3.0f</span>);
+    glm::vec3 cameraTarget = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    glm::vec3 cameraUp = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>);
+
+    <span class="hljs-comment">// Set up lights</span>
+    <span class="hljs-comment">// Light 1: White light from above</span>
+    glm::vec4 lightPos1 = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">5.0f</span>, <span class="hljs-number">5.0f</span>, <span class="hljs-number">1.0f</span>);
+    glm::vec4 lightColor1 = glm::vec4(<span class="hljs-number">300.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Light 2: Blue light from the left</span>
+    glm::vec4 lightPos2 = glm::vec4(<span class="hljs-number">-5.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    glm::vec4 lightColor2 = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">300.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Load glTF models</span>
+    Model* damagedHelmet = modelLoader.loadModel(<span class="hljs-string">"models/DamagedHelmet/DamagedHelmet.gltf"</span>);
+    Model* flightHelmet = modelLoader.loadModel(<span class="hljs-string">"models/FlightHelmet/FlightHelmet.gltf"</span>);
+
+    <span class="hljs-comment">// The models already have PBR materials defined in the glTF file</span>
+    <span class="hljs-comment">// We can render them directly with our PBR pipeline</span>
+
+    <span class="hljs-comment">// Render the models with different transformations</span>
+    renderModel(damagedHelmet, glm::vec3(<span class="hljs-number">-1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.5f</span>));
+    renderModel(flightHelmet, glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.5f</span>));
+
+    <span class="hljs-comment">// We can also experiment with modifying the material properties</span>
+    <span class="hljs-comment">// For example, to make the damaged helmet more metallic:</span>
+    <span class="hljs-keyword">if</span> (damagedHelmet-&gt;materials.size() &gt; <span class="hljs-number">0</span>) {
+        <span class="hljs-comment">// Store the original value to restore later</span>
+        <span class="hljs-keyword">float</span> originalMetallic = damagedHelmet-&gt;materials[<span class="hljs-number">0</span>].metallicFactor;
+
+        <span class="hljs-comment">// Modify the material</span>
+        damagedHelmet-&gt;materials[<span class="hljs-number">0</span>].metallicFactor = <span class="hljs-number">1.0f</span>;
+
+        <span class="hljs-comment">// Render with modified material</span>
+        renderModel(damagedHelmet, glm::vec3(<span class="hljs-number">-2.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.5f</span>));
+
+        <span class="hljs-comment">// Restore original value</span>
+        damagedHelmet-&gt;materials[<span class="hljs-number">0</span>].metallicFactor = originalMetallic;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ve integrated our PBR implementation with the rest of the Vulkan rendering pipeline. We’ve updated our renderer class to support advanced lighting techniques that can be used with glTF models and their PBR materials. We’ve created a PBR shader based on the concepts we’ve learned and shown how to test the implementation with glTF models.</p>
+</div>
+<div class="paragraph">
+<p>This approach provides a solid foundation for rendering physically accurate materials, which we’ll apply in the Loading_Models chapter when we load and render glTF models. It also gives us the flexibility to modify and extend the material properties as needed for our specific rendering requirements.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore how to add high-quality shadows using Vulkan Ray Query.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_lighting_implementation.html" class="xref page">Previous: Lighting Implementation</a> | <a href="07_shadows.html" class="xref page">Next: Shadows</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

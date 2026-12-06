@@ -1,0 +1,80 @@
+b001 h1       L10    | Loading Models: Implementing the Model Loading System
+b002 h2       L12    | 1. Implementing the Model Loading System
+b003 h3       L14    | 1.1. Building on glTF Knowledge
+b004 p        L16    | As we learned in the [glTF and KTX2 Migration chapter](https://docs.vulkan.org/tutorial/latest/15_GLTF_KTX2_Migration.html), glTF is a modern 3D format that supports a wide range of features including PBR materials, animations, and scene hierarchies. In this chapter, we’ll leverage these capabilities to build a more robust engine.
+b005 p        L18    | While the previous chapter covered the basics of loading glTF models, here we’ll focus on organizing the loaded data into a proper scene graph and implementing animation support. This approach will allow us to create more complex and dynamic scenes.
+b006 p        L20    | In this chapter, we’ll not only implement the technical aspects of model loading but also discuss the architectural decisions behind our design and how developers can effectively use this system in their applications. Understanding these concepts is crucial for building a maintainable and extensible engine.
+b007 h3       L22    | 1.2. Setting Up Our Engine’s Model System
+b008 p        L24    | We’ll start with the same tinygltf library setup as in the previous chapter:
+b009 code cpp      L27    (2 lines, kept as is)
+b010 p        L31    | However, instead of just loading the model data directly into vertex and index buffers, we’ll create a more structured approach with proper data classes to represent our scene.
+b011 h3       L33    | 1.3. Defining Data Structures
+b012 p        L35    | To handle the rich data provided by glTF, we need to define several data structures:
+b013 code cpp      L38    (47 lines, kept as is)
+b014 h3       L87    | 1.4. Why We Need a Scene Graph
+b015 p        L89    | A scene graph is a tree-like data structure that organizes the spatial representation of a graphical scene. While it might seem tempting to use a simple collection or map to store 3D objects, scene graphs offer several critical advantages:
+b016 h4       L91    | 1.4.1. Benefits of Using a Scene Graph
+b017 li       L93    | **Hierarchical Transformations**: Scene graphs allow child objects to inherit transformations from their parents. When you move, rotate, or scale a parent node, all its children are automatically transformed relative to the parent. This is essential for complex models like characters where moving the torso should also move the attached limbs.
+b018 li       L94    | **Spatial Organization**: Scene graphs organize objects based on their spatial relationships, making it easier to perform operations like culling, collision detection, and level-of-detail management.
+b019 li       L95    | **Animation Support**: Hierarchical structures are crucial for skeletal animations, where movements propagate through a chain of bones.
+b020 li       L96    | **Scene Management**: Scene graphs facilitate operations like saving/loading scenes, instancing (reusing the same model in different locations), and dynamic scene modifications.
+b021 h4       L98    | 1.4.2. Scene Graphs vs. Simple Collections
+b022 p        L100   | Unlike a simple map or array of objects, a scene graph:
+b023 li       L102   | Maintains parent-child relationships between objects
+b024 li       L103   | Automatically propagates transformations down the hierarchy
+b025 li       L104   | Provides a natural structure for traversal algorithms (rendering, picking, collision)
+b026 li       L105   | Supports local-to-global coordinate transformations
+b027 p        L107   | For example, with a flat collection of objects, if you wanted to move a character and all its equipment, you’d need to update each piece individually. With a scene graph, you simply move the character node, and all attached equipment moves automatically.
+b028 h4       L109   | 1.4.3. Scene Graphs vs. Spatial Partitioning Systems (Game Maps)
+b029 p        L111   | It’s important to distinguish between scene graphs and spatial partitioning systems (often referred to as "game maps" in engine development):
+b030 li       L113   | **Scene Graphs** focus on hierarchical relationships and transformations between objects.
+b031 li       L114   | **Spatial Partitioning Systems** focus on efficiently organizing objects in space for collision detection, visibility determination, and physics calculations.
+b032 p        L116   | While scene graphs organize objects based on logical relationships (like a character and its equipment), spatial partitioning systems organize objects based on their physical location in the game world.
+b033 h5       L118   | 1.4.3.1. Common Spatial Partitioning Systems
+b034 p        L120   | Several spatial partitioning techniques are used in game development:
+b035 li       L122   | **Octrees**: Divide 3D space into eight equal octants recursively. Used for large open worlds where objects are distributed unevenly. Octrees adapt to object density, with more subdivisions in crowded areas.
+b036 li       L123   | **Binary Space Partitioning (BSP)**: Recursively divides space using planes. Particularly efficient for indoor environments and was popularized by early first-person shooters like Doom and Quake.
+b037 li       L124   | **Quadtrees**: The 2D equivalent of octrees, dividing space into four quadrants recursively. Commonly used for 2D games or for terrain in 3D games.
+b038 li       L125   | **Axis-Aligned Bounding Boxes (AABB) Trees**: Organize objects based on their bounding boxes, creating a hierarchy that allows for efficient collision checks.
+b039 li       L126   | **Portal Systems**: Divide the world into "rooms" connected by "portals." This approach is particularly effective for indoor environments with distinct areas.
+b040 li       L127   | **Spatial Hashing**: Maps 3D positions to a hash table, allowing for constant-time lookups of nearby objects. Useful for particle systems and other scenarios with many similar-sized objects.
+b041 li       L128   | **Bounding Volume Hierarchies (BVH)**: Create a tree of nested bounding volumes, allowing for efficient ray casting and collision detection.
+b042 h5       L130   | 1.4.3.2. Spatial Partitioning in Popular Engines
+b043 p        L132   | Different game engines use different spatial partitioning systems, often combining multiple approaches:
+b044 li       L134   | **Unreal Engine**: Uses a combination of octrees for the overall world and BSP for detailed indoor environments. Also uses a custom system called "Unreal Visibility Determination" that combines portals and potentially visible sets.
+b045 li       L135   | **Unity**: Implements a quadtree/octree hybrid system for its physics and rendering. For navigation, it uses a navigation mesh system.
+b046 li       L136   | **CryEngine/CRYENGINE**: Uses octrees for outdoor environments and portal systems for indoor areas.
+b047 li       L137   | **Godot**: Employs BVH trees for its physics engine and octrees for rendering.
+b048 li       L138   | **Source Engine (Valve)**: Famous for its Binary Space Partitioning (BSP) combined with a portal system called "Potentially Visible Set" (PVS).
+b049 li       L139   | **id Tech (id Software)**: Early versions (Doom, Quake) pioneered BSP usage. Later versions use combinations of BSP, octrees, and portal systems.
+b050 li       L140   | **Frostbite (EA)**: Uses a hierarchical grid system combined with octrees for its large-scale destructible environments.
+b051 p        L142   | In practice, many modern engines use hybrid approaches, selecting the appropriate partitioning system based on the specific needs of different parts of the game world.
+b052 h3       L144   | 1.5. Architectural Decisions
+b053 p        L146   | When designing our model system, we made several key architectural decisions:
+b054 li       L148   | **Node-Based Structure**: We use a node-based approach where each node can have a mesh, transformation, and children. This provides flexibility for complex scene hierarchies.
+b055 li       L149   | **Separation of Concerns**: We separate geometric data (vertices, indices) from material properties and transformations, allowing for more efficient memory use and easier updates.
+b056 li       L150   | **Animation-Ready**: Our design includes dedicated structures for animations, supporting keyframe interpolation and different animation channels (translation, rotation, scale).
+b057 li       L151   | **Memory Management**: We use a centralized ownership model where the Model class owns all nodes, simplifying cleanup and preventing memory leaks.
+b058 li       L152   | **Efficient Traversal**: We maintain both a hierarchical structure (`nodes`) and a flat list (`linearNodes`) to support different traversal patterns efficiently.
+b059 h3       L154   | 1.6. How Developers Would Use the Model System
+b060 p        L156   | Here’s how a developer would typically use this model system in their application:
+b061 h4       L158   | 1.6.1. Loading and Initializing Models
+b062 code cpp      L161   (12 lines, kept as is)
+b063 h4       L175   | 1.6.2. Updating and Animating Models
+b064 code cpp      L178   (8 lines, kept as is)
+b065 h4       L188   | 1.6.3. Rendering Models
+b066 code cpp      L191   (22 lines, kept as is)
+b067 h3       L215   | 1.7. Back to our tutorial
+b068 p        L217   | Now that you’ve seen how the model system API is used from a hypothetical developer’s perspective, it’s time to implement this functionality. In the following sections, we’ll guide you through implementing the scene graph, animation system, and model class that will power the engine.
+b069 h3       L219   | 1.8. Implementing a Scene Graph
+b070 p        L221   | Now let’s look at the implementation of our scene graph structure:
+b071 code cpp      L224   (29 lines, kept as is)
+b072 h3       L255   | 1.9. Animation Structures
+b073 p        L257   | To support animations, we need additional structures:
+b074 code cpp      L260   (26 lines, kept as is)
+b075 h3       L288   | 1.10. The Model Class
+b076 p        L290   | Now we can define a Model class that brings everything together:
+b077 code cpp      L293   (66 lines, kept as is)
+b078 h3       L361   | 1.11. Next Steps: Loading glTF Files
+b079 p        L363   | Now that we’ve designed our model system’s architecture and implemented the core data structures, the next step is to actually load 3D models from glTF files. In the next chapter, we’ll explore how to parse glTF files using the tinygltf library and populate our scene graph with the loaded data. We’ll learn how to extract meshes, materials, textures, and animations from glTF files and convert them into our engine’s internal representation.
+b080 p        L365   | [Previous: Setting Up the Project](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Loading_Models/02_project_setup.html) \| [Next: Loading a glTF Model](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Loading_Models/04_loading_gltf.html)

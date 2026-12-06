@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Compute Skinning Pipeline :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Compute Skinning Pipeline</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_a_compute_shader">Why a Compute Shader?</a></li><li data-level="1"><a href="#_buffer_architecture">Buffer Architecture</a></li><li data-level="1"><a href="#_the_compute_shader">The Compute Shader</a><ul><li data-level="2"><a href="#_why_slang">Why Slang?</a></li><li data-level="2"><a href="#_compiling_and_loading_slang_shaders">Compiling and Loading Slang Shaders</a></li></ul></li><li data-level="1"><a href="#_compute_pipeline_setup">Compute Pipeline Setup</a></li><li data-level="1"><a href="#_dispatching_the_compute_shader">Dispatching the Compute Shader</a></li><li data-level="1"><a href="#_synchronization_the_pipeline_barrier">Synchronization: The Pipeline Barrier</a></li><li data-level="1"><a href="#_the_frame_loop">The Frame Loop</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_a_compute_shader"><a class="anchor" href="#_why_a_compute_shader"></a>Why a Compute Shader?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a traditional rendering pipeline, the vertex shader runs once per vertex, as the first stage of rasterization. This makes it an obvious candidate for skinning—the vertex shader already has access to each vertex’s position and attributes, and it can transform them before the triangle assembly and rasterization stages do their work.</p>
+</div>
+<div class="paragraph">
+<p>However, the vertex shader has a fundamental constraint: its output is ephemeral. The results of a vertex shader invocation exist only for the duration of that draw call. Once the frame is rendered, those transformed positions are gone. No other system—not the physics engine, not the ray tracer—can read what the vertex shader produced. This is precisely the "pay for it twice" problem we identified in the introduction.</p>
+</div>
+<div class="paragraph">
+<p>A <strong>Compute Shader</strong> is a general-purpose GPU program that runs outside the rasterization pipeline entirely. It reads from <strong>Shader Storage Buffer Objects (SSBOs)</strong> and writes its results back to other SSBOs. Those output buffers persist on the GPU and can be used by any subsequent pipeline stage or draw call. The compute shader runs once per frame, skins the mesh, and deposits the animated vertex data into a buffer that every downstream consumer can read at no additional cost.</p>
+</div>
+<div class="paragraph">
+<p>This is the core architectural shift: we go from skinning as a <strong>side effect of rendering</strong> to skinning as a <strong>dedicated, first-class step</strong> in our frame pipeline.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_buffer_architecture"><a class="anchor" href="#_buffer_architecture"></a>Buffer Architecture</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Before writing a single line of shader code, it is worth designing the buffer layout carefully. A skinned character’s compute pipeline requires four key buffers:</p>
+</div>
+<div class="paragraph">
+<p><strong>Input Vertex Buffer (Read-Only)</strong>: This stores the mesh vertices in their rest pose—exactly as loaded from the glTF file. It never changes after the initial upload. It contains positions, normals, tangents, texture coordinates, and the joint indices and weights for each vertex.</p>
+</div>
+<div class="paragraph">
+<p><strong>Joint Matrix Buffer (Write-Once-Per-Frame)</strong>: This stores the array of pre-computed joint matrices we calculated on the CPU in the previous section. It is uploaded to the GPU at the beginning of each frame, after the animation system and scene graph have been updated. Its contents change every frame.</p>
+</div>
+<div class="paragraph">
+<p><strong>Output Vertex Buffer (Write by Compute, Read by Everything Else)</strong>: This is the key buffer. The compute shader writes the animated positions, normals, and tangents here. The rasterizer’s draw call uses this as its vertex input. The ray tracer’s BLAS update reads from it. The physics system can query it for surface queries.</p>
+</div>
+<div class="paragraph">
+<p><strong>Indirect Draw Buffer (Optional but Recommended)</strong>: For complex scenes with many animated characters, you may also want a buffer for GPU-driven indirect draw commands, but that is a more advanced topic we will address in a later chapter.</p>
+</div>
+<div class="paragraph">
+<p>The C++ side of this setup looks like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">SkinComputeResources</span> {</span>
+    <span class="hljs-comment">// The mesh's original, unchanging rest-pose vertices</span>
+    VkBuffer input_vertex_buffer;
+    VkDeviceMemory input_vertex_memory;
+    <span class="hljs-keyword">uint32_t</span> vertex_count;
+
+    <span class="hljs-comment">// Updated each frame with the current joint matrices</span>
+    VkBuffer joint_matrix_buffer;
+    VkDeviceMemory joint_matrix_memory;
+    <span class="hljs-keyword">uint32_t</span> joint_count;
+
+    <span class="hljs-comment">// Written by compute, read by rasterizer/raytracer/physics</span>
+    VkBuffer output_vertex_buffer;
+    VkDeviceMemory output_vertex_memory;
+
+    <span class="hljs-comment">// Descriptor set referencing all three buffers</span>
+    VkDescriptorSet descriptor_set;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Both the input and output vertex buffers should be created with the <code>VK_BUFFER_USAGE_STORAGE_BUFFER_BIT</code> flag so the compute shader can read and write them via SSBO bindings. The output buffer additionally needs <code>VK_BUFFER_USAGE_VERTEX_BUFFER_BIT</code> so the rasterizer can use it directly as a vertex input source.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Output buffer usage flags - the key to "skin once, use everywhere"</span>
+VkBufferUsageFlags output_usage =
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |    <span class="hljs-comment">// Compute shader can write to it</span>
+    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT  |    <span class="hljs-comment">// Rasterizer can read from it</span>
+    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | <span class="hljs-comment">// Ray tracing BLAS can reference it</span>
+    VK_BUFFER_USAGE_TRANSFER_SRC_BIT;       <span class="hljs-comment">// Can be read back to CPU if needed</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_compute_shader"><a class="anchor" href="#_the_compute_shader"></a>The Compute Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now we can write the actual skinning shader. We will use <strong>Slang</strong>, the modern GPU shading language that offers C++-like syntax and excellent cross-compilation support.</p>
+</div>
+<div class="sect2">
+<h3 id="_why_slang"><a class="anchor" href="#_why_slang"></a>Why Slang?</h3>
+<div class="paragraph">
+<p>While you may be familiar with GLSL from the "Simple Engine," Slang offers several advantages for complex character pipelines:
+* <strong>Natural Alignment</strong>: Slang automatically handles the alignment of structs to match SPIR-V standards, reducing the "padding bugs" common in GLSL SSBOs.
+* <strong>Modern Syntax</strong>: It supports generics, interfaces, and operator overloading, making complex skinning math much cleaner.
+* <strong>C++ Compatibility</strong>: Slang’s syntax is so close to C++ that you can often share struct definitions between your engine and your shaders.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>The <strong>Slang compiler (<code>slangc</code>)</strong> is bundled with the <a href="https://vulkan.lunarg.com/sdk/home">Vulkan SDK</a>, so if you have already installed the SDK to follow this tutorial, <code>slangc</code> should already be available in your PATH without any additional download. If you need a standalone installation or a newer version, binaries are also available on the <a href="https://github.com/shader-slang/slang/releases">Slang GitHub releases page</a>.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_compiling_and_loading_slang_shaders"><a class="anchor" href="#_compiling_and_loading_slang_shaders"></a>Compiling and Loading Slang Shaders</h3>
+<div class="paragraph">
+<p>Slang compiles <code>.slang</code> files into standard SPIR-V (<code>.spv</code>), which your Vulkan engine can load exactly like the GLSL shaders you used previously.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"># Example CMake integration for Slang
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/skinning.spv
+    COMMAND slangc ${CMAKE_CURRENT_SOURCE_DIR}/shaders/skinning.slang -target spirv -o ${CMAKE_CURRENT_BINARY_DIR}/shaders/skinning.spv
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/skinning.slang
+    COMMENT "Compiling Slang shader to SPIR-V"
+)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>To load the shader, use your existing <code>VkShaderModule</code> creation code:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Load the compiled .spv file</span>
+<span class="hljs-keyword">auto</span> shaderCode = readFile(<span class="hljs-string">"shaders/skinning.spv"</span>);
+VkShaderModuleCreateInfo createInfo{};
+createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+createInfo.codeSize = shaderCode.size();
+createInfo.pCode = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(shaderCode.data());
+vkCreateShaderModule(device, &amp;createInfo, <span class="hljs-literal">nullptr</span>, &amp;skinningShaderModule);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// skinning.slang</span>
+
+<span class="hljs-comment">// Both structs use C-style arrays to match the binary layout of the GPU buffers</span>
+<span class="hljs-comment">// uploaded from the CPU (see OutputVertex in renderer_advanced_types.h).</span>
+<span class="hljs-keyword">struct</span> InputVertex {
+    <span class="hljs-type">float</span> p<span class="hljs-meta">[3]</span>;
+    <span class="hljs-type">float</span> n<span class="hljs-meta">[3]</span>;
+    <span class="hljs-type">float</span> uv<span class="hljs-meta">[2]</span>;
+    <span class="hljs-type">float</span> t<span class="hljs-meta">[4]</span>; <span class="hljs-comment">// tangent; t[3] is handedness (-1 or +1)</span>
+};
+
+<span class="hljs-keyword">struct</span> OutputVertex {
+    <span class="hljs-type">float</span> p<span class="hljs-meta">[3]</span>;
+    <span class="hljs-type">float</span> n<span class="hljs-meta">[3]</span>;
+    <span class="hljs-type">float</span> uv<span class="hljs-meta">[2]</span>;
+    <span class="hljs-type">float</span> t<span class="hljs-meta">[4]</span>;
+};
+
+<span class="hljs-comment">// Joint data is stored in two separate buffers rather than being embedded in</span>
+<span class="hljs-comment">// InputVertex, so the rest-pose geometry buffer never needs to change.</span>
+<span class="hljs-meta">[[vk::binding(0, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;InputVertex&gt;    input_vertices;
+<span class="hljs-meta">[[vk::binding(1, 0)]</span>] <span class="hljs-type">RWStructuredBuffer</span>&lt;OutputVertex&gt; output_vertices;
+<span class="hljs-meta">[[vk::binding(2, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float4x4</span>&gt;       joint_matrices;
+<span class="hljs-meta">[[vk::binding(3, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">uint4</span>&gt;          joint_indices;
+<span class="hljs-meta">[[vk::binding(4, 0)]</span>] <span class="hljs-type">StructuredBuffer</span>&lt;<span class="hljs-type">float4</span>&gt;         joint_weights;
+
+<span class="hljs-comment">// Push constants for per-dispatch data</span>
+<span class="hljs-keyword">struct</span> SkinPushConstants {
+    <span class="hljs-type">uint</span> vertex_count;
+};
+<span class="hljs-meta">[[vk::push_constant]</span>] SkinPushConstants push_constants;
+
+<span class="hljs-meta">[shader("compute")]</span>
+<span class="hljs-meta">[numthreads(64, 1, 1)]</span>
+<span class="hljs-keyword">void</span> main(<span class="hljs-type">uint3</span> dispatchThreadID : <span class="hljs-built_in">SV_DispatchThreadID</span>)
+{
+    <span class="hljs-type">uint</span> vertex_id = dispatchThreadID.x;
+    <span class="hljs-keyword">if</span> (vertex_id &gt;= push_constants.vertex_count) <span class="hljs-keyword">return</span>;
+
+    InputVertex v = input_vertices<span class="hljs-meta">[vertex_id]</span>;
+    <span class="hljs-type">uint4</span>  j_idx  = joint_indices<span class="hljs-meta">[vertex_id]</span>;
+    <span class="hljs-type">float4</span> j_w    = joint_weights<span class="hljs-meta">[vertex_id]</span>;
+
+    <span class="hljs-comment">// Build the blended skin matrix from the four joint influences.</span>
+    <span class="hljs-comment">// This is the core of the Linear Blend Skinning (LBS) equation:</span>
+    <span class="hljs-comment">// SkinMatrix = sum(weight_i * JointMatrix_i) for i in [0, 3]</span>
+    <span class="hljs-type">float4x4</span> skin_matrix =
+        j_w.x * joint_matrices<span class="hljs-meta">[j_idx.x]</span> +
+        j_w.y * joint_matrices<span class="hljs-meta">[j_idx.y]</span> +
+        j_w.z * joint_matrices<span class="hljs-meta">[j_idx.z]</span> +
+        j_w.w * joint_matrices<span class="hljs-meta">[j_idx.w]</span>;
+
+    <span class="hljs-type">float3</span> v_pos = <span class="hljs-type">float3</span>(v.p<span class="hljs-meta">[0]</span>, v.p<span class="hljs-meta">[1]</span>, v.p<span class="hljs-meta">[2]</span>);
+    <span class="hljs-type">float3</span> v_nrm = <span class="hljs-type">float3</span>(v.n<span class="hljs-meta">[0]</span>, v.n<span class="hljs-meta">[1]</span>, v.n<span class="hljs-meta">[2]</span>);
+    <span class="hljs-type">float4</span> v_tan = <span class="hljs-type">float4</span>(v.t<span class="hljs-meta">[0]</span>, v.t<span class="hljs-meta">[1]</span>, v.t<span class="hljs-meta">[2]</span>, v.t<span class="hljs-meta">[3]</span>);
+
+    <span class="hljs-comment">// Transform the position using the full 4x4 skin matrix</span>
+    <span class="hljs-type">float4</span> animated_pos = <span class="hljs-built_in">mul</span>(skin_matrix, <span class="hljs-type">float4</span>(v_pos, <span class="hljs-number">1.0</span>));
+
+    <span class="hljs-comment">// Normals and tangents use only the 3x3 rotational portion (no translation).</span>
+    <span class="hljs-type">float3x3</span> skin_rot = <span class="hljs-type">float3x3</span>(
+        skin_matrix<span class="hljs-meta">[0]</span>.xyz,
+        skin_matrix<span class="hljs-meta">[1]</span>.xyz,
+        skin_matrix<span class="hljs-meta">[2]</span>.xyz);
+
+    <span class="hljs-type">float3</span> animated_normal  = <span class="hljs-built_in">normalize</span>(<span class="hljs-built_in">mul</span>(skin_rot, v_nrm));
+    <span class="hljs-type">float3</span> animated_tangent = <span class="hljs-built_in">normalize</span>(<span class="hljs-built_in">mul</span>(skin_rot, v_tan.xyz));
+
+    <span class="hljs-comment">// Write the animated data to the output buffer element-by-element</span>
+    <span class="hljs-comment">// (required because OutputVertex uses C-style arrays, not vector types).</span>
+    OutputVertex out_v;
+    out_v.p<span class="hljs-meta">[0]</span> = animated_pos.x;
+    out_v.p<span class="hljs-meta">[1]</span> = animated_pos.y;
+    out_v.p<span class="hljs-meta">[2]</span> = animated_pos.z;
+
+    out_v.n<span class="hljs-meta">[0]</span> = animated_normal.x;
+    out_v.n<span class="hljs-meta">[1]</span> = animated_normal.y;
+    out_v.n<span class="hljs-meta">[2]</span> = animated_normal.z;
+
+    out_v.t<span class="hljs-meta">[0]</span> = animated_tangent.x;
+    out_v.t<span class="hljs-meta">[1]</span> = animated_tangent.y;
+    out_v.t<span class="hljs-meta">[2]</span> = animated_tangent.z;
+    out_v.t<span class="hljs-meta">[3]</span> = v_tan.w; <span class="hljs-comment">// preserve handedness</span>
+
+    out_v.uv<span class="hljs-meta">[0]</span> = v.uv<span class="hljs-meta">[0]</span>; <span class="hljs-comment">// UV coordinates are not affected by skinning</span>
+    out_v.uv<span class="hljs-meta">[1]</span> = v.uv<span class="hljs-meta">[1]</span>;
+
+    output_vertices<span class="hljs-meta">[vertex_id]</span> = out_v;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The structure of this shader maps directly to the math we built in the previous section. Each thread processes exactly one vertex. It looks up the vertex’s four joint matrices, builds the blended skin matrix from them, and applies it to the position, normal, and tangent. The output goes into the shared buffer.</p>
+</div>
+<div class="paragraph">
+<p>The thread group size of 64 is a common starting point for vertex-processing compute shaders. Modern GPU architectures process threads in groups of 32 or 64 (called a "warp" on NVIDIA and a "wave" on AMD). By aligning our thread group to these hardware boundaries, we avoid wasting processing lanes.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_compute_pipeline_setup"><a class="anchor" href="#_compute_pipeline_setup"></a>Compute Pipeline Setup</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To run our shader, we need to create a <code>VkComputePipeline</code>. This requires defining the descriptor set layout that matches our shader’s bindings.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-comment">// 1. Create Descriptor Set Layout</span>
+<span class="hljs-comment">// Must match the five bindings declared in skinning.slang.</span>
+VkDescriptorSetLayoutBinding bindings[<span class="hljs-number">5</span>] = {};
+<span class="hljs-comment">// binding 0: input vertices (rest-pose, read-only)</span>
+bindings[<span class="hljs-number">0</span>].binding         = <span class="hljs-number">0</span>;
+bindings[<span class="hljs-number">0</span>].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+bindings[<span class="hljs-number">0</span>].descriptorCount = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">0</span>].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+<span class="hljs-comment">// binding 1: output vertices (animated, read-write)</span>
+bindings[<span class="hljs-number">1</span>].binding         = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">1</span>].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+bindings[<span class="hljs-number">1</span>].descriptorCount = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">1</span>].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+<span class="hljs-comment">// binding 2: joint matrices (float4x4 per joint, updated each frame)</span>
+bindings[<span class="hljs-number">2</span>].binding         = <span class="hljs-number">2</span>;
+bindings[<span class="hljs-number">2</span>].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+bindings[<span class="hljs-number">2</span>].descriptorCount = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">2</span>].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+<span class="hljs-comment">// binding 3: joint indices (uint4 per vertex)</span>
+bindings[<span class="hljs-number">3</span>].binding         = <span class="hljs-number">3</span>;
+bindings[<span class="hljs-number">3</span>].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+bindings[<span class="hljs-number">3</span>].descriptorCount = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">3</span>].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+<span class="hljs-comment">// binding 4: joint weights (float4 per vertex)</span>
+bindings[<span class="hljs-number">4</span>].binding         = <span class="hljs-number">4</span>;
+bindings[<span class="hljs-number">4</span>].descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+bindings[<span class="hljs-number">4</span>].descriptorCount = <span class="hljs-number">1</span>;
+bindings[<span class="hljs-number">4</span>].stageFlags      = VK_SHADER_STAGE_COMPUTE_BIT;
+
+VkDescriptorSetLayoutCreateInfo layoutInfo{};
+layoutInfo.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+layoutInfo.bindingCount = <span class="hljs-number">5</span>;
+layoutInfo.pBindings    = bindings;
+vkCreateDescriptorSetLayout(device, &amp;layoutInfo, <span class="hljs-literal">nullptr</span>, &amp;computeLayout);
+
+<span class="hljs-comment">// 2. Create Pipeline Layout (including push constants)</span>
+VkPushConstantRange pushRange{};
+pushRange.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+pushRange.offset = <span class="hljs-number">0</span>;
+pushRange.size = <span class="hljs-keyword">sizeof</span>(SkinPushConstants);
+
+VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
+pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+pipelineLayoutInfo.setLayoutCount = <span class="hljs-number">1</span>;
+pipelineLayoutInfo.pSetLayouts = &amp;computeLayout;
+pipelineLayoutInfo.pushConstantRangeCount = <span class="hljs-number">1</span>;
+pipelineLayoutInfo.pPushConstantRanges = &amp;pushRange;
+vkCreatePipelineLayout(device, &amp;pipelineLayoutInfo, <span class="hljs-literal">nullptr</span>, &amp;pipelineLayout);
+
+<span class="hljs-comment">// 3. Create Compute Pipeline</span>
+VkComputePipelineCreateInfo pipelineInfo{};
+pipelineInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+pipelineInfo.layout = pipelineLayout;
+pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+pipelineInfo.stage.<span class="hljs-keyword">module</span> = skinningShaderModule;
+pipelineInfo.stage.pName = <span class="hljs-string">"main"</span>;
+vkCreateComputePipelines(device, VK_NULL_HANDLE, <span class="hljs-number">1</span>, &amp;pipelineInfo, <span class="hljs-literal">nullptr</span>, &amp;computePipeline);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_dispatching_the_compute_shader"><a class="anchor" href="#_dispatching_the_compute_shader"></a>Dispatching the Compute Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On the CPU side, we need to dispatch this shader once per skinned mesh, per frame, with enough thread groups to cover all the vertices.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">dispatch_skinning</span><span class="hljs-params">(
+    VkCommandBuffer cmd,
+    <span class="hljs-keyword">const</span> SkinComputeResources&amp; skin,
+    VkPipeline compute_pipeline,
+    VkPipelineLayout pipeline_layout)</span>
+</span>{
+    <span class="hljs-comment">// Bind the compute pipeline and its descriptor set</span>
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compute_pipeline);
+    vkCmdBindDescriptorSets(cmd,
+        VK_PIPELINE_BIND_POINT_COMPUTE,
+        pipeline_layout,
+        <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, &amp;skin.descriptor_set,
+        <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-comment">// Upload the vertex count as a push constant</span>
+    SkinPushConstants constants;
+    constants.vertex_count = skin.vertex_count;
+    vkCmdPushConstants(cmd, pipeline_layout,
+        VK_SHADER_STAGE_COMPUTE_BIT, <span class="hljs-number">0</span>,
+        <span class="hljs-keyword">sizeof</span>(SkinPushConstants), &amp;constants);
+
+    <span class="hljs-comment">// Calculate the number of thread groups needed.</span>
+    <span class="hljs-comment">// Each group processes 64 vertices; round up to cover all vertices.</span>
+    <span class="hljs-keyword">uint32_t</span> group_count = (skin.vertex_count + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>;
+    vkCmdDispatch(cmd, group_count, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_synchronization_the_pipeline_barrier"><a class="anchor" href="#_synchronization_the_pipeline_barrier"></a>Synchronization: The Pipeline Barrier</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A critical detail that is easy to miss: after the compute shader writes to the output vertex buffer, we must insert a <strong>pipeline barrier</strong> before any other pipeline stage reads from it. Without this barrier, the GPU might start rasterizing with stale data from the previous frame while the compute shader is still writing the current frame’s results.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">insert_skinning_barrier</span><span class="hljs-params">(VkCommandBuffer cmd, VkBuffer output_vertex_buffer)</span>
+</span>{
+    VkBufferMemoryBarrier2 barrier{};
+    barrier.sType         = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+    barrier.buffer        = output_vertex_buffer;
+    barrier.offset        = <span class="hljs-number">0</span>;
+    barrier.size          = VK_WHOLE_SIZE;
+
+    <span class="hljs-comment">// The compute stage writes to the buffer...</span>
+    barrier.srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+
+    <span class="hljs-comment">// ...and both the vertex input stage and the ray tracing stage need to read it.</span>
+    barrier.dstStageMask  = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT |
+                            VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT |
+                            VK_ACCESS_2_SHADER_READ_BIT;
+
+    VkDependencyInfo dep_info{};
+    dep_info.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep_info.bufferMemoryBarrierCount = <span class="hljs-number">1</span>;
+    dep_info.pBufferMemoryBarriers    = &amp;barrier;
+
+    vkCmdPipelineBarrier2(cmd, &amp;dep_info);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This barrier uses the Vulkan 1.3 <code>VkPipelineBarrier2</code> API, which allows us to express the source and destination stages with fine-grained granularity in a single call. The GPU’s scheduler will ensure the compute writes complete before any vertex input or ray tracing reads begin.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_frame_loop"><a class="anchor" href="#_the_frame_loop"></a>The Frame Loop</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With all the pieces in place, our per-frame compute skinning loop looks like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">frame_update</span><span class="hljs-params">(VkCommandBuffer cmd, Scene&amp; scene)</span>
+</span>{
+    <span class="hljs-comment">// 1. Update animations (CPU): advance time, sample keyframes</span>
+    scene.animation_system.update(delta_time);
+
+    <span class="hljs-comment">// 2. Update scene graph (CPU): propagate dirty flags, recalculate world matrices</span>
+    scene.scene_graph.update();
+
+    <span class="hljs-comment">// 3. Upload joint matrices to GPU (CPU-&gt;GPU transfer)</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; skinned_mesh : scene.skinned_meshes) {
+        compute_joint_matrices(skinned_mesh.skin, scene.nodes, joint_matrices_staging);
+        upload_joint_matrices(cmd, joint_matrices_staging, skinned_mesh.compute_resources);
+    }
+
+    <span class="hljs-comment">// 4. Dispatch compute skinning for each skinned mesh</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; skinned_mesh : scene.skinned_meshes) {
+        dispatch_skinning(cmd, skinned_mesh.compute_resources,
+            skinned_pipeline, skinned_pipeline_layout);
+    }
+
+    <span class="hljs-comment">// 5. Insert barrier: compute writes must complete before rasterizer/raytracer reads</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; skinned_mesh : scene.skinned_meshes) {
+        insert_skinning_barrier(cmd, skinned_mesh.compute_resources.output_vertex_buffer);
+    }
+
+    <span class="hljs-comment">// 6. Now rasterize, ray trace, and run physics queries — all reading from the same output buffer</span>
+    render_scene(cmd, scene);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the next section, we will look in detail at steps 6 and beyond—how the rasterizer, the ray tracing acceleration structure, and the physics system each consume the same output vertex buffer, and what the setup for each of those consumers looks like.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_skinning_math.html" class="xref page">Previous: The Mathematics of Skinning</a> | <a href="04_shared_vertex_buffer.html" class="xref page">Next: Skin Once, Use Everywhere</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

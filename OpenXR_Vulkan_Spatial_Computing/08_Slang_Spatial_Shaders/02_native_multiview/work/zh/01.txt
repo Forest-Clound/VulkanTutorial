@@ -1,0 +1,73 @@
+# OpenXR 与 Vulkan 1.3 空间计算 08/02
+
+@@ b001
+原生多视图
+
+@@ b002
+**单通道立体渲染**背后的技术是**原生多视图（native multiview）**（`VK_KHR_multiview`）。这个特性允许把单次绘制调用广播到图像数组的多个层上。在空间计算里，我们几乎总有至少两个视图，所以这是一笔巨大的性能收益。
+
+@@ b003
+生态视角
+
+@@ b004
+本章所属类别：**配合 OpenXR 运行时使用 Vulkan（Using Vulkan with an OpenXR Runtime）**。
+
+@@ b005
+利用 Vulkan 的原生多视图支持，是在 OpenXR 里实现高性能立体渲染的行业标准做法。它能让你以最小的 CPU 开销满足运行时的多视图要求。
+
+@@ b006
+CPU 开销上的收益：为什么我们讨厌循环
+
+@@ b007
+要理解多视图的价值，先来看看它的替代方案：**多通道循环（multi-pass loop）**。
+
+@@ b008
+**循环**：对每只眼睛（0 到 1）：
+
+@@ b009
+**绑定**：为这只眼睛更新视图/投影统一缓冲区对象（UBO）。
+
+@@ b010
+**绘制**：把场景的所有绘制调用重新提交一遍。
+
+@@ b011
+在复杂场景里，CPU 要干双倍的活，往往会变成 **CPU 瓶颈（CPU-bound）**。**多视图干掉了这个循环。**你只需要把绘制调用提交**一次**，广播由 GPU 的固定功能硬件来完成。CPU 开销减半，GPU 也能保持满载。
+
+@@ b013
+视图掩码与广播机制
+
+@@ b014
+在标准的 Vulkan 管线里，一次绘制调用针对的是一个特定的附件。启用多视图后，你要在 `vk::RenderingInfo` 里指定一个**视图掩码（view mask）**。视图掩码是一个位掩码，每一个置位的比特代表输出数组里的一个层。
+
+@@ b015
+**掩码 0b11（3）**：同时渲染到层 0（左眼）和层 1（右眼）。
+
+@@ b016
+**掩码 0b1111（15）**：渲染到四个层（用于四视图（quad views））。
+
+@@ b017
+使用多视图，等于让你的引擎与运行时期望接收数据的方式保持一致。大多数运行时更喜欢**基于数组的交换链（array-based swapchain）**，因为它能带来更好的硬件级并行性，以及双眼之间一致的缓存。
+
+@@ b018
+硬件实现：SV_ViewID
+
+@@ b019
+多视图激活时，GPU 会为掩码中每个置位的比特执行一次顶点着色器。在着色器里，你用 `SV_ViewID` 语义（semantic）来访问当前的视图索引。
+
+@@ b021
+进阶：按视图缩放与遮挡剔除
+
+@@ b022
+Vulkan 提供了比标准 OpenXR 多视图集成更细粒度的控制：
+
+@@ b023
+**按视图的属性（per-view attributes）**：Vulkan 的 **Multiview Per-View Attributes**（多视图按视图属性）允许你在单次绘制调用内为每个视图索引使用不同的分辨率或着色器属性。这使得“给周边视图用低分辨率几何体”这类优化成为可能。
+
+@@ b024
+**跨视图依赖（cross-view dependency）**：你可以用 Vulkan 的**子组操作（subgroup operation）**在不同视图的着色器调用之间共享数据。这样就能做**视图间遮挡剔除（inter-view occlusion culling）**——一只眼睛的可见性测试结果可以分享给另一只眼睛，大幅减少重复工作。
+
+@@ b025
+关于多视图的更多信息，可以看看官方的 [Vulkan 规范](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#VK_KHR_multiview)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)，以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/08_Slang_Spatial_Shaders/00_introduction.adoc)。
+
+@@ b026
+[上一页：面向空间着色器的 Slang：单通道立体渲染及更多](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/08_Slang_Spatial_Shaders/01_introduction.html) \| [下一页：N 视图着色器的 Slang 架构](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/08_Slang_Spatial_Shaders/03_slang_architecture.html)

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blender-to-Vulkan Workflow :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Blender-to-Vulkan Workflow</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_naming_conventions_the_unwritten_contract">Naming Conventions: The Unwritten Contract</a></li><li data-level="1"><a href="#_vertex_groups_and_skinning_weights">Vertex Groups and Skinning Weights</a></li><li data-level="1"><a href="#_custom_properties_for_physics_extras">Custom Properties for Physics Extras</a></li><li data-level="1"><a href="#_gltf_export_checklist">glTF Export Checklist</a></li><li data-level="1"><a href="#_morph_target_shape_key_workflow">Morph Target (Shape Key) Workflow</a></li></ul></div></aside><div class="sect1">
+<h2 id="_naming_conventions_the_unwritten_contract"><a class="anchor" href="#_naming_conventions_the_unwritten_contract"></a>Naming Conventions: The Unwritten Contract</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most consistent source of confusion between artists and engine programmers is naming. An engine loader that looks for a bone named <code>"Spine1"</code> to attach an IK chain will silently fail if the rig uses <code>"spine_1"</code>, <code>"Spine_01"</code>, or <code>"spine.001"</code> (Blender’s default naming when you duplicate a bone). This is not a bug in the loader or in the rig—it is a breakdown in the naming contract between the two.</p>
+</div>
+<div class="paragraph">
+<p>Establishing naming conventions before the first character is built, writing them down, and enforcing them consistently is one of the highest-leverage investments a small team can make. The conventions don’t need to be elaborate—they just need to be agreed upon and followed.</p>
+</div>
+<div class="paragraph">
+<p>For skeleton joints, the standard that works well in practice is: all lowercase, words separated by underscores, side indicated by a <code>_l</code> or <code>_r</code> suffix (left and right respectively), and a consistent hierarchy naming pattern. A humanoid spine chain under this convention would be <code>hips</code>, <code>spine</code>, <code>spine_upper</code>, <code>chest</code>, <code>neck</code>, <code>head</code>. A leg chain would be <code>thigh_l</code>, <code>shin_l</code>, <code>foot_l</code>, <code>toes_l</code>. This is the convention used by Blender’s built-in Rigify system and by Mixamo, which makes it compatible with a large body of existing animation content.</p>
+</div>
+<div class="paragraph">
+<p>For your engine’s benefit, the loader code should never hardcode joint names—it should discover them from the glTF file or from a small configuration file that maps semantic names to glTF names. This allows different assets to use different naming conventions without engine code changes. However, the extras-based physics and constraint metadata we defined in Chapter 2 uses <code>"parent_bone"</code> as a string reference to joint names, so those must match the exported joint names exactly.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vertex_groups_and_skinning_weights"><a class="anchor" href="#_vertex_groups_and_skinning_weights"></a>Vertex Groups and Skinning Weights</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Blender, skeletal skinning is defined through <strong>vertex groups</strong>: named collections of vertices where each vertex has a weight value (between 0 and 1) indicating how much that group’s bone influences it. Blender exports vertex group weights as the <code>JOINTS</code> and <code>WEIGHTS</code> accessors in the glTF file.</p>
+</div>
+<div class="paragraph">
+<p>Several Blender-side issues can corrupt the skinning data on export:</p>
+</div>
+<div class="paragraph">
+<p><strong>Unnormalized weights.</strong> If the sum of a vertex’s bone weights is not 1.0, the skinning math produces incorrect results—the vertex will shrink or expand as it moves. Blender’s Weight Paint mode has a normalize option; use it before exporting. The glTF specification does not require normalized weights, but your skinning shader almost certainly computes the blend matrix as <code>sum(weight_i * joint_matrix_i)</code>, which assumes normalization.</p>
+</div>
+<div class="paragraph">
+<p><strong>More than four influences per vertex.</strong> glTF’s standard skinning (<code>JOINTS_0</code>/<code>WEIGHTS_0</code>) supports exactly four bone influences per vertex. Blender rigs frequently produce more than four influences when automatic weight painting is used—particularly near joint intersections like the armpit or hip crease. Blender’s Limit Total option in the Weight Paint tools reduces each vertex to at most N influences; set N to 4 before exporting and re-normalize afterwards.</p>
+</div>
+<div class="paragraph">
+<p><strong>Zero-weight vertex groups.</strong> If a vertex group exists but a vertex has zero weight in it, Blender may still include that group as one of the four influences, wasting a slot that could be used for a meaningful influence. Clean this up with Blender’s Clean Weights option.</p>
+</div>
+<div class="paragraph">
+<p><strong>Rest pose mismatch.</strong> The glTF export captures the rig in its current pose at export time as the bind pose. If the rig has been posed (not in rest pose) when you export, all the inverse bind matrices will be wrong, and the character will appear deformed in the base T-pose. Always ensure the armature is in rest position (<code>Pose mode → Pose → Apply Pose as Rest Pose</code> if needed, then export) before exporting for the first time, and make it a workflow rule to export only from rest pose.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_custom_properties_for_physics_extras"><a class="anchor" href="#_custom_properties_for_physics_extras"></a>Custom Properties for Physics Extras</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Chapter 2 we described how physics collider and constraint definitions are stored in glTF "extras" JSON and parsed by the engine at load time. On the Blender side, these extras originate from Blender’s <strong>Custom Properties</strong> panel, available on bones in Pose mode (Properties → Bone → Custom Properties).</p>
+</div>
+<div class="paragraph">
+<p>The critical detail is the data format. Blender exports custom properties as raw JSON values in the extras field. A float property becomes a JSON number. A string property becomes a JSON string. Modern Blender glTF exporters handle dictionary properties directly, allowing you to create complex, nested JSON structures in the glTF <code>extras</code> field without manual string encoding.</p>
+</div>
+<div class="paragraph">
+<p>The cleanest approach for physics extras is a Python script run from Blender’s Script Editor. The script iterates over all bones in the armature and sets custom properties programmatically based on a configuration dictionary:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">import</span> bpy, json
+
+<span class="hljs-comment"># Configuration: bone name -&gt; physics settings</span>
+physics_config = {
+    <span class="hljs-string">"shin_l"</span>: {
+        <span class="hljs-string">"physics"</span>: {
+            <span class="hljs-string">"collider"</span>: <span class="hljs-string">"capsule"</span>,
+            <span class="hljs-string">"radius"</span>: <span class="hljs-number">0.05</span>,
+            <span class="hljs-string">"half_height"</span>: <span class="hljs-number">0.18</span>,
+            <span class="hljs-string">"mass"</span>: <span class="hljs-number">3.0</span>,
+            <span class="hljs-string">"constraint"</span>: {
+                <span class="hljs-string">"type"</span>: <span class="hljs-string">"hinge"</span>,
+                <span class="hljs-string">"hinge_axis"</span>: [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>],
+                <span class="hljs-string">"limit_min_deg"</span>: <span class="hljs-number">-140</span>,
+                <span class="hljs-string">"limit_max_deg"</span>: <span class="hljs-number">0</span>,
+                <span class="hljs-string">"parent_bone"</span>: <span class="hljs-string">"thigh_l"</span>
+            },
+            <span class="hljs-string">"collision_group"</span>: <span class="hljs-string">"leg"</span>,
+            <span class="hljs-string">"collision_mask"</span>: <span class="hljs-string">"world,props"</span>
+        }
+    },
+    <span class="hljs-comment"># ... more bones</span>
+}
+
+armature = bpy.data.objects[<span class="hljs-string">"Armature"</span>]
+bpy.context.view_layer.objects.active = armature
+bpy.ops.object.mode_set(mode=<span class="hljs-string">'POSE'</span>)
+
+<span class="hljs-keyword">for</span> bone_name, config <span class="hljs-keyword">in</span> physics_config.items():
+    <span class="hljs-keyword">if</span> bone_name <span class="hljs-keyword">in</span> armature.pose.bones:
+        bone = armature.pose.bones[bone_name]
+        <span class="hljs-keyword">for</span> key, value <span class="hljs-keyword">in</span> config.items():
+            <span class="hljs-comment"># Modern Blender glTF exporters handle dicts directly,</span>
+            <span class="hljs-comment"># ensuring 'extras' contains a proper JSON object.</span>
+            bone[key] = value
+
+bpy.ops.object.mode_set(mode=<span class="hljs-string">'OBJECT'</span>)
+print(<span class="hljs-string">"Physics properties applied."</span>)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This script produces the nested JSON structure that the <code>parse_collider_extras</code> and <code>parse_constraint_def</code> functions from Chapter 2 expect. Modern Blender ensures that these dictionary properties are exported as proper JSON objects in the glTF <code>extras</code> field, matching the C++ parsing logic we implemented using <code>tinygltf</code>. Store this script alongside the blend file and run it after any rig changes. Version-controlling the script together with the blend file ensures that physics parameters are reproducible and tracked.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_gltf_export_checklist"><a class="anchor" href="#_gltf_export_checklist"></a>glTF Export Checklist</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When exporting from Blender, use the following settings in the <code>Export glTF 2.0</code> dialog to ensure your character data arrives correctly in the engine:</p>
+</div>
+<div class="ulist checklist">
+<ul class="checklist">
+<li>
+<p><strong>Format</strong>: <code>glTF Binary (.glb)</code></p>
+</li>
+<li>
+<p><strong>Include</strong>:</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Selected Objects</code> (Ensure only Mesh and Armature are selected)</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Custom Properties</code> (<strong>Critical</strong>: This is where your physics metadata lives)</p>
+</li>
+<li>
+<p><strong>Transform</strong>:</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>+Y Up</code> (Standard glTF convention)</p>
+</li>
+<li>
+<p><strong>Data → Mesh</strong>:</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>UVs</code>, <code>Normals</code>, <code>Tangents</code> (Required for PBR and skinning)</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Vertex Weights</code> (Required for skeletal animation)</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Shape Keys</code> (Required for morph targets)</p>
+</li>
+<li>
+<p><strong>Data → Armature</strong>:</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Use Rest Position Armature</code></p>
+</li>
+<li>
+<p><i class="fa fa-square-o"></i> <code>Export Deformation Bones Only</code> (Keep this <strong>off</strong> if you have non-deforming control bones that IK needs to reference)</p>
+</li>
+<li>
+<p><i class="fa fa-square-o"></i> <code>Add Leaf Bones</code> (<strong>Off</strong>: avoids extra bones at chain tips)</p>
+</li>
+<li>
+<p><strong>Animation</strong>:</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Animation</code> (Enable to export clips)</p>
+</li>
+<li>
+<p><i class="fa fa-check-square-o"></i> <code>Shape Key Animation</code> (Required if your facial expressions are keyed)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_morph_target_shape_key_workflow"><a class="anchor" href="#_morph_target_shape_key_workflow"></a>Morph Target (Shape Key) Workflow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Morph targets in glTF (called <strong>Shape Keys</strong> in Blender) allow for complex deformations like facial expressions that skeletal animation alone cannot handle.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Creation</strong>: Create Shape Keys in the <code>Mesh Data</code> properties panel. The first key is always the <code>Basis</code> (the rest pose). Additional keys define displacements from that basis.</p>
+</li>
+<li>
+<p><strong>Naming</strong>: Give your shape keys semantic names (e.g., <code>blink_l</code>, <code>smile</code>, <code>mouth_open</code>). These names will be exported in the glTF <code>extras.targetNames</code> field, allowing your engine to address them by name.</p>
+</li>
+<li>
+<p><strong>Range</strong>: Ensure your shape keys are designed to be additive. If a vertex is moved by both a <code>smile</code> morph and a <code>blink</code> morph, the engine will sum their displacements.</p>
+</li>
+<li>
+<p><strong>Export</strong>: As noted in the checklist, ensure the <strong>Shape Keys</strong> and <strong>Shape Key Animation</strong> options are enabled in the glTF exporter.</p>
+</li>
+<li>
+<p><strong>Validation</strong>: After exporting, run your <code>.glb</code> through the <strong>glTF-Validator</strong>. It will check that your shape keys use <strong>Sparse Accessors</strong> where appropriate, which is a critical optimization for complex facial rigs.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_validation.html" class="xref page">Next: Validation</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

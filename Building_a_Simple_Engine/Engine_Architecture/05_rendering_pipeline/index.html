@@ -1,0 +1,2398 @@
+<!--
+  Bilingual edition of one web page, assembled by scripts/build.py.
+  Page template, styles and scripts: SPDX-License-Identifier: MIT
+  The original author, the source URL and the licenses of the content are named in the footer.
+-->
+<!DOCTYPE html>
+<html lang="en" data-lang="src">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engine Architecture: Rendering Pipeline · English/中文</title>
+<meta name="description" content="A well-designed rendering pipeline is essential for creating a flexible and efficient rendering engine. In this section, we’ll explore how to structure your rendering pipeline to support various rende">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a41e22'/%3E%3Ctext x='16' y='17' text-anchor='middle' dominant-baseline='central' font-size='16' font-weight='700' font-family='sans-serif' fill='%23fff'%3E%E8%AF%91%3C/text%3E%3C/svg%3E">
+<script>
+// Applied before first paint so a remembered language/theme does not flash.
+// ?lang=src|tgt|both (or a language tag such as zh-CN) overrides the remembered choice.
+(function () {
+  try {
+    var L = {"src": "en", "tgt": "zh-CN"};
+    var base = function (tag) { return tag.toLowerCase().split('-')[0]; };
+    var pick = function (v) {
+      if (!v) return null;
+      v = String(v).toLowerCase();
+      if (v === 'both') return 'both';
+      if (v === 'tgt' || v === L.tgt.toLowerCase() || v === base(L.tgt)) return 'tgt';
+      if (v === 'src' || v === L.src.toLowerCase() || v === base(L.src)) return 'src';
+      return null;
+    };
+    var lang = pick(new URLSearchParams(location.search).get('lang')) || pick(localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang'));
+    if (lang) document.documentElement.setAttribute('data-lang', lang);
+    var theme = localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {}
+})();
+</script>
+<style>
+/*
+Styles of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+Language classes: `.src` = source language, `.tgt` = translation. <html data-lang="src|tgt|both">
+switches what is visible; `.bi` elements hold one span per language and show both when `.reveal`.
+*/
+:root {
+  color-scheme: light;
+  --font: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, "SF Mono", Menlo, monospace;
+  --bg: #ffffff;
+  --bg-soft: #f6f8fa;
+  --bg-top: rgba(255, 255, 255, 0.86);
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --link: #0b5cad;
+  --accent: #a41e22;
+  --accent-soft: #fbecec;
+  --accent-contrast: #ffffff;
+  --pair-bg: #f1f6fc;
+  --pair-border: #3b82c4;
+  --code-bg: #f6f8fa;
+  --code-border: #e2e8ee;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  --sel: rgba(164, 30, 34, 0.16);
+  --ok: #1a7f37;
+  --c-info: #0969da; --c-tip: #1a7f37; --c-note: #57606a; --c-warn: #9a6700; --c-danger: #cf222e;
+  --t-info: rgba(9, 105, 218, 0.07); --t-tip: rgba(26, 127, 55, 0.08); --t-note: rgba(87, 96, 106, 0.08);
+  --t-warn: rgba(154, 103, 0, 0.09); --t-danger: rgba(207, 34, 46, 0.07);
+  --tok-kw: #cf222e; --tok-ty: #0550ae; --tok-fn: #8250df; --tok-c: #6e7781; --tok-s: #0a3069; --tok-n: #0550ae;
+  --tok-const: #953800; --tok-ns: #953800; --tok-mem: #116329; --tok-attr: #953800;
+  /* build.py overrides these per language pair: margin tags, line heights of the two scripts */
+  --tag-hover: "译"; --tag-src: "EN"; --tag-tgt: "中文"; --lh-src: 1.7; --lh-tgt: 1.9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+    --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+    --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+    --pair-bg: #141d29; --pair-border: #5aa0e6;
+    --code-bg: #11161d; --code-border: #262d36;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+    --sel: rgba(240, 106, 110, 0.32);
+    --ok: #3fb950;
+    --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+    --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+    --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+  --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+  --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+  --pair-bg: #141d29; --pair-border: #5aa0e6;
+  --code-bg: #11161d; --code-border: #262d36;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  --sel: rgba(240, 106, 110, 0.32);
+  --ok: #3fb950;
+  --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+  --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+  --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+}
+
+* { box-sizing: border-box; }
+html { --lh: 1.7; scroll-padding-top: 80px; }
+html[data-lang="tgt"] { --lh: var(--lh-tgt); }
+body { margin: 0; font-family: var(--font); font-size: 16px; line-height: var(--lh); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; /* long identifiers such as VMA_..._BIT must not widen a phone screen */ }
+::selection { background: var(--sel); }
+
+/* ---------- language visibility ----------
+   Default (also without JavaScript) is the source language. The translation is shown
+   in tgt mode, per block in bilingual mode, and for any block revealed by a click or selection. */
+html .tgt, html[data-lang="src"] .tgt { display: none; }
+html[data-lang="both"] .toc-link .src, html[data-lang="both"] .toc-link .tgt { display: block; }
+html[data-lang="tgt"] .src { display: none; }
+html[data-lang="tgt"] .tgt { display: inline; }
+html .tgt-only { display: none; }
+html[data-lang="tgt"] .tgt-only, html[data-lang="both"] .tgt-only { display: block; }
+html[data-lang="both"] .bi > .src { display: block; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src { display: block; }
+
+/* ---------- top bar ---------- */
+.topbar { position: sticky; top: 0; z-index: 40; background: var(--bg-top); -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }
+.topbar-inner { max-width: 1240px; height: 58px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; color: var(--fg); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.brand:hover { color: var(--accent); text-decoration: none; }
+.brand-icon { flex: none; width: 26px; height: 26px; color: var(--accent); }
+.brand-text { overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; align-items: center; gap: 10px; }
+.seg { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); }
+.seg button { font: inherit; font-size: 13.5px; line-height: 1.2; padding: 7px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
+.seg button:hover { color: var(--fg); }
+.seg button.on { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.icon-btn { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn:hover { color: var(--fg); border-color: var(--muted); }
+.icon-btn svg { width: 18px; height: 18px; }
+#theme-btn .icon { display: none; }
+#theme-btn[data-mode="auto"] .icon-auto, #theme-btn[data-mode="light"] .icon-light, #theme-btn[data-mode="dark"] .icon-dark { display: block; }
+.toc-toggle { display: none; }
+
+/* ---------- layout ---------- */
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 48px; }
+.toc { position: sticky; top: 58px; align-self: start; max-height: calc(100vh - 58px); overflow-y: auto; padding: 22px 12px 30px 0; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc-list, .toc-list ul { list-style: none; margin: 0; padding: 0; }
+.toc-list > li { margin: 2px 0; }
+.toc-list ul { margin: 2px 0 6px; padding-left: 12px; border-left: 1px solid var(--border); }
+.toc-link { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.toc-link:hover { color: var(--fg); background: var(--bg-soft); text-decoration: none; }
+.toc-link.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.content { min-width: 0; max-width: 880px; padding: 26px 0 90px; }
+.layout.no-toc { grid-template-columns: minmax(0, 1fr); }
+.no-toc .content { margin: 0 auto; }
+
+/* ---------- text ---------- */
+p { margin: 0 0 1.05em; }
+ul, ol { margin: 0 0 1.05em; padding-left: 1.5em; }
+ul ul, ul ol, ol ul, ol ol { margin: 0.3em 0 0.5em; }
+li { margin: 0.35em 0; }
+li::marker { color: var(--muted); }
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; letter-spacing: -0.01em; font-weight: 650; scroll-margin-top: 80px; }
+h1 { font-size: 2.15rem; margin: 0.2em 0 0.5em; }
+h2 { font-size: 1.6rem; margin: 2.3em 0 0.8em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.25rem; margin: 1.9em 0 0.6em; }
+h4 { font-size: 1.1rem; margin: 1.7em 0 0.55em; }
+h5, h6 { font-size: 1rem; margin: 1.5em 0 0.5em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.byline { margin-top: -0.2em; margin-bottom: 1.6em; color: var(--muted); font-size: 0.95em; }
+strong { font-weight: 700; }
+
+/* ---------- paired paragraphs (bilingual mode / revealed counterpart) ---------- */
+.bi { position: relative; scroll-margin: 76px 0 16px; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src {
+  margin-top: 0.65em;
+  padding: 0.7em 1.1em;
+  border-left: 3px solid var(--pair-border);
+  border-radius: 0 10px 10px 0;
+  background: var(--pair-bg);
+  animation: pair-in 0.22s ease-out;
+}
+html[data-lang="both"] .bi > .tgt, .bi.reveal[data-reveal="tgt"] > .tgt { line-height: var(--lh-tgt); }
+/* table rows and figure captions: the other language goes under each cell / under the caption */
+html[data-lang="both"] .tbl .tgt, html[data-lang="both"] figure.bi .tgt,
+tr.bi.reveal[data-reveal="tgt"] .tgt, figure.bi.reveal[data-reveal="tgt"] .tgt,
+tr.bi.reveal[data-reveal="src"] .src, figure.bi.reveal[data-reveal="src"] .src { display: block; }
+.bi.reveal[data-reveal="src"] > .src { line-height: var(--lh-src); }
+/* headings: counterpart goes on its own line, without the paragraph box */
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.src, .tgt),
+html[data-lang="both"] :is(h1, h2, h3, h4, h5, h6).bi > .tgt { margin-top: 0.05em; padding: 0; border: 0; background: none; line-height: 1.3; animation: none; }
+.bi.reveal::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--accent); }
+.bi.reveal[data-reveal="tgt"] > .tgt::before { content: var(--tag-tgt); }
+.bi.reveal[data-reveal="src"] > .src::before { content: var(--tag-src); }
+.bi.reveal > :is(.tgt, .src)::before { display: inline-block; margin-right: 0.6em; padding: 0 0.55em; border: 1px solid var(--pair-border); border-radius: 999px; color: var(--pair-border); font-size: 0.7em; font-weight: 700; letter-spacing: 0.06em; line-height: 1.7; vertical-align: 0.12em; }
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.tgt, .src)::before { content: none; }
+/* clicking a paragraph toggles its translation: hint at it with a tag in the left margin */
+.bi:hover:not(.reveal)::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--pair-border); opacity: .5; }
+@keyframes pair-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* the tag needs a pointing device and room beside the text column */
+@media (hover: hover) and (min-width: 1101px) {
+  .bi::after { content: var(--tag-hover); position: absolute; left: -56px; top: 0.12em; display: grid; place-items: center; width: 28px; height: 24px; border: 1px solid var(--pair-border); border-radius: 999px; background: var(--bg); color: var(--pair-border); font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s; }
+  html[data-lang="tgt"] .bi::after { content: var(--tag-src); font-size: 11px; }
+  .bi:hover::after, .bi.reveal::after { opacity: 1; }
+  .bi.reveal::after { background: var(--pair-border); color: var(--bg); }
+  .byline::after, html[data-lang="both"] .bi::after, tr.bi::after, figure.bi::after { display: none; }
+}
+
+/* ---------- callouts ---------- */
+.admon { --c: var(--c-note); --tint: var(--t-note); margin: 1.3em 0 1.5em; padding: 12px 18px 12px 20px; border-left: 4px solid var(--c); border-radius: 0 10px 10px 0; background: var(--tint); }
+.admon > p:last-child, .admon > ul:last-child, .admon > ol:last-child, .admon > .table-wrap:last-child { margin-bottom: 0; }
+.admon::before { content: attr(data-label-src); display: block; margin-bottom: 4px; color: var(--c); font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+html[data-lang="tgt"] .admon::before { content: attr(data-label-tgt); }
+html[data-lang="both"] .admon::before { content: attr(data-label-src) " · " attr(data-label-tgt); }
+.admon-info { --c: var(--c-info); --tint: var(--t-info); }
+.admon-tip { --c: var(--c-tip); --tint: var(--t-tip); }
+.admon-note { --c: var(--c-note); --tint: var(--t-note); }
+.admon-warning { --c: var(--c-warn); --tint: var(--t-warn); }
+.admon-danger { --c: var(--c-danger); --tint: var(--t-danger); }
+
+/* ---------- translator's notes ---------- */
+.tn { display: block; margin-top: 0.55em; padding-top: 0.55em; border-top: 1px dashed var(--border); color: var(--muted); font-size: 0.94em; }
+.tn-label { display: inline-block; margin-right: 0.5em; padding: 0 0.5em; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 0.78em; font-weight: 700; line-height: 1.7; vertical-align: 0.12em; }
+.tn code { color: var(--fg); }
+
+/* ---------- tables, figures, quotes, misc ---------- */
+.table-wrap { margin: 1.15em 0 1.5em; overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+.tbl th, .tbl td { padding: 7px 12px; border: 1px solid var(--border); vertical-align: top; text-align: left; }
+.tbl th { background: var(--bg-soft); font-weight: 650; }
+.tbl .tgt, figure.bi figcaption .tgt { margin-top: 0.15em; padding-top: 0.2em; border-top: 1px dashed var(--border); }
+tr.bi { cursor: pointer; }
+tr.bi:hover td { background: var(--pair-bg); }
+figure { margin: 1.4em 0 1.6em; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+figcaption { margin-top: 0.6em; color: var(--muted); font-size: 0.93em; }
+p img, li img { max-width: 100%; height: auto; vertical-align: middle; }
+blockquote.quote { margin: 1.15em 0 1.4em; padding: 2px 0 2px 18px; border-left: 4px solid var(--border); }
+blockquote.quote > p:last-child { margin-bottom: 0.3em; }
+hr { margin: 2.2em 0; border: 0; border-top: 1px solid var(--border); }
+del { color: var(--muted); }
+mark { padding: 0 0.1em; background: var(--accent-soft); color: inherit; }
+kbd { font-family: var(--mono); font-size: 0.85em; padding: 0.05em 0.4em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--bg-soft); }
+var { font-family: var(--mono); font-style: italic; }
+
+/* ---------- code ---------- */
+code { font-family: var(--mono); font-size: 0.875em; padding: 0.05em 0.38em; border: 1px solid var(--code-border); border-radius: 4px; background: var(--code-bg); color: var(--fg); }
+.code { margin: 1.15em 0 1.5em; border: 1px solid var(--code-border); border-radius: 10px; background: var(--code-bg); overflow: hidden; }
+.code-bar { display: flex; justify-content: space-between; align-items: center; padding: 5px 8px 5px 14px; border-bottom: 1px solid var(--code-border); color: var(--muted); font-size: 12px; }
+.code-lang { font-family: var(--mono); letter-spacing: 0.02em; }
+.copy-btn { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.copy-btn:hover { color: var(--fg); border-color: var(--muted); }
+.copy-btn.ok { color: var(--ok); border-color: var(--ok); }
+.copy-btn.ok::after { content: " ✓"; }
+.copy-btn.fail { color: var(--c-danger); border-color: var(--c-danger); }
+.copy-btn.fail::after { content: " ✗"; }
+pre { margin: 0; padding: 14px 18px; overflow: auto; overflow-wrap: normal; line-height: 1.55; tab-size: 4; scrollbar-width: thin; }
+pre code { padding: 0; border: 0; background: none; color: inherit; font-size: 13.5px; }
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-ty { color: var(--tok-ty); }
+.tok-fn { color: var(--tok-fn); }
+.tok-const { color: var(--tok-const); }
+.tok-ns { color: var(--tok-ns); }
+.tok-mem { color: var(--tok-mem); }
+.tok-attr { color: var(--tok-attr); }
+.tok-n { color: var(--tok-n); }
+.tok-s { color: var(--tok-s); }
+.tok-c { color: var(--tok-c); font-style: italic; }
+
+/* ---------- glossary ---------- */
+.glossary { width: 100%; margin: 1em 0 2em; border-collapse: collapse; font-size: 0.95em; }
+.glossary th, .glossary td { padding: 7px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.glossary th { color: var(--muted); font-size: 0.85em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.glossary tbody tr:hover td { background: var(--bg-soft); }
+
+/* ---------- hint, back-to-top, footer ---------- */
+.hint { display: none; align-items: center; gap: 10px; margin: 0 0 1.5em; padding: 10px 12px 10px 14px; border: 1px dashed var(--pair-border); border-radius: 10px; background: var(--pair-bg); color: var(--muted); font-size: 0.93em; }
+.hint.show { display: flex; }
+.hint svg { flex: none; width: 18px; height: 18px; color: var(--pair-border); }
+.hint-close { margin-left: auto; flex: none; font: inherit; font-size: 0.9em; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.hint-close:hover { color: var(--fg); border-color: var(--muted); }
+#top-btn { position: fixed; right: 22px; bottom: 22px; z-index: 30; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; }
+#top-btn.show { opacity: 1; visibility: visible; transform: none; }
+#top-btn:hover { color: var(--fg); }
+#top-btn svg { width: 20px; height: 20px; }
+/* ---------- read the selection aloud (Web Speech API) ---------- */
+#speak-btn { position: fixed; z-index: 39; display: none; align-items: center; gap: 6px; padding: 6px 13px 6px 10px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent); color: var(--accent-contrast); box-shadow: var(--shadow); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; animation: speak-in 0.15s ease-out; }
+#speak-btn.show { display: inline-flex; }
+#speak-btn:hover { filter: brightness(1.08); }
+#speak-btn svg { width: 16px; height: 16px; }
+#speak-btn .busy, #speak-btn .miss, #speak-btn.speaking .idle { display: none; }
+#speak-btn.speaking { background: var(--bg); color: var(--accent); animation: none; }
+#speak-btn.speaking .busy { display: inline; }
+#speak-btn.speaking .wave { animation: speak-wave 0.7s ease-in-out infinite alternate; }
+/* no voice for that language on this system: say so instead of reading it with the wrong one */
+#speak-btn.missing { background: var(--bg); color: var(--c-danger); border-color: var(--c-danger); }
+#speak-btn.missing .idle, #speak-btn.missing .busy { display: none; }
+#speak-btn.missing .miss { display: inline; }
+@keyframes speak-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes speak-wave { from { opacity: 0.3; } to { opacity: 1; } }
+.footer { margin-top: 4em; padding-top: 1.4em; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88em; }
+.footer p { margin: 0 0 0.5em; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { position: fixed; top: 58px; left: 0; right: 0; z-index: 35; display: none; max-height: calc(100vh - 58px); padding: 12px 24px 24px; border-bottom: 1px solid var(--border); background: var(--bg); box-shadow: var(--shadow); }
+  body.toc-open .toc { display: block; }
+  .toc-toggle { display: inline-grid; }
+}
+@media (max-width: 640px) {
+  .topbar-inner { padding: 0 12px; gap: 8px; }
+  .layout { padding: 0 16px; }
+  .seg button { padding: 7px 11px; }
+  .brand-text { max-width: 30vw; }
+  .bi.reveal::before, .bi:hover:not(.reveal)::before { left: -10px; }
+  h1 { font-size: 1.75rem; }
+  h2 { font-size: 1.4rem; }
+}
+@media (max-width: 520px) {
+  /* the controls need the room: keep the brand icon only */
+  html body .topbar .brand .brand-text { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  .topbar, .toc, #top-btn, #speak-btn, .hint, .copy-btn { display: none !important; }
+  .layout { display: block; max-width: none; padding: 0; }
+  html .tgt, html[data-lang="both"] .bi > .tgt { display: none !important; }
+  html[data-lang="tgt"] .src { display: none !important; }
+  .code { break-inside: avoid; }
+}
+
+:root{--tag-hover:"译";--tag-src:"EN";--tag-tgt:"中文";--lh-src:1.7;--lh-tgt:1.9}
+</style>
+<link rel="stylesheet" href="../../../_shared/site-nav.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+<button type="button" class="snav-toggle" id="snav-toggle" aria-expanded="false" aria-controls="snav" title="全站目录 / Contents"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+
+<button type="button" class="icon-btn toc-toggle" id="toc-toggle" aria-expanded="false" aria-controls="toc" title="Contents / 目录"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<a class="brand" href="#title"><svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor"/><text x="16" y="17" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="700" font-family="sans-serif" fill="var(--bg)">译</text></svg><span class="brand-text src" lang="en">Engine Architecture: Rendering Pipeline</span><span class="brand-text tgt" lang="zh-CN">引擎架构：渲染管线</span></a>
+<div class="controls">
+<div class="seg" role="group" aria-label="Language / 语言">
+<button type="button" data-set-lang="src" aria-pressed="true">English</button>
+<button type="button" data-set-lang="tgt" aria-pressed="false">中文</button>
+<button type="button" data-set-lang="both" aria-pressed="false" title="对照"><span class="src" lang="en">Bilingual</span><span class="tgt" lang="zh-CN">对照</span></button>
+</div>
+<button type="button" class="icon-btn" id="theme-btn" data-mode="auto" title="Theme: auto → light → dark / 主题"><svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+</div>
+</div>
+</header>
+
+<div class="layout has-snav">
+<aside class="snav" id="snav" aria-label="全站目录" data-cur="Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline" data-root="../../../">
+<p class="snav-home"><a href="../../../index.html">Khronos Vulkan® 教程 · 总目录</a></p>
+<nav class="snav-page" id="toc" aria-label="Table of contents"><ul class="toc-list"><li><a class="toc-link" href="#_rendering_pipeline"><span class="src" lang="en">Rendering Pipeline</span><span class="tgt" lang="zh-CN">渲染管线</span></a></li><li><a class="toc-link" href="#_rendering_pipeline_overview"><span class="src" lang="en">Rendering Pipeline Overview</span><span class="tgt" lang="zh-CN">渲染管线概览</span></a></li><li><a class="toc-link" href="#_rendering_pipeline_challenges"><span class="src" lang="en">Rendering Pipeline Challenges</span><span class="tgt" lang="zh-CN">渲染管线的挑战</span></a></li><li><a class="toc-link" href="#_rendering_pipeline_architecture"><span class="src" lang="en">Rendering Pipeline Architecture</span><span class="tgt" lang="zh-CN">渲染管线架构</span></a></li><li><a class="toc-link" href="#_scene_culling"><span class="src" lang="en">Scene Culling</span><span class="tgt" lang="zh-CN">场景剔除</span></a></li><li><a class="toc-link" href="#_render_pass_management"><span class="src" lang="en">Render Pass Management</span><span class="tgt" lang="zh-CN">渲染通道管理</span></a></li><li><a class="toc-link" href="#_rendergraphs_and_synchronization"><span class="src" lang="en">Rendergraphs and Synchronization</span><span class="tgt" lang="zh-CN">渲染图与同步</span></a></li><li><a class="toc-link" href="#_what_is_a_rendergraph"><span class="src" lang="en">What is a Rendergraph?</span><span class="tgt" lang="zh-CN">什么是渲染图？</span></a></li><li><a class="toc-link" href="#_rendergraph_data_structure_architecture_and_resource_representation"><span class="src" lang="en">Rendergraph: Data Structure Architecture and Resource Representation</span><span class="tgt" lang="zh-CN">渲染图：数据结构架构与资源表示</span></a></li><li><a class="toc-link" href="#_rendergraph_resource_registration_and_pass_definition_interface"><span class="src" lang="en">Rendergraph: Resource Registration and Pass Definition Interface</span><span class="tgt" lang="zh-CN">渲染图：资源注册与通道定义接口</span></a></li><li><a class="toc-link" href="#_rendergraph_dependency_analysis_and_execution_ordering"><span class="src" lang="en">Rendergraph: Dependency Analysis and Execution Ordering</span><span class="tgt" lang="zh-CN">渲染图：依赖分析与执行顺序</span></a></li><li><a class="toc-link" href="#_rendergraph_automatic_synchronization_and_resource_allocation"><span class="src" lang="en">Rendergraph: Automatic Synchronization and Resource Allocation</span><span class="tgt" lang="zh-CN">渲染图：自动同步与资源分配</span></a></li><li><a class="toc-link" href="#_rendergraph_execution_engine_and_command_recording"><span class="src" lang="en">Rendergraph: Execution Engine and Command Recording</span><span class="tgt" lang="zh-CN">渲染图：执行引擎与命令录制</span></a></li><li><a class="toc-link" href="#_vulkan_synchronization"><span class="src" lang="en">Vulkan Synchronization</span><span class="tgt" lang="zh-CN">Vulkan 的同步</span></a></li><li><a class="toc-link" href="#_pipeline_barriers"><span class="src" lang="en">Pipeline Barriers</span><span class="tgt" lang="zh-CN">管线屏障</span></a></li><li><a class="toc-link" href="#_image_layout_transition_barrier_configuration_and_resource_specification"><span class="src" lang="en">Image Layout Transition: Barrier Configuration and Resource Specification</span><span class="tgt" lang="zh-CN">图像布局转换：屏障配置与资源指定</span></a></li><li><a class="toc-link" href="#_image_layout_transition_pipeline_stage_and_access_mask_determination"><span class="src" lang="en">Image Layout Transition: Pipeline Stage and Access Mask Determination</span><span class="tgt" lang="zh-CN">图像布局转换：管线阶段与访问掩码的确定</span></a></li><li><a class="toc-link" href="#_image_layout_transition_barrier_execution_and_gpu_synchronization"><span class="src" lang="en">Image Layout Transition: Barrier Execution and GPU Synchronization</span><span class="tgt" lang="zh-CN">图像布局转换：屏障执行与 GPU 同步</span></a></li><li><a class="toc-link" href="#_semaphores_and_fences"><span class="src" lang="en">Semaphores and Fences</span><span class="tgt" lang="zh-CN">信号量与栅栏</span></a></li><li><a class="toc-link" href="#_frame_rendering_cpu_gpu_synchronization_and_frame_pacing"><span class="src" lang="en">Frame Rendering: CPU-GPU Synchronization and Frame Pacing</span><span class="tgt" lang="zh-CN">帧渲染：CPU-GPU 同步与帧节奏</span></a></li><li><a class="toc-link" href="#_frame_rendering_swapchain_image_acquisition_and_resource_preparation"><span class="src" lang="en">Frame Rendering: Swapchain Image Acquisition and Resource Preparation</span><span class="tgt" lang="zh-CN">帧渲染：交换链图像获取与资源准备</span></a></li><li><a class="toc-link" href="#_frame_rendering_gpu_work_submission_and_inter_queue_synchronization"><span class="src" lang="en">Frame Rendering: GPU Work Submission and Inter-Queue Synchronization</span><span class="tgt" lang="zh-CN">帧渲染：GPU 工作提交与队列间同步</span></a></li><li><a class="toc-link" href="#_frame_rendering_presentation_coordination_and_display_integration"><span class="src" lang="en">Frame Rendering: Presentation Coordination and Display Integration</span><span class="tgt" lang="zh-CN">帧渲染：呈现协调与显示集成</span></a></li><li><a class="toc-link" href="#_how_rendergraphs_help_with_synchronization"><span class="src" lang="en">How Rendergraphs Help with Synchronization</span><span class="tgt" lang="zh-CN">渲染图如何帮助同步</span></a></li><li><a class="toc-link" href="#_dynamic_rendering_and_its_integration_with_rendergraphs"><span class="src" lang="en">Dynamic Rendering and Its Integration with Rendergraphs</span><span class="tgt" lang="zh-CN">动态渲染及其与渲染图的集成</span></a></li><li><a class="toc-link" href="#_benefits_of_dynamic_rendering"><span class="src" lang="en">Benefits of Dynamic Rendering</span><span class="tgt" lang="zh-CN">动态渲染的优点</span></a></li><li><a class="toc-link" href="#_dynamic_rendering_in_rendergraphs"><span class="src" lang="en">Dynamic Rendering in Rendergraphs</span><span class="tgt" lang="zh-CN">渲染图中的动态渲染</span></a></li><li><a class="toc-link" href="#_example_implementing_a_deferred_renderer_with_a_rendergraph_and_dynamic_rendering"><span class="src" lang="en">Example: Implementing a Deferred Renderer with a Rendergraph and Dynamic Rendering</span><span class="tgt" lang="zh-CN">示例：用渲染图和动态渲染实现延迟渲染器</span></a></li><li><a class="toc-link" href="#_deferred_renderer_setup_g_buffer_resource_configuration"><span class="src" lang="en">Deferred Renderer Setup: G-Buffer Resource Configuration</span><span class="tgt" lang="zh-CN">延迟渲染器设置：G-Buffer 资源配置</span></a></li><li><a class="toc-link" href="#_deferred_renderer_setup_geometry_pass_configuration_and_multiple_render_target_setup"><span class="src" lang="en">Deferred Renderer Setup: Geometry Pass Configuration and Multiple Render Target Setup</span><span class="tgt" lang="zh-CN">延迟渲染器设置：几何通道配置与多渲染目标设置</span></a></li><li><a class="toc-link" href="#_deferred_renderer_setup_lighting_pass_configuration_and_screen_space_processing"><span class="src" lang="en">Deferred Renderer Setup: Lighting Pass Configuration and Screen-Space Processing</span><span class="tgt" lang="zh-CN">延迟渲染器设置：光照通道配置与屏幕空间处理</span></a></li><li><a class="toc-link" href="#_best_practices_for_rendergraphs_and_synchronization"><span class="src" lang="en">Best Practices for Rendergraphs and Synchronization</span><span class="tgt" lang="zh-CN">渲染图与同步的最佳实践</span></a></li><li><a class="toc-link" href="#_implementing_specific_render_passes"><span class="src" lang="en">Implementing Specific Render Passes</span><span class="tgt" lang="zh-CN">实现具体的渲染通道</span></a></li><li><a class="toc-link" href="#_command_generation_and_execution"><span class="src" lang="en">Command Generation and Execution</span><span class="tgt" lang="zh-CN">命令生成与执行</span></a></li><li><a class="toc-link" href="#_advanced_rendering_techniques"><span class="src" lang="en">Advanced Rendering Techniques</span><span class="tgt" lang="zh-CN">高级渲染技术</span></a></li><li><a class="toc-link" href="#_conclusion"><span class="src" lang="en">Conclusion</span><span class="tgt" lang="zh-CN">总结</span></a></li><li><a class="toc-link" href="#glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></a></li></ul></nav>
+</aside>
+
+
+
+  <main class="content" id="content">
+<div class="hint" id="hint" role="note"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span class="src" lang="en">Click any paragraph to show its Chinese translation; click again to hide it. Select text and press Listen to hear it read aloud.</span><span class="tgt" lang="zh-CN">单击任意段落即可展开对应的英文原文，再次单击收起。选中文字后可点「朗读」听发音。</span><button type="button" class="hint-close" id="hint-close"><span class="src" lang="en">Got it</span><span class="tgt" lang="zh-CN">知道了</span></button>
+</div>
+
+    <article id="article">
+<h1 class="bi" data-id="b001" id="title"><span class="src" lang="en">Engine Architecture: Rendering Pipeline</span><span class="tgt" lang="zh-CN">引擎架构：渲染管线</span></h1>
+<p class="byline bi"><span class="src" lang="en">By Holochip Corporation · Original: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html" target="_blank" rel="noopener">docs.vulkan.org</a></span><span class="tgt" lang="zh-CN">作者：Holochip Corporation · 原文：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html" target="_blank" rel="noopener">docs.vulkan.org</a></span></p>
+<aside class="admon admon-note preface tgt-only" data-label-src="Translator&#x27;s note" data-label-tgt="翻译说明"><p lang="zh-CN">本页是引擎架构：渲染管线的中文译本，与原文逐段对照。翻译约定：函数、类型、命令等标识符保留原文；专业术语首次出现时在括号中附上英文原词；文末附术语表；标注“译注”的内容为译者补充，不属于原文。使用方法：单击任意段落即可展开它对应的另一种语言，再次单击收起；选中一段文字后，旁边会出现「朗读」按钮，可以用系统语音读出来（需要系统装有对应语言的语音）。</p></aside>
+<h2 class="bi" data-id="b002" id="_rendering_pipeline"><span class="src" lang="en">Rendering Pipeline</span><span class="tgt" lang="zh-CN">渲染管线</span></h2>
+<p class="bi" data-id="b003"><span class="src" lang="en">A well-designed rendering pipeline is essential for creating a flexible and efficient rendering engine. In this section, we’ll explore how to structure your rendering pipeline to support various rendering techniques and effects.</span><span class="tgt" lang="zh-CN">一个设计良好的渲染管线（rendering pipeline）对打造灵活高效的渲染引擎至关重要。在这一节中，我们将探讨如何组织你的渲染管线，以支持各种渲染技术和效果。</span></p>
+<h3 class="bi" data-id="b004" id="_rendering_pipeline_overview"><span class="src" lang="en">Rendering Pipeline Overview</span><span class="tgt" lang="zh-CN">渲染管线概览</span></h3>
+<p class="bi" data-id="b005"><span class="src" lang="en">The following diagram provides a high-level overview of a modern Vulkan rendering pipeline:</span><span class="tgt" lang="zh-CN">下面的示意图从高层视角展示了一个现代的 Vulkan 渲染管线：</span></p>
+<figure class="bi" data-id="b006"><img src="../../../_media/e3a2b55e947d49da/rendering_pipeline_flowchart.png" alt="Flowchart showing the stages of a modern Vulkan rendering pipeline" loading="lazy"><figcaption><span class="src" lang="en">Flowchart showing the stages of a modern Vulkan rendering pipeline</span><span class="tgt" lang="zh-CN">展示现代 Vulkan 渲染管线各阶段的流程图</span></figcaption></figure>
+<aside class="admon admon-note" data-label-src="Note" data-label-tgt="注意">
+<p class="bi" data-id="b007"><span class="src" lang="en"><strong>Diagram Legend:</strong></span><span class="tgt" lang="zh-CN"><strong>图例：</strong></span></p>
+<ul>
+<li class="bi" data-id="b008"><span class="src" lang="en"><strong>Boxes</strong>: Represent the different stages of the rendering pipeline</span><span class="tgt" lang="zh-CN"><strong>方框</strong>：表示渲染管线的各个阶段</span>
+</li>
+<li class="bi" data-id="b009"><span class="src" lang="en"><strong>Arrows</strong>: Show the flow of data and execution between stages</span><span class="tgt" lang="zh-CN"><strong>箭头</strong>：表示各阶段之间数据和执行的流动</span>
+</li>
+<li class="bi" data-id="b010"><span class="src" lang="en"><strong>Colors</strong>: Different colors indicate different types of operations (processing, management, execution)</span><span class="tgt" lang="zh-CN"><strong>颜色</strong>：不同的颜色表示不同类型的操作（处理、管理、执行）</span>
+</li>
+<li class="bi" data-id="b011"><span class="src" lang="en"><strong>Supporting Components</strong>: Rendergraphs and Synchronization primitives are shown as connected to the main pipeline flow</span><span class="tgt" lang="zh-CN"><strong>支撑组件</strong>：渲染图（rendergraph）和同步原语（synchronization primitive）显示为连接在主管线流程上</span>
+</li>
+</ul>
+</aside>
+<p class="bi" data-id="b012"><span class="src" lang="en">The rendering pipeline consists of several key stages:</span><span class="tgt" lang="zh-CN">渲染管线由以下几个关键阶段组成：</span></p>
+<ol>
+<li class="bi" data-id="b013"><span class="src" lang="en"><strong>Scene Culling</strong> - Determine which objects are visible and need to be rendered.</span><span class="tgt" lang="zh-CN"><strong>场景剔除（scene culling）</strong>——确定哪些对象可见、需要渲染。</span>
+</li>
+<li class="bi" data-id="b014"><span class="src" lang="en"><strong>Render Pass Management</strong> - Organize rendering into passes with specific purposes.</span><span class="tgt" lang="zh-CN"><strong>渲染通道管理（render pass management）</strong>——把渲染组织成各有特定用途的通道。</span>
+</li>
+<li class="bi" data-id="b015"><span class="src" lang="en"><strong>Command Generation</strong> - Generate commands for the GPU to execute.</span><span class="tgt" lang="zh-CN"><strong>命令生成</strong>——生成供 GPU 执行的命令。</span>
+</li>
+<li class="bi" data-id="b016"><span class="src" lang="en"><strong>Execution</strong> - Submit commands to the GPU for execution.</span><span class="tgt" lang="zh-CN"><strong>执行</strong>——把命令提交给 GPU 执行。</span>
+</li>
+<li class="bi" data-id="b017"><span class="src" lang="en"><strong>Post-Processing</strong> - Apply effects to the rendered image.</span><span class="tgt" lang="zh-CN"><strong>后处理</strong>——对渲染出的图像应用各种效果。</span>
+</li>
+</ol>
+<p class="bi" data-id="b018"><span class="src" lang="en">Supporting components like Rendergraphs help manage dependencies between render passes, while Synchronization primitives ensure correct execution order. Different rendering techniques (Deferred, Forward+, PBR) can be implemented within this pipeline architecture.</span><span class="tgt" lang="zh-CN">像渲染图这样的支撑组件可以帮助管理各个渲染通道之间的依赖，而同步原语则确保正确的执行顺序。延迟渲染、Forward+、PBR 等不同的渲染技术都可以在这套管线架构内实现。</span></p>
+<h3 class="bi" data-id="b019" id="_rendering_pipeline_challenges"><span class="src" lang="en">Rendering Pipeline Challenges</span><span class="tgt" lang="zh-CN">渲染管线的挑战</span></h3>
+<p class="bi" data-id="b020"><span class="src" lang="en">When designing a rendering pipeline, you’ll need to address several challenges:</span><span class="tgt" lang="zh-CN">设计渲染管线时，你需要解决下面这几个挑战：</span></p>
+<ol>
+<li class="bi" data-id="b021"><span class="src" lang="en"><strong>Flexibility</strong> - Support different rendering techniques and effects.</span><span class="tgt" lang="zh-CN"><strong>灵活性</strong>——支持不同的渲染技术和效果。</span>
+</li>
+<li class="bi" data-id="b022"><span class="src" lang="en"><strong>Performance</strong> - Efficiently utilize the GPU and minimize state changes.</span><span class="tgt" lang="zh-CN"><strong>性能</strong>——高效地利用 GPU，并把状态切换降到最少。</span>
+</li>
+<li class="bi" data-id="b023"><span class="src" lang="en"><strong>Extensibility</strong> - Allow for easy addition of new rendering features.</span><span class="tgt" lang="zh-CN"><strong>可扩展性</strong>——让新增渲染特性变得容易。</span>
+</li>
+<li class="bi" data-id="b024"><span class="src" lang="en"><strong>Maintainability</strong> - Keep the code organized and easy to understand.</span><span class="tgt" lang="zh-CN"><strong>可维护性</strong>——让代码井井有条、易于理解。</span>
+</li>
+<li class="bi" data-id="b025"><span class="src" lang="en"><strong>Platform Independence</strong> - Abstract away platform-specific details.</span><span class="tgt" lang="zh-CN"><strong>平台无关性</strong>——把平台相关的细节抽象掉。</span>
+</li>
+</ol>
+<h3 class="bi" data-id="b026" id="_rendering_pipeline_architecture"><span class="src" lang="en">Rendering Pipeline Architecture</span><span class="tgt" lang="zh-CN">渲染管线架构</span></h3>
+<p class="bi" data-id="b027"><span class="src" lang="en">Earlier we outlined the major stages of a modern pipeline. Rather than repeating that list, we’ll now dive into each stage, focusing on responsibilities, data flow, and practical implementation patterns that keep the engine flexible and performant.</span><span class="tgt" lang="zh-CN">前面我们已经概述了现代管线的主要阶段。这里不再重复那份清单，而是深入每一个阶段，重点关注各自的职责、数据流，以及让引擎保持灵活和高性能的实用实现模式。</span></p>
+<h3 class="bi" data-id="b028" id="_scene_culling"><span class="src" lang="en">Scene Culling</span><span class="tgt" lang="zh-CN">场景剔除</span></h3>
+<p class="bi" data-id="b029"><span class="src" lang="en">Before rendering, we need to determine which objects are visible to the camera. This process is called culling and can significantly improve performance by reducing the number of objects that need to be rendered.</span><span class="tgt" lang="zh-CN">在渲染之前，我们需要确定哪些对象对相机可见。这个过程称为剔除（culling），通过减少需要渲染的对象数量，它能显著提升性能。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">class CullingSystem {
+private:
+    Camera* camera;
+    std::vector&lt;Entity*&gt; visibleEntities;
+
+public:
+    explicit CullingSystem(Camera* cam) : camera(cam) {}
+
+    void SetCamera(Camera* cam) {
+        camera = cam;
+    }
+
+    void CullScene(const std::vector&lt;Entity*&gt;&amp; allEntities) {
+        visibleEntities.clear();
+
+        if (!camera) return;
+
+        // Get camera frustum
+        Frustum frustum = camera-&gt;GetFrustum();
+
+        // Check each entity against the frustum
+        for (auto entity : allEntities) {
+            if (!entity-&gt;IsActive()) continue;
+
+            auto meshComponent = entity-&gt;GetComponent&lt;MeshComponent&gt;();
+            if (!meshComponent) continue;
+
+            auto transformComponent = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+            if (!transformComponent) continue;
+
+            // Get bounding box of the mesh
+            BoundingBox boundingBox = meshComponent-&gt;GetBoundingBox();
+
+            // Transform bounding box by entity transform
+            boundingBox.Transform(transformComponent-&gt;GetTransformMatrix());
+
+            // Check if bounding box is visible
+            if (frustum.Intersects(boundingBox)) {
+                visibleEntities.push_back(entity);
+            }
+        }
+    }
+
+    const std::vector&lt;Entity*&gt;&amp; GetVisibleEntities() const {
+        return visibleEntities;
+    }
+};</code></pre></div>
+<h3 class="bi" data-id="b031" id="_render_pass_management"><span class="src" lang="en">Render Pass Management</span><span class="tgt" lang="zh-CN">渲染通道管理</span></h3>
+<p class="bi" data-id="b032"><span class="src" lang="en">Modern rendering techniques often require multiple passes, each with a specific purpose. A render pass manager helps organize these passes and their dependencies.</span><span class="tgt" lang="zh-CN">现代渲染技术往往需要多个通道，每个通道都有特定的用途。渲染通道管理器（render pass manager）可以帮助组织这些通道及其依赖关系。</span></p>
+<p class="bi" data-id="b033"><span class="src" lang="en">In this tutorial, we use Vulkan’s dynamic rendering feature with vk::raii instead of traditional render passes. Dynamic rendering simplifies the rendering process by allowing us to begin and end rendering operations with a single command, without explicitly creating VkRenderPass and VkFramebuffer objects.</span><span class="tgt" lang="zh-CN">在本教程中，我们使用 Vulkan 的动态渲染（dynamic rendering）特性配合 vk::raii，而不是传统的渲染通道（render pass）。动态渲染让我们可以用单条命令开始和结束渲染操作，无需显式创建 VkRenderPass 和 VkFramebuffer 对象，从而简化了渲染过程。</span></p>
+<h3 class="bi" data-id="b034" id="_rendergraphs_and_synchronization"><span class="src" lang="en">Rendergraphs and Synchronization</span><span class="tgt" lang="zh-CN">渲染图与同步</span></h3>
+<aside class="admon admon-note" data-label-src="Note" data-label-tgt="注意">
+<p class="bi" data-id="b035"><span class="src" lang="en">The rendergraph described in this section is an architectural pattern, not something wired into the Simple Engine code in the attached examples. Treat the sections below as a guide to a design you could add to the engine yourself, not a description of what <code>attachments/simple_engine</code> currently does at runtime - the engine issues its render passes directly, without going through a rendergraph abstraction.</span><span class="tgt" lang="zh-CN">本节介绍的渲染图是一种架构模式，并没有接进附带示例中简单引擎（Simple Engine）的代码。请把下面的内容当作一份设计指南——你可以照着给引擎自己加上这样一套设计——而不是对 <code>attachments/simple_engine</code> 当前运行时行为的描述：这个引擎是直接发出渲染通道的，没有经过渲染图抽象。</span></p>
+</aside>
+<p class="bi" data-id="b036"><span class="src" lang="en">A rendergraph is a higher-level abstraction that represents the entire rendering process as a directed acyclic graph (DAG), where nodes are render passes and edges represent dependencies between them. This approach offers several advantages over traditional render pass management:</span><span class="tgt" lang="zh-CN">渲染图是一种更高层的抽象，它把整个渲染过程表示成一张有向无环图（directed acyclic graph，DAG）：节点是渲染通道，边表示通道之间的依赖。与传统渲染通道管理相比，这种方式有几个优点：</span></p>
+<h4 class="bi" data-id="b037" id="_what_is_a_rendergraph"><span class="src" lang="en">What is a Rendergraph?</span><span class="tgt" lang="zh-CN">什么是渲染图？</span></h4>
+<p class="bi" data-id="b038"><span class="src" lang="en">A rendergraph is a data structure that:</span><span class="tgt" lang="zh-CN">渲染图是一种数据结构，它：</span></p>
+<ol>
+<li class="bi" data-id="b039"><span class="src" lang="en"><strong>Describes Resources</strong>: Tracks all resources (textures, buffers) used in rendering.</span><span class="tgt" lang="zh-CN"><strong>描述资源</strong>：追踪渲染中用到的所有资源（纹理、缓冲区）。</span>
+</li>
+<li class="bi" data-id="b040"><span class="src" lang="en"><strong>Defines Operations</strong>: Specifies what operations (render passes) will be performed.</span><span class="tgt" lang="zh-CN"><strong>定义操作</strong>：指明将要执行哪些操作（渲染通道）。</span>
+</li>
+<li class="bi" data-id="b041"><span class="src" lang="en"><strong>Manages Dependencies</strong>: Automatically determines the dependencies between operations.</span><span class="tgt" lang="zh-CN"><strong>管理依赖</strong>：自动确定操作之间的依赖关系。</span>
+</li>
+<li class="bi" data-id="b042"><span class="src" lang="en"><strong>Handles Synchronization</strong>: Automatically inserts necessary synchronization primitives.</span><span class="tgt" lang="zh-CN"><strong>处理同步</strong>：自动插入必要的同步原语。</span>
+</li>
+<li class="bi" data-id="b043"><span class="src" lang="en"><strong>Optimizes Memory</strong>: Can perform memory aliasing and other optimizations.</span><span class="tgt" lang="zh-CN"><strong>优化内存</strong>：可以进行内存别名（memory aliasing）等优化。</span>
+</li>
+</ol>
+<h3 class="bi" data-id="b044" id="_rendergraph_data_structure_architecture_and_resource_representation"><span class="src" lang="en">Rendergraph: Data Structure Architecture and Resource Representation</span><span class="tgt" lang="zh-CN">渲染图：数据结构架构与资源表示</span></h3>
+<p class="bi" data-id="b045"><span class="src" lang="en">First, we need to establish the fundamental data structures that represent rendering resources and passes within the rendergraph system.</span><span class="tgt" lang="zh-CN">首先，我们需要建立一些基础数据结构，用来表示渲染图系统中的渲染资源和通道。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// A comprehensive rendergraph implementation for automated dependency management
+class Rendergraph {
+private:
+    // Resource description and management structure
+    // Represents Image resource used during rendering (textures)
+    struct Resource {
+        std::string name;                     // Human-readable identifier for debugging and referencing
+        vk::Format format;                    // Pixel format (RGBA8, Depth24Stencil8, etc.)
+        vk::Extent2D extent;                  // Dimensions in pixels for 2D resources
+        vk::ImageUsageFlags usage;            // How this resource will be used (color attachment, texture, etc.)
+        vk::ImageLayout initialLayout;        // Expected layout when the frame begins
+        vk::ImageLayout finalLayout;          // Required layout when the frame ends
+
+        // Actual GPU resources - populated during compilation
+        vk::raii::Image image = nullptr;      // The GPU image object
+        vk::raii::DeviceMemory memory = nullptr;  // Backing memory allocation
+        vk::raii::ImageView view = nullptr;   // Shader-accessible view of the image
+    };
+
+    // Render pass representation within the graph structure
+    // Each pass represents a distinct rendering operation with defined inputs and outputs
+    struct Pass {
+        std::string name;                     // Descriptive name for debugging and profiling
+        std::vector&lt;std::string&gt; inputs;      // Resources this pass reads from (dependencies)
+        std::vector&lt;std::string&gt; outputs;     // Resources this pass writes to (products)
+        std::function&lt;void(vk::raii::CommandBuffer&amp;)&gt; executeFunc;  // The actual rendering code
+    };
+
+    // Core data storage for the rendergraph system
+    std::unordered_map&lt;std::string, Resource&gt; resources;  // All resources referenced in the graph
+    std::vector&lt;Pass&gt; passes;                             // All rendering passes in definition order
+    std::vector&lt;size_t&gt; executionOrder;                   // Computed optimal execution sequence
+
+    // Automatic synchronization management
+    // These objects ensure correct GPU execution order without manual barriers
+    std::vector&lt;vk::raii::Semaphore&gt; semaphores;          // GPU synchronization primitives
+    std::vector&lt;std::pair&lt;size_t, size_t&gt;&gt; semaphoreSignalWaitPairs;  // (signaling pass, waiting pass)
+
+    vk::raii::Device&amp; device;  // Vulkan device for resource creation
+
+public:
+    explicit Rendergraph(vk::raii::Device&amp; dev) : device(dev) {}</code></pre></div>
+<p class="bi" data-id="b047"><span class="src" lang="en">The data structure architecture reflects the core philosophy of rendergraphs: treating rendering as a series of transformations on resources rather than imperative GPU commands. The Resource structure encapsulates everything needed to create and manage GPU resources, while the Pass structure defines rendering operations in terms of their resource dependencies rather than their implementation details.</span><span class="tgt" lang="zh-CN">这套数据结构架构体现了渲染图的核心哲学：把渲染看作对资源的一系列变换，而不是一条条命令式的 GPU 命令。Resource 结构体封装了创建和管理 GPU 资源所需的一切，而 Pass 结构体则依据资源依赖、而非实现细节来定义渲染操作。</span></p>
+<p class="bi" data-id="b048"><span class="src" lang="en">This approach enables powerful optimizations like automatic memory aliasing (where multiple resources share the same memory if their lifetimes don’t overlap) and optimal resource layout transitions. The separation between resource description and actual GPU objects allows the rendergraph to make informed decisions about resource management during the compilation phase.</span><span class="tgt" lang="zh-CN">这种方式带来了强有力的优化，比如自动内存别名（当多个资源的生命周期不重叠时，它们就共用同一块内存）和最优的资源布局转换。资源描述与实际 GPU 对象相分离，让渲染图能够在编译阶段就资源管理问题做出有依据的决策。</span></p>
+<h3 class="bi" data-id="b049" id="_rendergraph_resource_registration_and_pass_definition_interface"><span class="src" lang="en">Rendergraph: Resource Registration and Pass Definition Interface</span><span class="tgt" lang="zh-CN">渲染图：资源注册与通道定义接口</span></h3>
+<p class="bi" data-id="b050"><span class="src" lang="en">Now for the public interface for building the rendergraph by registering resources and defining rendering passes with their dependencies.</span><span class="tgt" lang="zh-CN">下面是通过注册资源、定义渲染通道及其依赖关系来构建渲染图的公开接口。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Resource registration interface for declaring all resources used during rendering
+    // This method establishes resource metadata without creating actual GPU resources
+    void AddResource(const std::string&amp; name, vk::Format format, vk::Extent2D extent,
+                    vk::ImageUsageFlags usage, vk::ImageLayout initialLayout,
+                    vk::ImageLayout finalLayout) {
+        Resource resource;
+        resource.name = name;                    // Store human-readable identifier
+        resource.format = format;                // Define pixel format and bit depth
+        resource.extent = extent;                // Set resource dimensions
+        resource.usage = usage;                  // Specify intended usage patterns
+        resource.initialLayout = initialLayout; // Define starting layout state
+        resource.finalLayout = finalLayout;     // Define required ending state
+
+        resources[name] = resource;              // Register in the global resource map
+    }
+
+    // Pass registration interface for defining rendering operations and their dependencies
+    // This method establishes the logical structure of rendering without immediate execution
+    void AddPass(const std::string&amp; name,
+                const std::vector&lt;std::string&gt;&amp; inputs,
+                const std::vector&lt;std::string&gt;&amp; outputs,
+                std::function&lt;void(vk::raii::CommandBuffer&amp;)&gt; executeFunc) {
+        Pass pass;
+        pass.name = name;                        // Assign descriptive identifier
+        pass.inputs = inputs;                    // List all resources this pass reads
+        pass.outputs = outputs;                  // List all resources this pass writes
+        pass.executeFunc = executeFunc;          // Store the actual rendering implementation
+
+        passes.push_back(pass);                  // Add to the ordered pass list
+    }</code></pre></div>
+<p class="bi" data-id="b052"><span class="src" lang="en">The registration interface enables declarative rendergraph construction where developers specify what they want to achieve rather than how to achieve it. This high-level approach allows the rendergraph to analyze the entire rendering pipeline before making resource allocation and scheduling decisions.</span><span class="tgt" lang="zh-CN">这个注册接口支持声明式的渲染图构建：开发者只需说明想要达到什么效果，而不用说明怎么达到。这种高层的方式让渲染图可以在做出资源分配和调度决策之前，先分析整个渲染管线。</span></p>
+<p class="bi" data-id="b053"><span class="src" lang="en">The deferred execution model (where passes store function objects rather than immediate GPU commands) enables powerful compile-time optimizations. The rendergraph can reorder passes, merge compatible operations, and optimize resource usage based on the complete dependency graph rather than making local decisions for each pass.</span><span class="tgt" lang="zh-CN">延迟执行模型（通道存储的是函数对象，而不是即时的 GPU 命令）为强有力的编译期优化创造了条件。渲染图可以基于完整的依赖图来重排通道、合并兼容的操作、优化资源的使用，而不是为每个通道各自做局部决策。</span></p>
+<h3 class="bi" data-id="b054" id="_rendergraph_dependency_analysis_and_execution_ordering"><span class="src" lang="en">Rendergraph: Dependency Analysis and Execution Ordering</span><span class="tgt" lang="zh-CN">渲染图：依赖分析与执行顺序</span></h3>
+<p class="bi" data-id="b055"><span class="src" lang="en">Now we implement the core algorithmic logic that analyzes pass dependencies and computes an optimal execution order for the rendering pipeline.</span><span class="tgt" lang="zh-CN">现在来实现核心的算法逻辑：分析通道依赖，并为渲染管线计算出一个最优的执行顺序。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Rendergraph compilation - transforms declarative descriptions into executable pipeline
+    // This method performs dependency analysis, resource allocation, and execution planning
+    void Compile() {
+        // Dependency Graph Construction
+        // Build bidirectional dependency relationships between passes
+        std::vector&lt;std::vector&lt;size_t&gt;&gt; dependencies(passes.size());  // What each pass depends on
+        std::vector&lt;std::vector&lt;size_t&gt;&gt; dependents(passes.size());    // What depends on each pass
+
+        // Track which pass produces each resource (write-after-write dependencies)
+        std::unordered_map&lt;std::string, size_t&gt; resourceWriters;
+
+        // Resource Production Registration
+        // Register every pass&#x27;s outputs *before* looking at any inputs, in its own pass over
+        // `passes`. Producers and consumers can appear in any order in the `passes` vector -
+        // a pass added later might produce a resource a pass added earlier consumes - so
+        // dependency discovery below must not assume producers come first positionally.
+        for (size_t i = 0; i &lt; passes.size(); ++i) {
+            for (const auto&amp; output : passes[i].outputs) {
+                resourceWriters[output] = i;                    // Record this pass as producer
+            }
+        }
+
+        // Dependency Discovery Through Resource Usage Analysis
+        // Now that every producer is known, analyze each pass&#x27;s inputs to determine data flow
+        // relationships, regardless of where the producer sits in the passes vector.
+        for (size_t i = 0; i &lt; passes.size(); ++i) {
+            const auto&amp; pass = passes[i];
+
+            // Process input dependencies - this pass must wait for producers
+            for (const auto&amp; input : pass.inputs) {
+                auto it = resourceWriters.find(input);
+                if (it != resourceWriters.end()) {
+                    // Found the pass that produces this input - create dependency link
+                    dependencies[i].push_back(it-&gt;second);      // This pass depends on the producer
+                    dependents[it-&gt;second].push_back(i);        // Producer has this as dependent
+                }
+            }
+        }
+
+        // Topological Sort for Optimal Execution Order
+        // Use depth-first search to compute valid execution sequence while detecting cycles
+        std::vector&lt;bool&gt; visited(passes.size(), false);       // Track completed nodes
+        std::vector&lt;bool&gt; inStack(passes.size(), false);       // Track current recursion path
+
+        std::function&lt;void(size_t)&gt; visit = [&amp;](size_t node) {
+            if (inStack[node]) {
+                // Cycle detection - circular dependency found
+                throw std::runtime_error(&quot;Cycle detected in rendergraph&quot;);
+            }
+
+            if (visited[node]) {
+                return;  // Already processed this node and its dependencies
+            }
+
+            inStack[node] = true;   // Mark as currently being processed
+
+            // Recursively process all passes this one depends on first (post-order traversal),
+            // so a producer is always pushed onto executionOrder before its consumers.
+            for (auto dependency : dependencies[node]) {
+                visit(dependency);
+            }
+
+            inStack[node] = false;  // Remove from current path
+            visited[node] = true;   // Mark as completely processed
+            executionOrder.push_back(node);  // Add to execution sequence
+        };
+
+        // Process all unvisited nodes to handle disconnected graph components
+        for (size_t i = 0; i &lt; passes.size(); ++i) {
+            if (!visited[i]) {
+                visit(i);
+            }
+        }</code></pre></div>
+<p class="bi" data-id="b057"><span class="src" lang="en">The dependency analysis represents the mathematical core of the rendergraph system, transforming an abstract description of rendering operations into a concrete execution plan. The bidirectional dependency tracking enables efficient graph traversal algorithms and provides the information needed for automatic synchronization.</span><span class="tgt" lang="zh-CN">依赖分析是渲染图系统的数学核心，它把渲染操作的抽象描述转化为具体的执行计划。双向依赖追踪让高效的图遍历算法成为可能，并为自动同步提供了所需的信息。</span></p>
+<p class="bi" data-id="b058"><span class="src" lang="en">The topological sort algorithm ensures that passes execute in dependency order while detecting impossible circular dependencies that would represent logical errors in the rendering pipeline design. This compile-time validation catches many common rendering pipeline bugs before they manifest as runtime GPU synchronization issues.</span><span class="tgt" lang="zh-CN">拓扑排序（topological sort）算法保证通道按依赖顺序执行，同时检测出无法实现的循环依赖——那意味着渲染管线的设计存在逻辑错误。这种编译期验证能在许多常见的渲染管线 bug 演变成运行时的 GPU 同步问题之前就把它们抓出来。</span></p>
+<h3 class="bi" data-id="b059" id="_rendergraph_automatic_synchronization_and_resource_allocation"><span class="src" lang="en">Rendergraph: Automatic Synchronization and Resource Allocation</span><span class="tgt" lang="zh-CN">渲染图：自动同步与资源分配</span></h3>
+<p class="bi" data-id="b060"><span class="src" lang="en">Next create the GPU synchronization objects needed for correct execution ordering and allocate the actual Vulkan resources for all registered resources.</span><span class="tgt" lang="zh-CN">接下来，创建保证正确执行顺序所需的 GPU 同步对象，并为所有已注册的资源分配实际的 Vulkan 资源。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">        // Automatic Synchronization Object Creation
+        // Generate semaphores for all dependencies identified during analysis
+        for (size_t i = 0; i &lt; passes.size(); ++i) {
+            for (auto dep : dependencies[i]) {
+                // Create a GPU semaphore for this dependency relationship
+                // The dependent pass will wait on this semaphore before executing
+                semaphores.emplace_back(device.createSemaphore({}));
+                semaphoreSignalWaitPairs.emplace_back(dep, i);    // (producer, consumer) pair
+            }
+        }
+
+        // Physical Resource Allocation and Creation
+        // Transform resource descriptions into actual GPU objects
+        for (auto&amp; [name, resource] : resources) {
+            // Configure image creation parameters based on resource description
+            vk::ImageCreateInfo imageInfo;
+            imageInfo.setImageType(vk::ImageType::e2D)                    // 2D texture/render target
+                     .setFormat(resource.format)                          // Pixel format from description
+                     .setExtent({resource.extent.width, resource.extent.height, 1})  // Dimensions
+                     .setMipLevels(1)                                      // Single mip level for simplicity
+                     .setArrayLayers(1)                                    // Single layer (not array texture)
+                     .setSamples(vk::SampleCountFlagBits::e1)              // No multisampling
+                     .setTiling(vk::ImageTiling::eOptimal)                 // GPU-optimal memory layout
+                     .setUsage(resource.usage)                             // Usage flags from registration
+                     .setSharingMode(vk::SharingMode::eExclusive)          // Single queue family access
+                     .setInitialLayout(vk::ImageLayout::eUndefined);       // Initial layout (will be transitioned)
+
+            resource.image = device.createImage(imageInfo);               // Create the GPU image object
+
+            // Allocate backing memory for the image
+            vk::MemoryRequirements memRequirements = resource.image.getMemoryRequirements();
+
+            vk::MemoryAllocateInfo allocInfo;
+            allocInfo.setAllocationSize(memRequirements.size)             // Required memory size
+                     .setMemoryTypeIndex(FindMemoryType(memRequirements.memoryTypeBits,
+                                                       vk::MemoryPropertyFlagBits::eDeviceLocal));  // GPU-local memory
+
+            resource.memory = device.allocateMemory(allocInfo);           // Allocate GPU memory
+            resource.image.bindMemory(*resource.memory, 0);               // Bind memory to image
+
+            // Create image view for shader access
+            vk::ImageViewCreateInfo viewInfo;
+            viewInfo.setImage(*resource.image)                            // Reference the created image
+                    .setViewType(vk::ImageViewType::e2D)                   // 2D view type
+                    .setFormat(resource.format)                            // Match image format
+                    .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});  // Full image access
+
+            resource.view = device.createImageView(viewInfo);             // Create shader-accessible view
+        }
+    }
+
+    // Resource access interface for retrieving compiled resources
+    Resource* GetResource(const std::string&amp; name) {
+        auto it = resources.find(name);
+        return (it != resources.end()) ? &amp;it-&gt;second : nullptr;
+    }</code></pre></div>
+<h3 class="bi" data-id="b062" id="_rendergraph_execution_engine_and_command_recording"><span class="src" lang="en">Rendergraph: Execution Engine and Command Recording</span><span class="tgt" lang="zh-CN">渲染图：执行引擎与命令录制</span></h3>
+<p class="bi" data-id="b063"><span class="src" lang="en">Finally, implement the execution engine that coordinates pass execution with proper synchronization and resource transitions.</span><span class="tgt" lang="zh-CN">最后，实现执行引擎，用恰当的同步和资源转换来协调各通道的执行。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Rendergraph execution engine - coordinates pass execution with automatic synchronization
+    // This method transforms the compiled rendergraph into actual GPU work
+    void Execute(vk::raii::CommandBuffer&amp; commandBuffer, vk::Queue queue) {
+        // Execution state management for dynamic synchronization
+        std::vector&lt;vk::CommandBuffer&gt; cmdBuffers;           // Command buffer storage
+        std::vector&lt;vk::Semaphore&gt; waitSemaphores;           // Synchronization dependencies for current pass
+        std::vector&lt;vk::PipelineStageFlags&gt; waitStages;      // Pipeline stages to wait on
+        std::vector&lt;vk::Semaphore&gt; signalSemaphores;         // Semaphores to signal after current pass
+
+        // Ordered Pass Execution with Automatic Dependency Management
+        // Execute each pass in the computed dependency-safe order
+        for (auto passIdx : executionOrder) {
+            const auto&amp; pass = passes[passIdx];
+
+            // Synchronization Setup - Collect Dependencies for Current Pass
+            // Determine what this pass must wait for before executing
+            waitSemaphores.clear();
+            waitStages.clear();
+
+            for (size_t i = 0; i &lt; semaphoreSignalWaitPairs.size(); ++i) {
+                if (semaphoreSignalWaitPairs[i].second == passIdx) {
+                    // This pass depends on the completion of another pass
+                    waitSemaphores.push_back(*semaphores[i]);                           // Wait for dependency completion
+                    waitStages.push_back(vk::PipelineStageFlagBits::eColorAttachmentOutput);  // Wait at output stage
+                }
+            }
+
+            // Collect semaphores that this pass will signal for dependent passes
+            signalSemaphores.clear();
+            for (size_t i = 0; i &lt; semaphoreSignalWaitPairs.size(); ++i) {
+                if (semaphoreSignalWaitPairs[i].first == passIdx) {
+                    // Other passes depend on this pass&#x27;s completion
+                    signalSemaphores.push_back(*semaphores[i]);                         // Signal completion for dependents
+                }
+            }
+
+            // Command Buffer Preparation and Resource Layout Transitions
+            // Set up command recording and transition resources to appropriate layouts
+            commandBuffer.begin({});                                                   // Begin command recording
+
+            // Transition input resources to shader-readable layouts
+            for (const auto&amp; input : pass.inputs) {
+                auto&amp; resource = resources[input];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(resource.initialLayout)                           // Current resource layout
+                       .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)          // Target layout for reading
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                // No queue family transfer
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)                                      // Target image
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})  // Full image range
+                       .setSrcAccessMask(vk::AccessFlagBits::eMemoryWrite)             // Previous write access
+                       .setDstAccessMask(vk::AccessFlagBits::eShaderRead);             // Required read access
+
+                // Insert pipeline barrier for safe layout transition
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eAllCommands,                           // Wait for all previous work
+                    vk::PipelineStageFlagBits::eFragmentShader,                        // Enable fragment shader access
+                    vk::DependencyFlagBits::eByRegion,                                 // Region-local dependency
+                    0, nullptr, 0, nullptr, 1, &amp;barrier                               // Image barrier only
+                );
+            }
+
+            // Transition output resources to render target layouts
+            for (const auto&amp; output : pass.outputs) {
+                auto&amp; resource = resources[output];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(resource.initialLayout)                           // Current layout state
+                       .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)         // Optimal for color output
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})
+                       .setSrcAccessMask(vk::AccessFlagBits::eMemoryRead)              // Previous read access
+                       .setDstAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);   // Required write access
+
+                // Insert barrier for safe transition to writable state
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eAllCommands,
+                    vk::PipelineStageFlagBits::eColorAttachmentOutput,                 // Enable color attachment writes
+                    vk::DependencyFlagBits::eByRegion,
+                    0, nullptr, 0, nullptr, 1, &amp;barrier
+                );
+            }
+
+            // Pass Execution - Execute the Actual Rendering Logic
+            // Call the user-provided rendering function with prepared command buffer
+            pass.executeFunc(commandBuffer);                                           // Execute pass-specific rendering
+
+            // Final Layout Transitions - Prepare Resources for Subsequent Use
+            // Transition output resources to their final required layouts
+            for (const auto&amp; output : pass.outputs) {
+                auto&amp; resource = resources[output];
+
+                vk::ImageMemoryBarrier barrier;
+                barrier.setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)         // Current writable layout
+                       .setNewLayout(resource.finalLayout)                             // Required final layout
+                       .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                       .setImage(*resource.image)
+                       .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1})
+                       .setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite)    // Previous write operations
+                       .setDstAccessMask(vk::AccessFlagBits::eMemoryRead);             // Enable subsequent reads
+
+                // Insert final barrier for layout transition
+                commandBuffer.pipelineBarrier(
+                    vk::PipelineStageFlagBits::eColorAttachmentOutput,                 // After color writes complete
+                    vk::PipelineStageFlagBits::eAllCommands,                           // Before any subsequent work
+                    vk::DependencyFlagBits::eByRegion,
+                    0, nullptr, 0, nullptr, 1, &amp;barrier
+                );
+            }
+
+            // Command Submission with Synchronization
+            // Submit command buffer with appropriate dependency and signaling semaphores
+            commandBuffer.end();                                                       // Finalize command recording
+
+            vk::SubmitInfo submitInfo;
+            submitInfo.setWaitSemaphoreCount(static_cast&lt;uint32_t&gt;(waitSemaphores.size()))      // Dependencies to wait for
+                      .setPWaitSemaphores(waitSemaphores.data())                                 // Dependency semaphores
+                      .setPWaitDstStageMask(waitStages.data())                                   // Pipeline stages to wait at
+                      .setCommandBufferCount(1)                                                  // Single command buffer
+                      .setPCommandBuffers(&amp;*commandBuffer)                                      // Command buffer to execute
+                      .setSignalSemaphoreCount(static_cast&lt;uint32_t&gt;(signalSemaphores.size()))  // Semaphores to signal
+                      .setPSignalSemaphores(signalSemaphores.data());                           // Signal semaphores
+
+            queue.submit(1, &amp;submitInfo, nullptr);                                              // Submit to GPU queue
+        }
+    }</code></pre></div>
+<p class="bi" data-id="b065"><span class="src" lang="en">The execution engine represents the culmination of the rendergraph system, where all the analysis and preparation work pays off in coordinated GPU execution. The automatic synchronization ensures that passes execute in the correct order without manual barrier management, while the automatic layout transitions handle the complex state management that Vulkan requires for optimal performance.</span><span class="tgt" lang="zh-CN">执行引擎是渲染图系统的集大成之处：此前的全部分析和准备工作在这里兑现成协调一致的 GPU 执行。自动同步保证各通道按正确的顺序执行，无需手动管理屏障；自动布局转换则替你处理 Vulkan 为达到最优性能所要求的复杂状态管理。</span></p>
+<p class="bi" data-id="b066"><span class="src" lang="en">This execution model demonstrates the power of the rendergraph abstraction: complex multi-pass rendering with dozens of resources and dependencies gets reduced to a simple <code>Execute()</code> call, with all the synchronization and resource management handled automatically based on the declarative pass and resource descriptions.</span><span class="tgt" lang="zh-CN">这个执行模型展示了渲染图抽象的力量：拥有数十个资源和依赖的复杂多通道渲染，最终归结为一次简单的 <code>Execute()</code> 调用，全部同步和资源管理都依据声明式的通道和资源描述自动完成。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">private:
+    uint32_t FindMemoryType(uint32_t typeFilter, vk::MemoryPropertyFlags properties) {
+        // Implementation to find suitable memory type
+        // ...
+        return 0; // Placeholder
+    }
+};</code></pre></div>
+<h4 class="bi" data-id="b068" id="_vulkan_synchronization"><span class="src" lang="en">Vulkan Synchronization</span><span class="tgt" lang="zh-CN">Vulkan 的同步</span></h4>
+<p class="bi" data-id="b069"><span class="src" lang="en">Synchronization in Vulkan is one of the most complicated topics. Vulkan provides several synchronization primitives to ensure correct execution order and memory visibility:</span><span class="tgt" lang="zh-CN">Vulkan 中的同步是最复杂的主题之一。Vulkan 提供了几种同步原语，用来保证正确的执行顺序和内存可见性（memory visibility）：</span></p>
+<ol>
+<li class="bi" data-id="b070"><span class="src" lang="en"><strong>Semaphores</strong>: Used for synchronization between queue operations (GPU-GPU synchronization).</span><span class="tgt" lang="zh-CN"><strong>信号量（semaphore）</strong>：用于队列操作之间的同步（GPU-GPU 同步）。</span>
+</li>
+<li class="bi" data-id="b071"><span class="src" lang="en"><strong>Fences</strong>: Used for synchronization between CPU and GPU.</span><span class="tgt" lang="zh-CN"><strong>栅栏（fence）</strong>：用于 CPU 与 GPU 之间的同步。</span>
+</li>
+<li class="bi" data-id="b072"><span class="src" lang="en"><strong>Events</strong>: Used for fine-grained synchronization within a command buffer.</span><span class="tgt" lang="zh-CN"><strong>事件（event）</strong>：用于命令缓冲区内部的细粒度同步。</span>
+</li>
+<li class="bi" data-id="b073"><span class="src" lang="en"><strong>Barriers</strong>: Used to synchronize access to resources and perform layout transitions.</span><span class="tgt" lang="zh-CN"><strong>屏障（barrier）</strong>：用于同步对资源的访问，并执行布局转换（layout transition）。</span>
+</li>
+</ol>
+<p class="bi" data-id="b074"><span class="src" lang="en">Proper synchronization is crucial in Vulkan because:</span><span class="tgt" lang="zh-CN">正确的同步在 Vulkan 中至关重要，原因如下：</span></p>
+<ol>
+<li class="bi" data-id="b075"><span class="src" lang="en"><strong>No Implicit Synchronization</strong>: Unlike OpenGL, Vulkan doesn’t provide implicit synchronization between operations.</span><span class="tgt" lang="zh-CN"><strong>没有隐式同步（implicit synchronization）</strong>：与 OpenGL 不同，Vulkan 不会在操作之间提供隐式同步。</span>
+</li>
+<li class="bi" data-id="b076"><span class="src" lang="en"><strong>Parallel Execution</strong>: Modern GPUs execute commands in parallel, which can lead to race conditions without proper synchronization.</span><span class="tgt" lang="zh-CN"><strong>并行执行</strong>：现代 GPU 并行地执行命令，没有正确的同步就可能导致竞态条件。</span>
+</li>
+<li class="bi" data-id="b077"><span class="src" lang="en"><strong>Memory Visibility</strong>: Changes made by one operation may not be visible to another without proper barriers.</span><span class="tgt" lang="zh-CN"><strong>内存可见性</strong>：没有恰当的屏障，一个操作做出的修改可能对另一个操作不可见。</span>
+</li>
+</ol>
+<p class="bi" data-id="b078"><span class="src" lang="en">The vulkan tutorial includes a more detailed discussion of synchronization, the proper uses of the primitives described above.</span><span class="tgt" lang="zh-CN">Vulkan 教程对同步以及上述各原语的正确用法有更详细的讨论。</span></p>
+<ul>
+<li class="bi" data-id="b079"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html" target="_blank" rel="noopener">Synchronization</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/02_Rendering_and_presentation.html" target="_blank" rel="noopener">同步</a></span>
+</li>
+<li class="bi" data-id="b080"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html" target="_blank" rel="noopener">Frames In Flight</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/03_Frames_in_flight.html" target="_blank" rel="noopener">在途帧</a></span>
+</li>
+<li class="bi" data-id="b081"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html" target="_blank" rel="noopener">Compute Shader</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html" target="_blank" rel="noopener">计算着色器</a></span>
+</li>
+<li class="bi" data-id="b082"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/17_Multithreading.html" target="_blank" rel="noopener">Multithreading</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/17_Multithreading.html" target="_blank" rel="noopener">多线程</a></span>
+</li>
+</ul>
+<h5 class="bi" data-id="b083" id="_pipeline_barriers"><span class="src" lang="en">Pipeline Barriers</span><span class="tgt" lang="zh-CN">管线屏障</span></h5>
+<p class="bi" data-id="b084"><span class="src" lang="en">Pipeline barriers are one of the most important synchronization primitives in Vulkan. They ensure that operations before the barrier are complete before operations after the barrier begin, and they can also perform layout transitions for images. Let’s examine how to implement proper image layout transitions through a comprehensive breakdown of the process.</span><span class="tgt" lang="zh-CN">管线屏障（pipeline barrier）是 Vulkan 中最重要的同步原语之一。它们保证屏障之前的操作在屏障之后的操作开始前已经完成，而且还能对图像执行布局转换。下面我们把整个过程完整拆解一遍，看看如何正确地实现图像布局转换。</span></p>
+<h3 class="bi" data-id="b085" id="_image_layout_transition_barrier_configuration_and_resource_specification"><span class="src" lang="en">Image Layout Transition: Barrier Configuration and Resource Specification</span><span class="tgt" lang="zh-CN">图像布局转换：屏障配置与资源指定</span></h3>
+<p class="bi" data-id="b086"><span class="src" lang="en">First, we establish the basic barrier structure and identify which image resource needs to transition between layouts.</span><span class="tgt" lang="zh-CN">首先，我们建立基本的屏障结构，并确定哪个图像资源需要在布局之间转换。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Comprehensive image layout transition implementation
+// This function demonstrates proper synchronization and layout management in Vulkan
+void TransitionImageLayout(vk::raii::CommandBuffer&amp; commandBuffer,
+                          vk::Image image,
+                          vk::Format format,
+                          vk::ImageLayout oldLayout,
+                          vk::ImageLayout newLayout) {
+
+    // Configure the basic image memory barrier structure
+    // This barrier will coordinate memory access and layout transitions
+    vk::ImageMemoryBarrier barrier;
+    barrier.setOldLayout(oldLayout)                                        // Current image layout state
+           .setNewLayout(newLayout)                                        // Target layout after transition
+           .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                // No queue family ownership transfer
+           .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)                // Same queue family throughout
+           .setImage(image)                                                // Target image for the transition
+           .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}); // Full color image range</code></pre></div>
+<p class="bi" data-id="b088"><span class="src" lang="en">The image memory barrier serves as the fundamental mechanism for coordinating both memory access patterns and image layout transitions in Vulkan. Unlike OpenGL where these operations happen automatically, Vulkan requires explicit specification of when and how image layouts change. The queue family settings using VK_QUEUE_FAMILY_IGNORED indicate that we’re not transferring ownership between different queue families, which simplifies the synchronization requirements.</span><span class="tgt" lang="zh-CN">图像内存屏障（image memory barrier）是 Vulkan 中协调内存访问模式和图像布局转换的基本机制。与 OpenGL 中这些操作自动完成不同，Vulkan 要求显式指明图像布局何时以及如何变化。队列族设置使用 VK_QUEUE_FAMILY_IGNORED，表示我们不在不同队列族之间转移所有权，这就简化了同步需求。</span></p>
+<p class="bi" data-id="b089"><span class="src" lang="en">The subresource range specification defines exactly which portions of the image are affected by this barrier. In this case, we’re transitioning the entire color aspect of the image across all mip levels and array layers, which is the most common scenario for basic texture operations.</span><span class="tgt" lang="zh-CN">子资源范围（subresource range）的指定明确了屏障会影响到图像的哪些部分。这里我们对图像的整个颜色方面（color aspect）做转换，覆盖所有 mip 级别和数组层，这是基础纹理操作最常见的情形。</span></p>
+<h3 class="bi" data-id="b090" id="_image_layout_transition_pipeline_stage_and_access_mask_determination"><span class="src" lang="en">Image Layout Transition: Pipeline Stage and Access Mask Determination</span><span class="tgt" lang="zh-CN">图像布局转换：管线阶段与访问掩码的确定</span></h3>
+<p class="bi" data-id="b091"><span class="src" lang="en">Next, we analyze the specific layout transition being performed and determine the appropriate pipeline stages and memory access patterns for optimal synchronization.</span><span class="tgt" lang="zh-CN">接下来，我们分析当前执行的具体布局转换，并确定合适的管线阶段和内存访问模式，以实现最优同步。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Initialize pipeline stage tracking for synchronization timing
+    // These stages define when operations must complete and when new operations can begin
+    vk::PipelineStageFlags sourceStage;      // When previous operations must finish
+    vk::PipelineStageFlags destinationStage; // When subsequent operations can start
+
+    // Configure synchronization for undefined-to-transfer layout transitions
+    // This pattern is common when preparing images for data uploads
+    if (oldLayout == vk::ImageLayout::eUndefined &amp;&amp;
+        newLayout == vk::ImageLayout::eTransferDstOptimal) {
+
+        // Configure memory access permissions for upload preparation
+        barrier.setSrcAccessMask(vk::AccessFlagBits::eNone)                // No previous access to synchronize
+               .setDstAccessMask(vk::AccessFlagBits::eTransferWrite);      // Enable transfer write operations
+
+        // Set pipeline stage synchronization points for upload workflow
+        sourceStage = vk::PipelineStageFlagBits::eTopOfPipe;               // No previous work to wait for
+        destinationStage = vk::PipelineStageFlagBits::eTransfer;           // Transfer operations can proceed
+
+    // Configure synchronization for transfer-to-shader layout transitions
+    // This pattern prepares uploaded images for shader sampling
+    } else if (oldLayout == vk::ImageLayout::eTransferDstOptimal &amp;&amp;
+               newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
+
+        // Configure memory access transition from writing to reading
+        barrier.setSrcAccessMask(vk::AccessFlagBits::eTransferWrite)       // Previous transfer writes must complete
+               .setDstAccessMask(vk::AccessFlagBits::eShaderRead);         // Enable shader read access
+
+        // Set pipeline stage synchronization for shader usage workflow
+        sourceStage = vk::PipelineStageFlagBits::eTransfer;                // Transfer operations must complete
+        destinationStage = vk::PipelineStageFlagBits::eFragmentShader;     // Fragment shaders can access
+
+    } else {
+        // Handle unsupported transition combinations
+        // Production code would include additional common transition patterns
+        throw std::invalid_argument(&quot;Unsupported layout transition!&quot;);
+    }</code></pre></div>
+<p class="bi" data-id="b093"><span class="src" lang="en">The pipeline stage and access mask configuration represents the heart of Vulkan’s explicit synchronization model. By specifying exactly which operations must complete before the barrier (source stage) and which operations can begin after the barrier (destination stage), we create precise control over GPU execution timing without unnecessary stalls.</span><span class="tgt" lang="zh-CN">管线阶段和访问掩码的配置是 Vulkan 显式同步模型的核心。通过精确指定哪些操作必须在屏障之前完成（源阶段，source stage）、哪些操作可以在屏障之后开始（目标阶段，destination stage），我们对 GPU 的执行时机获得了精确的控制，又不会造成不必要的停顿。</span></p>
+<p class="bi" data-id="b094"><span class="src" lang="en">The access mask patterns define the memory visibility requirements for each transition. The transition from &quot;no access&quot; to &quot;transfer write&quot; enables efficient image upload without waiting for non-existent previous operations. The transition from &quot;transfer write&quot; to &quot;shader read&quot; ensures that uploaded data is fully written and visible before shaders attempt to sample from the texture.</span><span class="tgt" lang="zh-CN">访问掩码的模式定义了每次转换的内存可见性要求。从“无访问”到“传输写入”的转换让图像上传无需等待根本不存在的先前操作，非常高效；从“传输写入”到“着色器读取”的转换则保证上传的数据在着色器尝试从纹理采样之前已经完整写入并可见。</span></p>
+<h3 class="bi" data-id="b095" id="_image_layout_transition_barrier_execution_and_gpu_synchronization"><span class="src" lang="en">Image Layout Transition: Barrier Execution and GPU Synchronization</span><span class="tgt" lang="zh-CN">图像布局转换：屏障执行与 GPU 同步</span></h3>
+<p class="bi" data-id="b096"><span class="src" lang="en">Finally, we submit the configured barrier to the GPU command stream, ensuring that the layout transition and synchronization occur at the correct point in the rendering pipeline.</span><span class="tgt" lang="zh-CN">最后，我们把配置好的屏障提交到 GPU 命令流，保证布局转换和同步发生在渲染管线中正确的位置上。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Execute the pipeline barrier with configured synchronization
+    // This commits the layout transition and memory synchronization to the command buffer
+    commandBuffer.pipelineBarrier(
+        sourceStage,                                                       // Wait for these operations to complete
+        destinationStage,                                                  // Before allowing these operations to begin
+        vk::DependencyFlagBits::eByRegion,                                 // Enable region-local optimizations
+        0, nullptr,                                                        // No memory barriers needed
+        0, nullptr,                                                        // No buffer barriers needed
+        1, &amp;barrier                                                        // Apply our image memory barrier
+    );
+}</code></pre></div>
+<p class="bi" data-id="b098"><span class="src" lang="en">The pipeline barrier submission represents the culmination of our synchronization planning, where the configured barrier becomes part of the GPU’s command stream. The <code>ByRegion</code> dependency flag enables GPU optimizations for cases where different regions of the image can be processed independently, potentially improving performance on tile-based renderers and other advanced GPU architectures.</span><span class="tgt" lang="zh-CN">提交管线屏障是我们同步规划的最终落点：配置好的屏障从此成为 GPU 命令流的一部分。<code>ByRegion</code> 依赖标志在图像的不同区域可以独立处理的情况下启用 GPU 优化，在基于瓦片的渲染器（tile-based renderer）和其他先进的 GPU 架构上有可能提升性能。</span></p>
+<p class="bi" data-id="b099"><span class="src" lang="en">The parameter structure clearly separates different types of barriers (memory, buffer, and image), allowing the GPU driver to apply the most efficient synchronization strategy for each resource type. In our case, we only need image barrier synchronization, so the other barrier arrays remain empty, avoiding unnecessary overhead.</span><span class="tgt" lang="zh-CN">参数结构把不同类型的屏障（内存、缓冲区、图像）清晰地分开，让 GPU 驱动程序可以为每种资源类型应用最高效的同步策略。在我们的例子里只需要图像屏障同步，所以其他屏障数组保持为空，避免了不必要的开销。</span></p>
+<h4 class="bi" data-id="b100" id="_semaphores_and_fences"><span class="src" lang="en">Semaphores and Fences</span><span class="tgt" lang="zh-CN">信号量与栅栏</span></h4>
+<p class="bi" data-id="b101"><span class="src" lang="en">Semaphores and fences are used for coarser-grained synchronization between different stages of the rendering pipeline and between CPU and GPU operations. Let’s examine how to properly coordinate frame rendering using these synchronization primitives through a comprehensive breakdown of the frame rendering process.</span><span class="tgt" lang="zh-CN">信号量和栅栏用于更粗粒度的同步：渲染管线不同阶段之间的同步，以及 CPU 与 GPU 操作之间的同步。下面我们把帧渲染的整个过程完整拆解一遍，看看如何用这些同步原语正确地协调帧渲染。</span></p>
+<h3 class="bi" data-id="b102" id="_frame_rendering_cpu_gpu_synchronization_and_frame_pacing"><span class="src" lang="en">Frame Rendering: CPU-GPU Synchronization and Frame Pacing</span><span class="tgt" lang="zh-CN">帧渲染：CPU-GPU 同步与帧节奏</span></h3>
+<p class="bi" data-id="b103"><span class="src" lang="en">First, we ensure proper coordination between CPU frame preparation and GPU execution, preventing the CPU from getting too far ahead of the GPU and managing resource contention.</span><span class="tgt" lang="zh-CN">首先，我们要保证 CPU 的帧准备与 GPU 的执行协调得当：防止 CPU 领先 GPU 太远，并管理好资源争用（resource contention）。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Comprehensive frame rendering with proper synchronization
+// This function demonstrates the complete cycle of frame rendering coordination
+void RenderFrame(vk::raii::Device&amp; device, vk::Queue graphicsQueue, vk::Queue presentQueue) {
+
+    // Synchronize with previous frame completion
+    // Prevent CPU from submitting work faster than GPU can process it
+    vk::Result result = device.waitForFences(1, &amp;*inFlightFence, VK_TRUE, UINT64_MAX);
+
+    // Reset fence for this frame&#x27;s completion tracking
+    // Prepare the fence to signal when this frame&#x27;s GPU work completes
+    device.resetFences(1, &amp;*inFlightFence);</code></pre></div>
+<p class="bi" data-id="b105"><span class="src" lang="en">The fence-based synchronization serves as the primary mechanism for CPU-GPU coordination in frame rendering. By waiting for the previous frame’s fence, we ensure that the GPU has completed processing the previous frame before beginning work on the current frame. This prevents the CPU from overwhelming the GPU with work and helps maintain stable frame pacing.</span><span class="tgt" lang="zh-CN">基于栅栏的同步是帧渲染中 CPU-GPU 协调的首要机制。通过等待上一帧的栅栏，我们保证 GPU 在开始处理当前帧之前已经完成了上一帧的处理。这可以防止 CPU 用过多的工作压垮 GPU，并有助于保持稳定的帧节奏（frame pacing）。</span></p>
+<p class="bi" data-id="b106"><span class="src" lang="en">The fence reset operation prepares the synchronization object for the current frame. Fences are binary signals that transition from unsignaled to signaled state when associated GPU work completes, so they must be explicitly reset before reuse. The timeout value UINT64_MAX effectively means &quot;wait indefinitely,&quot; which is appropriate for frame synchronization where we must ensure completion.</span><span class="tgt" lang="zh-CN">栅栏重置操作为当前帧准备好这个同步对象。栅栏是一种二值信号：当相关联的 GPU 工作完成时，它会从未触发（unsignaled）状态转换到已触发（signaled）状态，所以复用之前必须显式重置。超时值 UINT64_MAX 实际上意味着“无限期等待”，这对必须确保完成的帧同步来说是合适的选择。</span></p>
+<h3 class="bi" data-id="b107" id="_frame_rendering_swapchain_image_acquisition_and_resource_preparation"><span class="src" lang="en">Frame Rendering: Swapchain Image Acquisition and Resource Preparation</span><span class="tgt" lang="zh-CN">帧渲染：交换链图像获取与资源准备</span></h3>
+<p class="bi" data-id="b108"><span class="src" lang="en">Next, we acquire the next available swapchain image for rendering, coordinating with the presentation engine to ensure proper image availability.</span><span class="tgt" lang="zh-CN">接下来，我们获取下一幅可用的交换链图像（swapchain image）用于渲染，并与呈现引擎（presentation engine）协调，确保图像确实可用。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Acquire next available image from the swapchain
+    // This operation coordinates with the presentation engine and display system
+    uint32_t imageIndex;
+    result = device.acquireNextImageKHR(*swapchain,                        // Target swapchain for acquisition
+                                       UINT64_MAX,                         // Wait indefinitely for image availability
+                                       *imageAvailableSemaphore,          // Semaphore signaled when image is available
+                                       nullptr,                           // No fence needed for this operation
+                                       &amp;imageIndex);                      // Receives index of acquired image
+
+    // Record command buffer for this frame&#x27;s rendering
+    // Command buffer recording happens here with acquired image as render target
+    // ... (command recording implementation would go here)</code></pre></div>
+<p class="bi" data-id="b110"><span class="src" lang="en">The swapchain image acquisition represents a critical synchronization point between the rendering system and the presentation engine. The operation may block if no images are currently available (for example, if all swapchain images are being displayed or processed), making it essential for frame pacing. The semaphore signaled by this operation will be used later to ensure that rendering doesn’t begin until the acquired image is truly available for modification.</span><span class="tgt" lang="zh-CN">交换链图像的获取是渲染系统和呈现引擎之间的一个关键同步点。如果当前没有可用的图像（例如所有交换链图像都在显示或处理中），这个操作可能阻塞，因此它对帧节奏至关重要。这个操作触发的信号量稍后会用来保证：在获取到的图像真正可供修改之前，渲染不会开始。</span></p>
+<p class="bi" data-id="b111"><span class="src" lang="en">The indefinite timeout ensures that acquisition will eventually succeed even under heavy load or when dealing with variable refresh rate displays. The acquired image index determines which swapchain image becomes the render target for this frame, affecting descriptor set bindings and render pass configuration in the subsequent command recording phase.</span><span class="tgt" lang="zh-CN">无限期的超时保证了即便在高负载下，或是在可变刷新率（variable refresh rate）显示器上，获取操作最终也能成功。获取到的图像索引决定了这一帧由哪幅交换链图像充当渲染目标（render target），会影响到后续命令录制阶段的描述符集（descriptor set）绑定和渲染通道配置。</span></p>
+<h3 class="bi" data-id="b112" id="_frame_rendering_gpu_work_submission_and_inter_queue_synchronization"><span class="src" lang="en">Frame Rendering: GPU Work Submission and Inter-Queue Synchronization</span><span class="tgt" lang="zh-CN">帧渲染：GPU 工作提交与队列间同步</span></h3>
+<p class="bi" data-id="b113"><span class="src" lang="en">Next, we submit the recorded rendering commands to the GPU with proper synchronization to coordinate between image acquisition, rendering, and presentation operations.</span><span class="tgt" lang="zh-CN">接下来，我们用恰当的同步把录制好的渲染命令提交给 GPU，在图像获取、渲染和呈现操作之间做好协调。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Configure GPU work submission with comprehensive synchronization
+    // This submission coordinates image availability, rendering, and presentation readiness
+    vk::SubmitInfo submitInfo;
+    vk::PipelineStageFlags waitStages[] = {vk::PipelineStageFlagBits::eColorAttachmentOutput};
+
+    submitInfo.setWaitSemaphoreCount(1)                                    // Wait for one semaphore before execution
+              .setPWaitSemaphores(&amp;*imageAvailableSemaphore)               // Don&#x27;t start until image is available
+              .setPWaitDstStageMask(waitStages)                            // Specifically wait before color output
+              .setCommandBufferCount(1)                                    // Submit one command buffer
+              .setPCommandBuffers(&amp;*commandBuffer)                        // The recorded rendering commands
+              .setSignalSemaphoreCount(1)                                  // Signal one semaphore when complete
+              .setPSignalSemaphores(&amp;*renderFinishedSemaphore);            // Notify when rendering is finished
+
+    // Submit work to GPU with fence-based completion tracking
+    // The fence allows CPU to know when this frame&#x27;s GPU work has completed
+    graphicsQueue.submit(1, &amp;submitInfo, *inFlightFence);</code></pre></div>
+<p class="bi" data-id="b115"><span class="src" lang="en">The submission configuration demonstrates Vulkan’s explicit synchronization model for coordinating multiple GPU operations. The wait semaphore ensures that rendering commands don’t execute until the swapchain image is actually available for modification. The wait stage mask specifies exactly which part of the graphics pipeline must wait—in this case, color attachment output—allowing earlier pipeline stages to proceed if they don’t depend on the swapchain image.</span><span class="tgt" lang="zh-CN">这份提交配置展示了 Vulkan 用于协调多个 GPU 操作的显式同步模型。等待信号量（wait semaphore）保证渲染命令在交换链图像真正可供修改之前不会执行。等待阶段掩码（wait stage mask）精确指明图形管线中哪一部分必须等待——这里是颜色附件输出——这样，不依赖交换链图像的较早管线阶段就可以继续推进。</span></p>
+<p class="bi" data-id="b116"><span class="src" lang="en">The signal semaphore communicates completion of rendering work to other operations that depend on the rendered result, such as presentation. The fence provides CPU-visible completion notification, enabling the frame pacing logic we saw in earlier. This three-way synchronization (wait semaphore, signal semaphore, and fence) creates a complete coordination system for the frame rendering pipeline.</span><span class="tgt" lang="zh-CN">触发信号量（signal semaphore）把渲染工作已经完成的消息传达给依赖渲染结果的其他操作，比如呈现。栅栏则提供 CPU 可见的完成通知，支撑了我们前面看到的帧节奏逻辑。这三路同步（等待信号量、触发信号量和栅栏）构成了帧渲染管线的一套完整协调系统。</span></p>
+<h3 class="bi" data-id="b117" id="_frame_rendering_presentation_coordination_and_display_integration"><span class="src" lang="en">Frame Rendering: Presentation Coordination and Display Integration</span><span class="tgt" lang="zh-CN">帧渲染：呈现协调与显示集成</span></h3>
+<p class="bi" data-id="b118"><span class="src" lang="en">Finally, we coordinate with the presentation engine to display the rendered frame, ensuring that presentation waits for rendering completion and handles the transition from rendering to display.</span><span class="tgt" lang="zh-CN">最后，我们与呈现引擎协调，把渲染好的帧显示出来：确保呈现会等待渲染完成，并处理好从渲染到显示的过渡。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Present the rendered image to the display
+    // This operation transfers the completed frame from rendering to display system
+    vk::PresentInfoKHR presentInfo;
+    presentInfo.setWaitSemaphoreCount(1)                                   // Wait for rendering completion
+               .setPWaitSemaphores(&amp;*renderFinishedSemaphore)              // Don&#x27;t present until rendering finishes
+               .setSwapchainCount(1)                                       // Present to one swapchain
+               .setPSwapchains(&amp;*swapchain)                                // Target swapchain for presentation
+               .setPImageIndices(&amp;imageIndex);                             // Present the image we rendered to
+
+    // Submit presentation request to the presentation engine
+    result = presentQueue.presentKHR(&amp;presentInfo);
+}</code></pre></div>
+<p class="bi" data-id="b120"><span class="src" lang="en">The presentation phase completes the frame rendering cycle by coordinating the transfer from rendering to display. The wait semaphore ensures that presentation doesn’t begin until all rendering operations have completed, preventing the display of partially rendered frames. This synchronization is crucial because presentation and rendering may occur on different GPU queues with different timing characteristics.</span><span class="tgt" lang="zh-CN">呈现阶段通过协调从渲染到显示的交接，完成了帧渲染的整个循环。等待信号量保证在所有渲染操作完成之前呈现不会开始，防止显示渲染到一半的帧。这种同步至关重要，因为呈现和渲染可能发生在时序特性不同的不同 GPU 队列上。</span></p>
+<p class="bi" data-id="b121"><span class="src" lang="en">The presentation operation itself is asynchronous—it queues the presentation request and returns immediately, allowing the CPU to begin preparing the next frame. The presentation engine handles the actual coordination with the display hardware, including timing synchronization with refresh rates and managing the transition of the swapchain image from &quot;rendering&quot; to &quot;displaying&quot; to &quot;available for reuse&quot; states.</span><span class="tgt" lang="zh-CN">呈现操作本身是异步的——它把呈现请求排入队列就立即返回，让 CPU 得以开始准备下一帧。呈现引擎负责与显示硬件做实际的协调，包括与刷新率的时序同步，以及管理交换链图像从“正在渲染”到“正在显示”再到“可供复用”的状态转换。</span></p>
+<h4 class="bi" data-id="b122" id="_how_rendergraphs_help_with_synchronization"><span class="src" lang="en">How Rendergraphs Help with Synchronization</span><span class="tgt" lang="zh-CN">渲染图如何帮助同步</span></h4>
+<p class="bi" data-id="b123"><span class="src" lang="en">Rendergraphs simplify synchronization by:</span><span class="tgt" lang="zh-CN">渲染图从以下几个方面来简化同步：</span></p>
+<ol>
+<li class="bi" data-id="b124"><span class="src" lang="en"><strong>Automatic Dependency Tracking</strong>: The rendergraph knows which passes depend on which resources, so it can automatically insert the necessary synchronization primitives.</span><span class="tgt" lang="zh-CN"><strong>自动依赖追踪</strong>：渲染图知道哪个通道依赖哪些资源，因此可以自动插入必要的同步原语。</span>
+</li>
+<li class="bi" data-id="b125"><span class="src" lang="en"><strong>Optimal Barrier Placement</strong>: The rendergraph can analyze the entire rendering process and place barriers only where needed, reducing overhead.</span><span class="tgt" lang="zh-CN"><strong>最优的屏障放置</strong>：渲染图可以分析整个渲染过程，只在需要的地方放置屏障，从而减少开销。</span>
+</li>
+<li class="bi" data-id="b126"><span class="src" lang="en"><strong>Layout Transitions</strong>: The rendergraph can automatically handle image layout transitions based on how resources are used.</span><span class="tgt" lang="zh-CN"><strong>布局转换</strong>：渲染图可以根据资源的使用方式自动处理图像布局转换。</span>
+</li>
+<li class="bi" data-id="b127"><span class="src" lang="en"><strong>Resource Aliasing</strong>: The rendergraph can reuse memory for resources that aren’t used simultaneously, reducing memory usage.</span><span class="tgt" lang="zh-CN"><strong>资源别名</strong>：渲染图可以给不同时使用的资源复用同一块内存，降低内存占用。</span>
+</li>
+</ol>
+<h4 class="bi" data-id="b128" id="_dynamic_rendering_and_its_integration_with_rendergraphs"><span class="src" lang="en">Dynamic Rendering and Its Integration with Rendergraphs</span><span class="tgt" lang="zh-CN">动态渲染及其与渲染图的集成</span></h4>
+<p class="bi" data-id="b129"><span class="src" lang="en">Dynamic rendering is a modern Vulkan feature that simplifies the rendering process and works particularly well with rendergraphs. Before diving into implementation examples, let’s understand what dynamic rendering is and how it relates to our rendering pipeline architecture.</span><span class="tgt" lang="zh-CN">动态渲染是 Vulkan 的一项现代特性，它简化了渲染过程，与渲染图配合得尤其好。在深入实现示例之前，我们先来理解动态渲染是什么，以及它与我们的渲染管线架构有什么关系。</span></p>
+<h5 class="bi" data-id="b130" id="_benefits_of_dynamic_rendering"><span class="src" lang="en">Benefits of Dynamic Rendering</span><span class="tgt" lang="zh-CN">动态渲染的优点</span></h5>
+<p class="bi" data-id="b131"><span class="src" lang="en">Dynamic rendering offers several advantages over traditional render passes:</span><span class="tgt" lang="zh-CN">与传统渲染通道相比，动态渲染有几个优点：</span></p>
+<ol>
+<li class="bi" data-id="b132"><span class="src" lang="en"><strong>Simplified API</strong>: No need to create and manage VkRenderPass and VkFramebuffer objects, reducing code complexity.</span><span class="tgt" lang="zh-CN"><strong>API 更简洁</strong>：无需创建和管理 VkRenderPass 和 VkFramebuffer 对象，降低了代码复杂度。</span>
+</li>
+<li class="bi" data-id="b133"><span class="src" lang="en"><strong>More Flexible Rendering</strong>: Easier to change render targets and attachment formats at runtime.</span><span class="tgt" lang="zh-CN"><strong>渲染更灵活</strong>：在运行时更换渲染目标和附件格式更容易。</span>
+</li>
+<li class="bi" data-id="b134"><span class="src" lang="en"><strong>Improved Compatibility</strong>: Works better with modern rendering techniques that don’t fit well into the traditional render pass model.</span><span class="tgt" lang="zh-CN"><strong>兼容性更好</strong>：与那些不太适合传统渲染通道模型的现代渲染技术配合得更好。</span>
+</li>
+<li class="bi" data-id="b135"><span class="src" lang="en"><strong>Reduced State Management</strong>: Fewer objects to track and synchronize.</span><span class="tgt" lang="zh-CN"><strong>状态管理更少</strong>：需要追踪和同步的对象更少。</span>
+</li>
+<li class="bi" data-id="b136"><span class="src" lang="en"><strong>Easier Debugging</strong>: Simpler rendering code is easier to debug and maintain.</span><span class="tgt" lang="zh-CN"><strong>调试更容易</strong>：更简单的渲染代码更容易调试和维护。</span>
+</li>
+</ol>
+<p class="bi" data-id="b137"><span class="src" lang="en">With dynamic rendering, we specify all rendering states (render targets, load/store operations, etc.) directly within the vkCmdBeginRendering call, rather than setting it up ahead of time in a VkRenderPass object. This allows for more dynamic rendering workflows and simplifies the implementation of techniques like deferred rendering.</span><span class="tgt" lang="zh-CN">使用动态渲染时，我们直接在 vkCmdBeginRendering 调用中指定所有渲染状态（渲染目标、加载/存储操作等），而不是提前在 VkRenderPass 对象中设置好。这使渲染工作流更加动态，也简化了延迟渲染这类技术的实现。</span></p>
+<h5 class="bi" data-id="b138" id="_dynamic_rendering_in_rendergraphs"><span class="src" lang="en">Dynamic Rendering in Rendergraphs</span><span class="tgt" lang="zh-CN">渲染图中的动态渲染</span></h5>
+<p class="bi" data-id="b139"><span class="src" lang="en">When combined with rendergraphs, dynamic rendering becomes even more powerful. The rendergraph handles the resource dependencies and synchronization, while dynamic rendering simplifies the actual rendering process. This combination provides both flexibility and performance.</span><span class="tgt" lang="zh-CN">与渲染图结合之后，动态渲染变得更加强大：渲染图负责处理资源依赖和同步，动态渲染则简化实际的渲染过程。这一组合同时带来了灵活性和性能。</span></p>
+<h5 class="bi" data-id="b140" id="_example_implementing_a_deferred_renderer_with_a_rendergraph_and_dynamic_rendering"><span class="src" lang="en">Example: Implementing a Deferred Renderer with a Rendergraph and Dynamic Rendering</span><span class="tgt" lang="zh-CN">示例：用渲染图和动态渲染实现延迟渲染器</span></h5>
+<p class="bi" data-id="b141"><span class="src" lang="en">Deferred rendering represents a sophisticated rendering technique that separates geometry processing from lighting calculations, enabling efficient handling of complex lighting scenarios. Let’s examine how to implement this technique using rendergraphs and dynamic rendering through a comprehensive breakdown of the setup process.</span><span class="tgt" lang="zh-CN">延迟渲染（deferred rendering）是一种精巧的渲染技术，它把几何处理和光照计算分开，从而能高效地应对复杂的光照场景。下面我们把设置过程完整拆解一遍，看看如何用渲染图和动态渲染来实现这项技术。</span></p>
+<h3 class="bi" data-id="b142" id="_deferred_renderer_setup_g_buffer_resource_configuration"><span class="src" lang="en">Deferred Renderer Setup: G-Buffer Resource Configuration</span><span class="tgt" lang="zh-CN">延迟渲染器设置：G-Buffer 资源配置</span></h3>
+<p class="bi" data-id="b143"><span class="src" lang="en">First, we establish the G-Buffer (Geometry Buffer) resources that will store intermediate geometry information for the deferred lighting pass.</span><span class="tgt" lang="zh-CN">首先，我们建立 G-Buffer（Geometry Buffer，几何缓冲区）资源，用来存储延迟光照通道（deferred lighting pass）所需的中间几何信息。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Comprehensive deferred renderer setup demonstrating rendergraph resource management
+// This implementation shows how to efficiently organize multi-pass rendering workflows
+void SetupDeferredRenderer(Rendergraph&amp; graph, uint32_t width, uint32_t height) {
+
+    // Configure position buffer for world-space vertex positions
+    // High precision format preserves positional accuracy for lighting calculations
+    graph.AddResource(&quot;GBuffer_Position&quot;, vk::Format::eR16G16B16A16Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    // Configure normal buffer for surface orientation data
+    // High precision normals enable accurate lighting and reflection calculations
+    graph.AddResource(&quot;GBuffer_Normal&quot;, vk::Format::eR16G16B16A16Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    // Configure albedo buffer for surface color information
+    // Standard 8-bit precision sufficient for color data with gamma encoding
+    graph.AddResource(&quot;GBuffer_Albedo&quot;, vk::Format::eR8G8B8A8Unorm, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    // Configure depth buffer for occlusion and depth testing
+    // High precision depth enables accurate depth reconstruction in lighting pass
+    graph.AddResource(&quot;Depth&quot;, vk::Format::eD32Sfloat, {width, height},
+                     vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eInputAttachment,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthStencilAttachmentOptimal);
+
+    // Configure final color buffer for the completed lighting result
+    // Standard color format with transfer capability for presentation or post-processing
+    graph.AddResource(&quot;FinalColor&quot;, vk::Format::eR8G8B8A8Unorm, {width, height},
+                     vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc,
+                     vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferSrcOptimal);</code></pre></div>
+<p class="bi" data-id="b145"><span class="src" lang="en">The G-Buffer resource configuration represents the foundation of deferred rendering, where each buffer stores specific geometric information that will be consumed during lighting calculations. The format choices reflect a balance between precision requirements and memory efficiency: positions and normals use 16-bit floating point for accurate lighting calculations, while albedo uses 8-bit integers for color data where gamma correction naturally reduces precision requirements.</span><span class="tgt" lang="zh-CN">这份 G-Buffer 资源配置是延迟渲染的基础：每个缓冲区存储一种特定的几何信息，供光照计算时使用。格式的选择体现了精度需求和内存效率之间的权衡：位置和法线使用 16 位浮点数，以满足光照计算的精度要求；反照率（albedo）则对颜色数据使用 8 位整数，因为伽马校正天然降低了这里对精度的要求。</span></p>
+<p class="bi" data-id="b146"><span class="src" lang="en">The usage flag combinations enable each resource to serve dual roles: first as render targets during the geometry pass, then as input textures during the lighting pass. This dual usage pattern is characteristic of deferred rendering workflows, where the same data moves through multiple pipeline stages with different access patterns.</span><span class="tgt" lang="zh-CN">这些使用标志（usage flag）的组合让每个资源可以身兼两职：先在几何通道（geometry pass）中充当渲染目标，再在光照通道中充当输入纹理。这种双重用法正是延迟渲染工作流的典型特征：同一份数据流经多个管线阶段，而访问模式各不相同。</span></p>
+<h3 class="bi" data-id="b147" id="_deferred_renderer_setup_geometry_pass_configuration_and_multiple_render_target_setup"><span class="src" lang="en">Deferred Renderer Setup: Geometry Pass Configuration and Multiple Render Target Setup</span><span class="tgt" lang="zh-CN">延迟渲染器设置：几何通道配置与多渲染目标设置</span></h3>
+<p class="bi" data-id="b148"><span class="src" lang="en">Next, we configure the geometry pass that populates the G-Buffer with geometric information from the scene’s 3D models.</span><span class="tgt" lang="zh-CN">接下来，我们配置几何通道，用场景中 3D 模型的几何信息来填充 G-Buffer。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Configure geometry pass for G-Buffer population
+    // This pass renders all geometry and stores intermediate data for lighting calculations
+    graph.AddPass(&quot;GeometryPass&quot;,
+                 {},                                                        // No input dependencies - first pass in pipeline
+                 {&quot;GBuffer_Position&quot;, &quot;GBuffer_Normal&quot;, &quot;GBuffer_Albedo&quot;, &quot;Depth&quot;},  // Outputs all G-Buffer components
+                 [&amp;](vk::raii::CommandBuffer&amp; cmd) {
+
+                     // Configure multiple render target attachments for G-Buffer output
+                     // Each attachment corresponds to a different geometric property
+                     std::array&lt;vk::RenderingAttachmentInfoKHR, 3&gt; colorAttachments;
+
+                     // Configure position attachment - world space vertex positions
+                     colorAttachments[0].setImageView(/* GBuffer_Position view */)    // Target position buffer
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)  // Optimal for writes
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       // Clear to known state
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    // Preserve for lighting pass
+
+                     // Configure normal attachment - surface normals in world space
+                     colorAttachments[1].setImageView(/* GBuffer_Normal view */)      // Target normal buffer
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       // Clear to default normal
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    // Preserve for lighting
+
+                     // Configure albedo attachment - surface color and material properties
+                     colorAttachments[2].setImageView(/* GBuffer_Albedo view */)      // Target albedo buffer
+                                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                                       .setLoadOp(vk::AttachmentLoadOp::eClear)       // Clear to default color
+                                       .setStoreOp(vk::AttachmentStoreOp::eStore);    // Preserve for lighting
+
+                     // Configure depth attachment for occlusion culling
+                     vk::RenderingAttachmentInfoKHR depthAttachment;
+                     depthAttachment.setImageView(/* Depth view */)                   // Target depth buffer
+                                   .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)  // Optimal for depth ops
+                                   .setLoadOp(vk::AttachmentLoadOp::eClear)           // Clear to far plane
+                                   .setStoreOp(vk::AttachmentStoreOp::eStore)         // Preserve for lighting pass
+                                   .setClearValue({1.0f, 0});                        // Clear to maximum depth
+
+                     // Assemble complete rendering configuration
+                     vk::RenderingInfoKHR renderingInfo;
+                     renderingInfo.setRenderArea({{0, 0}, {width, height}})          // Full screen rendering
+                                  .setLayerCount(1)                                   // Single layer rendering
+                                  .setColorAttachmentCount(colorAttachments.size())  // Number of G-Buffer targets
+                                  .setPColorAttachments(colorAttachments.data())     // G-Buffer attachment array
+                                  .setPDepthAttachment(&amp;depthAttachment);            // Depth testing configuration
+
+                     // Execute geometry rendering with dynamic rendering
+                     cmd.beginRendering(renderingInfo);                              // Begin G-Buffer population
+
+                     // Bind geometry pipeline and render all scene objects
+                     // Each draw call populates position, normal, and albedo for visible fragments
+                     // ... (geometry rendering implementation would go here)
+
+                     cmd.endRendering();                                             // Complete G-Buffer population
+                 });</code></pre></div>
+<p class="bi" data-id="b150"><span class="src" lang="en">The geometry pass configuration demonstrates the power of deferred rendering’s separation of concerns, where geometric complexity is handled independently of lighting complexity. The multiple render target setup enables simultaneous output to all G-Buffer components in a single rendering pass, maximizing GPU efficiency compared to multiple separate passes.</span><span class="tgt" lang="zh-CN">几何通道的配置展示了延迟渲染关注点分离（separation of concerns）的力量：几何复杂度与光照复杂度各自独立处理。多渲染目标（multiple render target）设置让一次渲染通道就能同时输出全部 G-Buffer 组件，与拆成多个独立通道相比，把 GPU 效率发挥到最大。</span></p>
+<p class="bi" data-id="b151"><span class="src" lang="en">The dynamic rendering approach eliminates the need to pre-configure render pass objects, providing flexibility to adjust G-Buffer formats or attachment counts based on runtime requirements. This flexibility is particularly valuable for techniques like adaptive quality settings or optional G-Buffer components for different material types.</span><span class="tgt" lang="zh-CN">动态渲染的方式免去了预先配置渲染通道对象的需要，我们可以根据运行时的需求灵活调整 G-Buffer 的格式或附件数量。对于自适应画质设置，或者为不同材质类型选用可选的 G-Buffer 组件这类技术，这种灵活性尤其宝贵。</span></p>
+<h3 class="bi" data-id="b152" id="_deferred_renderer_setup_lighting_pass_configuration_and_screen_space_processing"><span class="src" lang="en">Deferred Renderer Setup: Lighting Pass Configuration and Screen-Space Processing</span><span class="tgt" lang="zh-CN">延迟渲染器设置：光照通道配置与屏幕空间处理</span></h3>
+<p class="bi" data-id="b153"><span class="src" lang="en">Now we should set up the lighting pass that reads from the G-Buffer and performs all lighting calculations in screen space, producing the final rendered image.</span><span class="tgt" lang="zh-CN">现在我们来设置光照通道：它从 G-Buffer 中读取数据，在屏幕空间（screen space）中完成所有光照计算，生成最终渲染出的图像。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Configure lighting pass for screen-space illumination calculations
+    // This pass reads G-Buffer data and computes final lighting for each pixel
+    graph.AddPass(&quot;LightingPass&quot;,
+                 {&quot;GBuffer_Position&quot;, &quot;GBuffer_Normal&quot;, &quot;GBuffer_Albedo&quot;, &quot;Depth&quot;},  // Read all G-Buffer components
+                 {&quot;FinalColor&quot;},                                            // Output final lit result
+                 [&amp;](vk::raii::CommandBuffer&amp; cmd) {
+
+                     // Configure single color output for final lighting result
+                     vk::RenderingAttachmentInfoKHR colorAttachment;
+                     colorAttachment.setImageView(/* FinalColor view */)             // Target final color buffer
+                                   .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)  // Optimal for color writes
+                                   .setLoadOp(vk::AttachmentLoadOp::eClear)          // Clear to background color
+                                   .setStoreOp(vk::AttachmentStoreOp::eStore)        // Preserve final result
+                                   .setClearValue({0.0f, 0.0f, 0.0f, 1.0f});        // Clear to black background
+
+                     // Configure lighting pass rendering without depth testing
+                     // Depth testing unnecessary since we&#x27;re processing each pixel exactly once
+                     vk::RenderingInfoKHR renderingInfo;
+                     renderingInfo.setRenderArea({{0, 0}, {width, height}})          // Full screen processing
+                                  .setLayerCount(1)                                   // Single layer output
+                                  .setColorAttachmentCount(1)                        // Single color output
+                                  .setPColorAttachments(&amp;colorAttachment);           // Final color attachment
+
+                     // Execute screen-space lighting calculations
+                     cmd.beginRendering(renderingInfo);                              // Begin lighting pass
+
+                     // Bind lighting pipeline and draw full-screen quad
+                     // Fragment shader reads G-Buffer textures and computes lighting for each pixel
+                     // All scene lights are processed in a single screen-space pass
+                     // ... (lighting calculation implementation would go here)
+
+                     cmd.endRendering();                                             // Complete lighting calculations
+                 });
+
+    // Compile the complete rendergraph for execution
+    // This analyzes dependencies and generates optimal execution plan
+    graph.Compile();
+}</code></pre></div>
+<p class="bi" data-id="b155"><span class="src" lang="en">The lighting pass represents the core advantage of deferred rendering: decoupling lighting complexity from geometric complexity. By processing lighting in screen space, the cost becomes proportional to screen resolution rather than scene complexity, enabling efficient handling of scenes with many lights or complex lighting models.</span><span class="tgt" lang="zh-CN">光照通道体现了延迟渲染的核心优势：把光照复杂度与几何复杂度解耦。在屏幕空间中处理光照，开销就与屏幕分辨率成正比，而不是与场景复杂度成正比，从而能够高效应对光源众多或光照模型复杂的场景。</span></p>
+<p class="bi" data-id="b156"><span class="src" lang="en">The single render target configuration reflects the unified nature of the lighting pass, where all lighting contributions are accumulated into the final color buffer. This approach enables advanced lighting techniques like physically-based rendering or global illumination algorithms that would be prohibitively expensive in forward rendering scenarios with complex geometry.</span><span class="tgt" lang="zh-CN">单一渲染目标的配置体现了光照通道的统一性：所有光照贡献都累积进最终的颜色缓冲区。这种方式能够支撑基于物理的渲染（physically based rendering）或全局光照（global illumination）算法这样的高级光照技术——这些技术在几何体复杂的前向渲染（forward rendering）场景中开销会高得难以承受。</span></p>
+<h4 class="bi" data-id="b157" id="_best_practices_for_rendergraphs_and_synchronization"><span class="src" lang="en">Best Practices for Rendergraphs and Synchronization</span><span class="tgt" lang="zh-CN">渲染图与同步的最佳实践</span></h4>
+<ol>
+<li class="bi" data-id="b158"><span class="src" lang="en"><strong>Minimize Synchronization</strong>: Use the rendergraph to minimize the number of synchronization points.</span><span class="tgt" lang="zh-CN"><strong>尽量减少同步</strong>：用渲染图把同步点的数量降到最少。</span>
+</li>
+<li class="bi" data-id="b159"><span class="src" lang="en"><strong>Batch Similar Operations</strong>: Group similar operations together to reduce state changes.</span><span class="tgt" lang="zh-CN"><strong>批量处理相似操作</strong>：把相似的操作归为一组，减少状态切换。</span>
+</li>
+<li class="bi" data-id="b160"><span class="src" lang="en"><strong>Use Appropriate Access Flags</strong>: Be specific about which access types you need to synchronize.</span><span class="tgt" lang="zh-CN"><strong>使用恰当的访问标志</strong>：明确指出你需要同步哪些访问类型。</span>
+</li>
+<li class="bi" data-id="b161"><span class="src" lang="en"><strong>Avoid Redundant Barriers</strong>: Let the rendergraph eliminate redundant barriers.</span><span class="tgt" lang="zh-CN"><strong>避免冗余屏障</strong>：让渲染图帮你消除多余的屏障。</span>
+</li>
+<li class="bi" data-id="b162"><span class="src" lang="en"><strong>Consider Memory Aliasing</strong>: Use the rendergraph’s memory aliasing capabilities to reduce memory usage.</span><span class="tgt" lang="zh-CN"><strong>考虑内存别名</strong>：利用渲染图的内存别名能力来减少内存占用。</span>
+</li>
+<li class="bi" data-id="b163"><span class="src" lang="en"><strong>Profile and Optimize</strong>: Use GPU profiling tools to identify synchronization bottlenecks.</span><span class="tgt" lang="zh-CN"><strong>进行性能分析并优化</strong>：用 GPU 性能分析工具找出同步瓶颈。</span>
+</li>
+<li class="bi" data-id="b164"><span class="src" lang="en"><strong>Handle Platform Differences</strong>: Different GPUs may have different synchronization requirements.</span><span class="tgt" lang="zh-CN"><strong>处理好平台差异</strong>：不同的 GPU 可能有不同的同步需求。</span>
+</li>
+</ol>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Forward declarations
+class RenderPass;
+class RenderTarget;
+
+// Render pass manager
+class RenderPassManager {
+private:
+    std::unordered_map&lt;std::string, std::unique_ptr&lt;RenderPass&gt;&gt; renderPasses;
+    std::vector&lt;RenderPass*&gt; sortedPasses;
+    bool dirty = true;
+
+public:
+    template&lt;typename T, typename... Args&gt;
+    T* AddRenderPass(const std::string&amp; name, Args&amp;&amp;... args) {
+        static_assert(std::is_base_of&lt;RenderPass, T&gt;::value, &quot;T must derive from RenderPass&quot;);
+
+        auto it = renderPasses.find(name);
+        if (it != renderPasses.end()) {
+            return dynamic_cast&lt;T*&gt;(it-&gt;second.get());
+        }
+
+        auto pass = std::make_unique&lt;T&gt;(std::forward&lt;Args&gt;(args)...);
+        T* passPtr = pass.get();
+        renderPasses[name] = std::move(pass);
+        dirty = true;
+
+        return passPtr;
+    }
+
+    RenderPass* GetRenderPass(const std::string&amp; name) {
+        auto it = renderPasses.find(name);
+        if (it != renderPasses.end()) {
+            return it-&gt;second.get();
+        }
+        return nullptr;
+    }
+
+    void RemoveRenderPass(const std::string&amp; name) {
+        auto it = renderPasses.find(name);
+        if (it != renderPasses.end()) {
+            renderPasses.erase(it);
+            dirty = true;
+        }
+    }
+
+    void Execute(vk::raii::CommandBuffer&amp; commandBuffer) {
+        if (dirty) {
+            SortPasses();
+            dirty = false;
+        }
+
+        for (auto pass : sortedPasses) {
+            pass-&gt;Execute(commandBuffer);
+        }
+    }
+
+private:
+    void SortPasses() {
+        // Topologically sort render passes based on dependencies
+        sortedPasses.clear();
+
+        // Create a copy of render passes for sorting
+        std::unordered_map&lt;std::string, RenderPass*&gt; passMap;
+        for (const auto&amp; [name, pass] : renderPasses) {
+            passMap[name] = pass.get();
+        }
+
+        // Perform topological sort
+        std::unordered_set&lt;std::string&gt; visited;
+        std::unordered_set&lt;std::string&gt; visiting;
+
+        for (const auto&amp; [name, pass] : passMap) {
+            if (visited.find(name) == visited.end()) {
+                TopologicalSort(name, passMap, visited, visiting);
+            }
+        }
+    }
+
+    void TopologicalSort(const std::string&amp; name,
+                         const std::unordered_map&lt;std::string, RenderPass*&gt;&amp; passMap,
+                         std::unordered_set&lt;std::string&gt;&amp; visited,
+                         std::unordered_set&lt;std::string&gt;&amp; visiting) {
+        visiting.insert(name);
+
+        auto pass = passMap.at(name);
+        for (const auto&amp; dep : pass-&gt;GetDependencies()) {
+            if (visited.find(dep) == visited.end()) {
+                if (visiting.find(dep) != visiting.end()) {
+                    // Circular dependency detected
+                    throw std::runtime_error(&quot;Circular dependency detected in render passes&quot;);
+                }
+                TopologicalSort(dep, passMap, visited, visiting);
+            }
+        }
+
+        visiting.erase(name);
+        visited.insert(name);
+        sortedPasses.push_back(pass);
+    }
+};
+
+// Base render pass class
+class RenderPass {
+private:
+    std::string name;
+    std::vector&lt;std::string&gt; dependencies;
+    RenderTarget* target = nullptr;
+    bool enabled = true;
+
+public:
+    explicit RenderPass(const std::string&amp; passName) : name(passName) {}
+    virtual ~RenderPass() = default;
+
+    const std::string&amp; GetName() const { return name; }
+
+    void AddDependency(const std::string&amp; dependency) {
+        dependencies.push_back(dependency);
+    }
+
+    const std::vector&lt;std::string&gt;&amp; GetDependencies() const {
+        return dependencies;
+    }
+
+    void SetRenderTarget(RenderTarget* renderTarget) {
+        target = renderTarget;
+    }
+
+    RenderTarget* GetRenderTarget() const {
+        return target;
+    }
+
+    void SetEnabled(bool isEnabled) {
+        enabled = isEnabled;
+    }
+
+    bool IsEnabled() const {
+        return enabled;
+    }
+
+    virtual void Execute(vk::raii::CommandBuffer&amp; commandBuffer) {
+        if (!enabled) return;
+
+        BeginPass(commandBuffer);
+        Render(commandBuffer);
+        EndPass(commandBuffer);
+    }
+
+protected:
+    // With dynamic rendering, BeginPass typically calls vkCmdBeginRendering
+    // instead of vkCmdBeginRenderPass
+    virtual void BeginPass(vk::raii::CommandBuffer&amp; commandBuffer) = 0;
+    virtual void Render(vk::raii::CommandBuffer&amp; commandBuffer) = 0;
+    // With dynamic rendering, EndPass typically calls vkCmdEndRendering
+    // instead of vkCmdEndRenderPass
+    virtual void EndPass(vk::raii::CommandBuffer&amp; commandBuffer) = 0;
+};
+
+// Render target class
+class RenderTarget {
+private:
+    vk::raii::Image colorImage = nullptr;
+    vk::raii::DeviceMemory colorMemory = nullptr;
+    vk::raii::ImageView colorImageView = nullptr;
+
+    vk::raii::Image depthImage = nullptr;
+    vk::raii::DeviceMemory depthMemory = nullptr;
+    vk::raii::ImageView depthImageView = nullptr;
+
+    uint32_t width;
+    uint32_t height;
+
+public:
+    RenderTarget(uint32_t w, uint32_t h) : width(w), height(h) {
+        // Create color and depth images
+        CreateColorResources();
+        CreateDepthResources();
+
+        // Note: With dynamic rendering, we don&#x27;t need to create VkRenderPass
+        // or VkFramebuffer objects. Instead, we just create the images and
+        // image views that will be used directly with vkCmdBeginRendering.
+    }
+
+    // No need for explicit destructor with RAII objects
+
+    vk::ImageView GetColorImageView() const { return *colorImageView; }
+    vk::ImageView GetDepthImageView() const { return *depthImageView; }
+
+    uint32_t GetWidth() const { return width; }
+    uint32_t GetHeight() const { return height; }
+
+private:
+    void CreateColorResources() {
+        // Implementation to create color image, memory, and view
+        // With dynamic rendering, we just need to create the image and image view
+        // that will be used with vkCmdBeginRendering
+        // ...
+    }
+
+    void CreateDepthResources() {
+        // Implementation to create depth image, memory, and view
+        // With dynamic rendering, we just need to create the image and image view
+        // that will be used with vkCmdBeginRendering
+        // ...
+    }
+
+    vk::raii::Device&amp; GetDevice() {
+        // Get device from somewhere (e.g., singleton or parameter)
+        // ...
+        static vk::raii::Device device = nullptr; // Placeholder
+        return device;
+    }
+};</code></pre></div>
+<h3 class="bi" data-id="b166" id="_implementing_specific_render_passes"><span class="src" lang="en">Implementing Specific Render Passes</span><span class="tgt" lang="zh-CN">实现具体的渲染通道</span></h3>
+<p class="bi" data-id="b167"><span class="src" lang="en">Now let’s implement some specific render passes:</span><span class="tgt" lang="zh-CN">现在来实现一些具体的渲染通道：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Geometry pass for deferred rendering
+class GeometryPass : public RenderPass {
+private:
+    CullingSystem* cullingSystem;
+
+    // G-buffer textures
+    RenderTarget* gBuffer;
+
+public:
+    GeometryPass(const std::string&amp; name, CullingSystem* culling)
+        : RenderPass(name), cullingSystem(culling) {
+        // Create G-buffer render target
+        gBuffer = new RenderTarget(1920, 1080); // Example resolution
+        SetRenderTarget(gBuffer);
+    }
+
+    ~GeometryPass() override {
+        delete gBuffer;
+    }
+
+protected:
+    void BeginPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // Begin rendering with dynamic rendering
+        vk::RenderingInfoKHR renderingInfo;
+
+        // Set up color attachment
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(gBuffer-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(std::array&lt;float, 4&gt;{0.0f, 0.0f, 0.0f, 1.0f}));
+
+        // Set up depth attachment
+        vk::RenderingAttachmentInfoKHR depthAttachment;
+        depthAttachment.setImageView(gBuffer-&gt;GetDepthImageView())
+                       .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearDepthStencilValue(1.0f, 0));
+
+        // Configure rendering info
+        renderingInfo.setRenderArea(vk::Rect2D({0, 0}, {gBuffer-&gt;GetWidth(), gBuffer-&gt;GetHeight()}))
+                     .setLayerCount(1)
+                     .setColorAttachmentCount(1)
+                     .setPColorAttachments(&amp;colorAttachment)
+                     .setPDepthAttachment(&amp;depthAttachment);
+
+        // Begin dynamic rendering
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    void Render(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // Get visible entities
+        const auto&amp; visibleEntities = cullingSystem-&gt;GetVisibleEntities();
+
+        // Render each entity to G-buffer
+        for (auto entity : visibleEntities) {
+            auto meshComponent = entity-&gt;GetComponent&lt;MeshComponent&gt;();
+            auto transformComponent = entity-&gt;GetComponent&lt;TransformComponent&gt;();
+
+            if (meshComponent &amp;&amp; transformComponent) {
+                // Bind pipeline for G-buffer rendering
+                // ...
+
+                // Set model matrix
+                // ...
+
+                // Draw mesh
+                // ...
+            }
+        }
+    }
+
+    void EndPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // End dynamic rendering
+        commandBuffer.endRendering();
+    }
+};
+
+// Lighting pass for deferred rendering
+class LightingPass : public RenderPass {
+private:
+    GeometryPass* geometryPass;
+    std::vector&lt;Light*&gt; lights;
+
+public:
+    LightingPass(const std::string&amp; name, GeometryPass* gPass)
+        : RenderPass(name), geometryPass(gPass) {
+        // Add dependency on geometry pass
+        AddDependency(gPass-&gt;GetName());
+    }
+
+    void AddLight(Light* light) {
+        lights.push_back(light);
+    }
+
+    void RemoveLight(Light* light) {
+        auto it = std::find(lights.begin(), lights.end(), light);
+        if (it != lights.end()) {
+            lights.erase(it);
+        }
+    }
+
+protected:
+    void BeginPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // Begin rendering with dynamic rendering
+        vk::RenderingInfoKHR renderingInfo;
+
+        // Set up color attachment for the lighting pass
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(GetRenderTarget()-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(std::array&lt;float, 4&gt;{0.0f, 0.0f, 0.0f, 1.0f}));
+
+        // Configure rendering info
+        renderingInfo.setRenderArea(vk::Rect2D({0, 0}, {GetRenderTarget()-&gt;GetWidth(), GetRenderTarget()-&gt;GetHeight()}))
+                     .setLayerCount(1)
+                     .setColorAttachmentCount(1)
+                     .setPColorAttachments(&amp;colorAttachment);
+
+        // Begin dynamic rendering
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    void Render(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // Bind G-buffer textures from the geometry pass
+        auto gBuffer = geometryPass-&gt;GetRenderTarget();
+
+        // Set up descriptor sets for G-buffer textures
+        // With dynamic rendering, we access the G-buffer textures directly as shader resources
+        // rather than as subpass inputs
+
+        // Render full-screen quad with lighting shader
+        // ...
+
+        // For each light
+        for (auto light : lights) {
+            // Set light properties
+            // ...
+
+            // Draw light volume
+            // ...
+        }
+    }
+
+    void EndPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // End dynamic rendering
+        commandBuffer.endRendering();
+    }
+};
+
+// Post-process effect base class
+class PostProcessEffect {
+public:
+    virtual ~PostProcessEffect() = default;
+    virtual void Apply(vk::raii::CommandBuffer&amp; commandBuffer) = 0;
+};
+
+// Post-processing pass
+class PostProcessPass : public RenderPass {
+private:
+    LightingPass* lightingPass;
+    std::vector&lt;PostProcessEffect*&gt; effects;
+
+public:
+    PostProcessPass(const std::string&amp; name, LightingPass* lPass)
+        : RenderPass(name), lightingPass(lPass) {
+        // Add dependency on lighting pass
+        AddDependency(lPass-&gt;GetName());
+    }
+
+    void AddEffect(PostProcessEffect* effect) {
+        effects.push_back(effect);
+    }
+
+    void RemoveEffect(PostProcessEffect* effect) {
+        auto it = std::find(effects.begin(), effects.end(), effect);
+        if (it != effects.end()) {
+            effects.erase(it);
+        }
+    }
+
+protected:
+    void BeginPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // Begin rendering with dynamic rendering
+        vk::RenderingInfoKHR renderingInfo;
+
+        // Set up color attachment for the post-processing pass
+        vk::RenderingAttachmentInfoKHR colorAttachment;
+        colorAttachment.setImageView(GetRenderTarget()-&gt;GetColorImageView())
+                       .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                       .setLoadOp(vk::AttachmentLoadOp::eClear)
+                       .setStoreOp(vk::AttachmentStoreOp::eStore)
+                       .setClearValue(vk::ClearColorValue(std::array&lt;float, 4&gt;{0.0f, 0.0f, 0.0f, 1.0f}));
+
+        // Configure rendering info
+        renderingInfo.setRenderArea(vk::Rect2D({0, 0}, {GetRenderTarget()-&gt;GetWidth(), GetRenderTarget()-&gt;GetHeight()}))
+                     .setLayerCount(1)
+                     .setColorAttachmentCount(1)
+                     .setPColorAttachments(&amp;colorAttachment);
+
+        // Begin dynamic rendering
+        commandBuffer.beginRendering(renderingInfo);
+    }
+
+    void Render(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // With dynamic rendering, each effect can set up its own rendering state
+        // and access input textures directly as shader resources
+
+        // Apply each post-process effect
+        for (auto effect : effects) {
+            effect-&gt;Apply(commandBuffer);
+        }
+    }
+
+    void EndPass(vk::raii::CommandBuffer&amp; commandBuffer) override {
+        // End dynamic rendering
+        commandBuffer.endRendering();
+    }
+};</code></pre></div>
+<h3 class="bi" data-id="b169" id="_command_generation_and_execution"><span class="src" lang="en">Command Generation and Execution</span><span class="tgt" lang="zh-CN">命令生成与执行</span></h3>
+<p class="bi" data-id="b170"><span class="src" lang="en">Once we have our render passes set up, we need to generate and execute commands:</span><span class="tgt" lang="zh-CN">渲染通道设置好之后，我们需要生成并执行命令：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">class Renderer {
+private:
+    vk::raii::Device device = nullptr;
+    vk::Queue graphicsQueue;
+    vk::raii::CommandPool commandPool = nullptr;
+
+    RenderPassManager renderPassManager;
+    CullingSystem cullingSystem;
+
+    // Current frame resources
+    vk::raii::CommandBuffer commandBuffer = nullptr;
+    vk::raii::Fence fence = nullptr;
+    vk::raii::Semaphore imageAvailableSemaphore = nullptr;
+    vk::raii::Semaphore renderFinishedSemaphore = nullptr;
+
+public:
+    Renderer(vk::raii::Device&amp; dev, vk::Queue queue) : device(dev), graphicsQueue(queue) {
+        // Create command pool
+        // ...
+
+        // Create synchronization objects
+        // ...
+
+        // Set up render passes
+        SetupRenderPasses();
+    }
+
+    // No need for explicit destructor with RAII objects
+
+    void SetCamera(Camera* camera) {
+        cullingSystem.SetCamera(camera);
+    }
+
+    void Render(const std::vector&lt;Entity*&gt;&amp; entities) {
+        // Wait for previous frame to finish
+        fence.wait(UINT64_MAX);
+        fence.reset();
+
+        // Reset command buffer
+        commandBuffer.reset();
+
+        // Perform culling
+        cullingSystem.CullScene(entities);
+
+        // Record commands
+        vk::CommandBufferBeginInfo beginInfo;
+        commandBuffer.begin(beginInfo);
+
+        // Execute render passes
+        renderPassManager.Execute(commandBuffer);
+
+        commandBuffer.end();
+
+        // Submit command buffer
+        vk::SubmitInfo submitInfo;
+
+        // With vk::raii, we need to dereference the command buffer
+        vk::CommandBuffer rawCommandBuffer = *commandBuffer;
+        submitInfo.setCommandBufferCount(1);
+        submitInfo.setPCommandBuffers(&amp;rawCommandBuffer);
+
+        // Set up wait and signal semaphores
+        vk::PipelineStageFlags waitStages[] = { vk::PipelineStageFlagBits::eColorAttachmentOutput };
+
+        // With vk::raii, we need to dereference the semaphores
+        vk::Semaphore rawImageAvailableSemaphore = *imageAvailableSemaphore;
+        vk::Semaphore rawRenderFinishedSemaphore = *renderFinishedSemaphore;
+
+        submitInfo.setWaitSemaphoreCount(1);
+        submitInfo.setPWaitSemaphores(&amp;rawImageAvailableSemaphore);
+        submitInfo.setPWaitDstStageMask(waitStages);
+        submitInfo.setSignalSemaphoreCount(1);
+        submitInfo.setPSignalSemaphores(&amp;rawRenderFinishedSemaphore);
+
+        // With vk::raii, we need to dereference the fence
+        vk::Fence rawFence = *fence;
+        graphicsQueue.submit(1, &amp;submitInfo, rawFence);
+    }
+
+private:
+    void SetupRenderPasses() {
+        // Create geometry pass
+        auto geometryPass = renderPassManager.AddRenderPass&lt;GeometryPass&gt;(&quot;GeometryPass&quot;, &amp;cullingSystem);
+
+        // Create lighting pass
+        auto lightingPass = renderPassManager.AddRenderPass&lt;LightingPass&gt;(&quot;LightingPass&quot;, geometryPass);
+
+        // Create post-process pass
+        auto postProcessPass = renderPassManager.AddRenderPass&lt;PostProcessPass&gt;(&quot;PostProcessPass&quot;, lightingPass);
+
+        // Add post-process effects
+        // ...
+    }
+};</code></pre></div>
+<h3 class="bi" data-id="b172" id="_advanced_rendering_techniques"><span class="src" lang="en">Advanced Rendering Techniques</span><span class="tgt" lang="zh-CN">高级渲染技术</span></h3>
+<p class="bi" data-id="b173"><span class="src" lang="en">For detailed information about advanced rendering techniques such as Deferred Rendering, Forward+ Rendering, and Physically Based Rendering (PBR), please refer to the <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Appendix/appendix.html#advanced-rendering-techniques" target="_blank" rel="noopener">Advanced Rendering Techniques</a> section in the Appendix. This section includes references to valuable resources for further reading.</span><span class="tgt" lang="zh-CN">关于延迟渲染（Deferred Rendering）、Forward+ 渲染、基于物理的渲染（Physically Based Rendering，PBR）这类高级渲染技术的详细信息，请参阅附录中的<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Appendix/appendix.html#advanced-rendering-techniques" target="_blank" rel="noopener">高级渲染技术</a>一节。这一节还列出了进一步阅读的宝贵参考资料。</span></p>
+<h3 class="bi" data-id="b174" id="_conclusion"><span class="src" lang="en">Conclusion</span><span class="tgt" lang="zh-CN">总结</span></h3>
+<p class="bi" data-id="b175"><span class="src" lang="en">A well-designed rendering pipeline is essential for creating a flexible and efficient rendering engine. By implementing the techniques described in this section, you can create a system that:</span><span class="tgt" lang="zh-CN">一个设计良好的渲染管线对打造灵活高效的渲染引擎至关重要。通过实现本节介绍的技术，你可以创建出这样一个系统：</span></p>
+<ol>
+<li class="bi" data-id="b176"><span class="src" lang="en">Efficiently culls invisible objects</span><span class="tgt" lang="zh-CN">高效地剔除不可见的对象</span>
+</li>
+<li class="bi" data-id="b177"><span class="src" lang="en">Organizes rendering into passes with clear dependencies</span><span class="tgt" lang="zh-CN">把渲染组织成依赖关系清晰的各个通道</span>
+</li>
+<li class="bi" data-id="b178"><span class="src" lang="en">Supports advanced rendering techniques like deferred rendering and PBR</span><span class="tgt" lang="zh-CN">支持延迟渲染和 PBR 这样的高级渲染技术</span>
+</li>
+<li class="bi" data-id="b179"><span class="src" lang="en">Can be easily extended with new effects and features</span><span class="tgt" lang="zh-CN">可以轻松扩展新的效果和特性</span>
+</li>
+</ol>
+<p class="bi" data-id="b180"><span class="src" lang="en">In the next section, we’ll explore event systems, which provide a flexible way for different parts of your engine to communicate with each other.</span><span class="tgt" lang="zh-CN">在下一节中，我们将探讨事件系统——它为引擎的不同部分之间相互通信提供了一种灵活的方式。</span></p>
+<p class="bi" data-id="b181"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/04_resource_management.html" target="_blank" rel="noopener">Previous: Resource Management</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/06_event_systems.html" target="_blank" rel="noopener">Next: Event Systems</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/04_resource_management.html" target="_blank" rel="noopener">上一页：资源管理</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/06_event_systems.html" target="_blank" rel="noopener">下一页：事件系统</a></span></p>
+<section><h2 class="bi" id="glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></h2>
+<table class="glossary"><thead><tr><th lang="en">English</th><th lang="zh-CN">中文</th></tr></thead><tbody>
+<tr><td lang="en">abstraction</td><td lang="zh-CN">抽象</td></tr>
+<tr><td lang="en">access flag</td><td lang="zh-CN">访问标志</td></tr>
+<tr><td lang="en">access mask</td><td lang="zh-CN">访问掩码</td></tr>
+<tr><td lang="en">architectural pattern</td><td lang="zh-CN">架构模式</td></tr>
+<tr><td lang="en">array layers</td><td lang="zh-CN">数组层</td></tr>
+<tr><td lang="en">availability</td><td lang="zh-CN">可用性</td></tr>
+<tr><td lang="en">bindings</td><td lang="zh-CN">绑定</td></tr>
+<tr><td lang="en">buffer</td><td lang="zh-CN">缓冲区</td></tr>
+<tr><td lang="en">color attachment</td><td lang="zh-CN">颜色附件</td></tr>
+<tr><td lang="en">command buffer</td><td lang="zh-CN">命令缓冲区</td></tr>
+<tr><td lang="en">command stream</td><td lang="zh-CN">命令流</td></tr>
+<tr><td lang="en">compute shader</td><td lang="zh-CN">计算着色器</td></tr>
+<tr><td lang="en">culling</td><td lang="zh-CN">剔除</td></tr>
+<tr><td lang="en">decoupling</td><td lang="zh-CN">解耦</td></tr>
+<tr><td lang="en">deferred lighting pass</td><td lang="zh-CN">延迟光照通道</td></tr>
+<tr><td lang="en">deferred renderer</td><td lang="zh-CN">延迟渲染器</td></tr>
+<tr><td lang="en">deferred rendering</td><td lang="zh-CN">延迟渲染</td></tr>
+<tr><td lang="en">descriptor</td><td lang="zh-CN">描述符</td></tr>
+<tr><td lang="en">descriptor set</td><td lang="zh-CN">描述符集</td></tr>
+<tr><td lang="en">directed acyclic graph</td><td lang="zh-CN">有向无环图</td></tr>
+<tr><td lang="en">driver</td><td lang="zh-CN">驱动</td></tr>
+<tr><td lang="en">dynamic rendering</td><td lang="zh-CN">动态渲染</td></tr>
+<tr><td lang="en">event system</td><td lang="zh-CN">事件系统</td></tr>
+<tr><td lang="en">execution model</td><td lang="zh-CN">执行模型</td></tr>
+<tr><td lang="en">fence</td><td lang="zh-CN">栅栏</td></tr>
+<tr><td lang="en">forward rendering</td><td lang="zh-CN">前向渲染</td></tr>
+<tr><td lang="en">Forward+</td><td lang="zh-CN">保留英文</td></tr>
+<tr><td lang="en">frame pacing</td><td lang="zh-CN">帧节奏</td></tr>
+<tr><td lang="en">frames in flight</td><td lang="zh-CN">在途帧</td></tr>
+<tr><td lang="en">G-Buffer</td><td lang="zh-CN">保留英文（几何缓冲区）</td></tr>
+<tr><td lang="en">gamma correction</td><td lang="zh-CN">伽马校正</td></tr>
+<tr><td lang="en">geometry pass</td><td lang="zh-CN">几何通道</td></tr>
+<tr><td lang="en">global illumination</td><td lang="zh-CN">全局光照</td></tr>
+<tr><td lang="en">graphics pipeline</td><td lang="zh-CN">图形管线</td></tr>
+<tr><td lang="en">image layout</td><td lang="zh-CN">图像布局</td></tr>
+<tr><td lang="en">image memory barrier</td><td lang="zh-CN">图像内存屏障</td></tr>
+<tr><td lang="en">implicit synchronization</td><td lang="zh-CN">隐式同步</td></tr>
+<tr><td lang="en">layout transition</td><td lang="zh-CN">布局转换</td></tr>
+<tr><td lang="en">lifetime</td><td lang="zh-CN">生命周期</td></tr>
+<tr><td lang="en">lighting pass</td><td lang="zh-CN">光照通道</td></tr>
+<tr><td lang="en">memory aliasing</td><td lang="zh-CN">内存别名</td></tr>
+<tr><td lang="en">memory barrier</td><td lang="zh-CN">内存屏障</td></tr>
+<tr><td lang="en">memory visibility</td><td lang="zh-CN">内存可见性</td></tr>
+<tr><td lang="en">mip level</td><td lang="zh-CN">mip 级别</td></tr>
+<tr><td lang="en">multi-pass rendering</td><td lang="zh-CN">多通道渲染</td></tr>
+<tr><td lang="en">multiple render target</td><td lang="zh-CN">多渲染目标</td></tr>
+<tr><td lang="en">multithreading</td><td lang="zh-CN">多线程</td></tr>
+<tr><td lang="en">PBR</td><td lang="zh-CN">基于物理的渲染</td></tr>
+<tr><td lang="en">pipeline barrier</td><td lang="zh-CN">管线屏障</td></tr>
+<tr><td lang="en">pipeline stage</td><td lang="zh-CN">管线阶段</td></tr>
+<tr><td lang="en">post-processing</td><td lang="zh-CN">后处理</td></tr>
+<tr><td lang="en">presentation</td><td lang="zh-CN">呈现</td></tr>
+<tr><td lang="en">presentation engine</td><td lang="zh-CN">呈现引擎</td></tr>
+<tr><td lang="en">profiling</td><td lang="zh-CN">性能分析</td></tr>
+<tr><td lang="en">queue family</td><td lang="zh-CN">队列族</td></tr>
+<tr><td lang="en">race condition</td><td lang="zh-CN">竞态条件</td></tr>
+<tr><td lang="en">RAII</td><td lang="zh-CN">资源获取即初始化（Resource Acquisition Is Initialization）</td></tr>
+<tr><td lang="en">render pass</td><td lang="zh-CN">渲染通道</td></tr>
+<tr><td lang="en">render pass manager</td><td lang="zh-CN">渲染通道管理器</td></tr>
+<tr><td lang="en">render target</td><td lang="zh-CN">渲染目标</td></tr>
+<tr><td lang="en">rendergraph</td><td lang="zh-CN">渲染图</td></tr>
+<tr><td lang="en">rendering pipeline</td><td lang="zh-CN">渲染管线</td></tr>
+<tr><td lang="en">resource aliasing</td><td lang="zh-CN">资源别名</td></tr>
+<tr><td lang="en">resource contention</td><td lang="zh-CN">资源争用</td></tr>
+<tr><td lang="en">resource management</td><td lang="zh-CN">资源管理</td></tr>
+<tr><td lang="en">scene culling</td><td lang="zh-CN">场景剔除</td></tr>
+<tr><td lang="en">screen space</td><td lang="zh-CN">屏幕空间</td></tr>
+<tr><td lang="en">semaphore</td><td lang="zh-CN">信号量</td></tr>
+<tr><td lang="en">separation of concerns</td><td lang="zh-CN">关注点分离</td></tr>
+<tr><td lang="en">signal semaphore</td><td lang="zh-CN">触发信号量</td></tr>
+<tr><td lang="en">Simple Engine</td><td lang="zh-CN">简单引擎</td></tr>
+<tr><td lang="en">store operation</td><td lang="zh-CN">存储操作</td></tr>
+<tr><td lang="en">subresource</td><td lang="zh-CN">子资源</td></tr>
+<tr><td lang="en">subresource range</td><td lang="zh-CN">子资源范围</td></tr>
+<tr><td lang="en">synchronization</td><td lang="zh-CN">同步</td></tr>
+<tr><td lang="en">synchronization object</td><td lang="zh-CN">同步对象</td></tr>
+<tr><td lang="en">synchronization primitive</td><td lang="zh-CN">同步原语</td></tr>
+<tr><td lang="en">tile-based renderer</td><td lang="zh-CN">基于瓦片的渲染器</td></tr>
+<tr><td lang="en">topological sort</td><td lang="zh-CN">拓扑排序</td></tr>
+<tr><td lang="en">traversal algorithm</td><td lang="zh-CN">遍历算法</td></tr>
+<tr><td lang="en">variable refresh rate</td><td lang="zh-CN">可变刷新率</td></tr>
+<tr><td lang="en">wait semaphore</td><td lang="zh-CN">等待信号量</td></tr>
+<tr><td lang="en">wait stage mask</td><td lang="zh-CN">等待阶段掩码</td></tr>
+</tbody></table></section>
+    </article>
+<footer class="footer"><p lang="en">Original © Holochip Corporation, licensed under <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a>. Source: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html</a>. The Chinese translation is a derivative work published under the same license; translator’s notes are marked as such and are not part of the original. Generated on 2026-12-06. Source revision: latest.</p><p lang="zh-CN">原文 © Holochip Corporation，遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；原文地址：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/05_rendering_pipeline.html</a>。中文译文为原作的衍生作品，同样遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；标注“译注”的内容为译者补充，不属于原文。生成日期 2026-12-06。来源版本：latest。</p></footer>
+  </main>
+</div>
+<button type="button" id="top-btn" title="Back to top / 回到顶部" aria-label="Back to top"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+
+<button type="button" id="speak-btn" aria-pressed="false" title="Read the selected text aloud / 朗读选中内容"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span class="idle"><span class="src" lang="en">Listen</span><span class="tgt" lang="zh-CN">朗读</span></span><span class="busy"><span class="src" lang="en">Stop</span><span class="tgt" lang="zh-CN">停止</span></span><span class="miss" role="status"></span>
+</button>
+
+<script>
+/*
+Behaviour of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+State: <html data-lang="src|tgt|both"> decides what is visible (see style.css). On top of that a block
+(a `.bi` element) shows its other language while it is "pinned" (clicked) or "revealed" (touched by the
+text selection). The three placeholders are filled by build.py before the script is inlined.
+*/
+(function () {
+  'use strict';
+
+  const LANGS = {"src": "en", "tgt": "zh-CN"};            // { src: 'en', tgt: 'zh-CN' }: language tags of the two sides
+  const UI = {"src": {"no_voice": "No {lang} voice", "install_voice": "Install a voice for that language in the system settings, then restart the browser (Windows: Settings → Time & language → Speech → Add voices)", "names": {"en": "English", "zh": "Chinese"}}, "tgt": {"no_voice": "没有可用的{lang}语音", "install_voice": "请在系统设置中安装该语言的语音，然后重启浏览器（Windows：设置 → 时间和语言 → 语音 → 添加语音）", "names": {"en": "英文", "zh": "中文"}}};                  // strings that depend on the language being read
+  const KEYS = { lang: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang', theme: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme', hint: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'hint' };
+  const root = document.documentElement;
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const read = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+  const write = (key, value) => {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* storage blocked: the choice just does not persist */ }
+  };
+
+  /* ---------- click / selection -> counterpart ---------- */
+  let lang = root.getAttribute('data-lang');
+  const article = document.getElementById('article');
+  const blocks = Array.from(article.querySelectorAll('.bi'));
+  const pinned = new Set();   // opened by clicking the paragraph; stays until clicked again
+  let revealed = [];          // touched by the current text selection; goes away with it
+
+  // The spans of one language inside a block: direct children for paragraphs and
+  // list items, one per cell for table rows, the caption for figures.
+  const partsOf = (el, cls) => {
+    const own = el.querySelectorAll(':scope > ' + cls);
+    return own.length ? own : el.querySelectorAll(cls);
+  };
+  const other = () => '.' + (lang === 'src' ? 'tgt' : 'src');
+
+  // The language being read comes first in each block, so a revealed
+  // counterpart always shows up below the text it belongs to.
+  let tgtFirst = false;
+  function orderBlocks(tgtWanted) {
+    if (tgtWanted === tgtFirst) return;
+    tgtFirst = tgtWanted;
+    for (const el of blocks) {
+      for (const src of partsOf(el, '.src')) {
+        const box = src.parentElement;
+        if (tgtWanted) box.appendChild(src); else box.insertBefore(src, box.firstChild);
+      }
+    }
+  }
+
+  // A block shows its counterpart while it is pinned or touched by the selection.
+  function render() {
+    const shown = new Set(pinned);
+    for (const el of revealed) shown.add(el);
+    for (const el of blocks) {
+      if (shown.has(el)) { el.classList.add('reveal'); el.dataset.reveal = lang === 'src' ? 'tgt' : 'src'; }
+      else if (el.classList.contains('reveal')) { el.classList.remove('reveal'); el.removeAttribute('data-reveal'); }
+    }
+  }
+
+  const scrollIntoView = (el) => {
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
+  /* Clicking a paragraph toggles its translation. */
+  let lastPin = null;  // the paragraph the latest click opened, so a double-click can take it back
+  function onArticleClick(e) {
+    if (lang === 'both') return;
+    const el = e.target.closest('.bi');
+    if (!el || el.classList.contains('byline')) return;
+    if (e.target.closest('a, button')) return;                  // links and buttons keep their own behaviour
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;                        // that was a drag-select, not a click
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) return;
+    if (Array.from(partsOf(el, other())).some((part) => part.contains(e.target))) return;  // never close it from inside itself
+    lastPin = null;
+    if (pinned.has(el) || revealed.includes(el)) {
+      pinned.delete(el);
+      revealed = revealed.filter((x) => x !== el);
+      render();
+    } else {
+      pinned.add(el);
+      lastPin = el;
+      render();
+      scrollIntoView(el);
+    }
+  }
+  article.addEventListener('click', onArticleClick);
+
+  // A double-click is the user selecting a word, not opening a paragraph: take
+  // back what its first click opened and leave the paragraph to the selection.
+  article.addEventListener('dblclick', (e) => {
+    if (lastPin && e.target.closest('.bi') === lastPin) {
+      pinned.delete(lastPin);
+      lastPin = null;
+      updateReveal();
+    }
+  });
+
+  /* Selecting text reveals every paragraph the selection touches. */
+  function updateReveal() {
+    if (lang === 'both') return;
+    const sel = window.getSelection();
+    const keep = '.' + lang;  // the language being read; the other one is revealed
+    // True when the caret / selection starts inside an already shown translation
+    // (not in the paragraph that was read): that translation must stay visible.
+    const startsInTranslation = (el) => el.contains(sel.anchorNode) && !Array.from(partsOf(el, keep)).some((part) => part.contains(sel.anchorNode));
+    const next = [];
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      for (const el of blocks) {
+        const touched = Array.from(partsOf(el, keep)).some((part) => range.intersectsNode(part));
+        if (touched || (revealed.includes(el) && startsInTranslation(el))) next.push(el);
+      }
+    } else if (sel) {
+      for (const el of revealed) if (startsInTranslation(el)) next.push(el);
+    }
+    const before = new Set(revealed);
+    revealed = next;
+    render();
+    scrollIntoView(next.find((el) => !before.has(el) && !pinned.has(el)));
+  }
+
+  // While a pointer is held down the user may still be dragging out a selection;
+  // inserting paragraphs then would move the text under the cursor. The press
+  // position tells a click apart from such a drag.
+  let dragging = false, timer = 0, press = null;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => { updateReveal(); updateSpeakButton(); }, 140); };
+  document.addEventListener('selectionchange', () => { if (!dragging) schedule(); });
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) { dragging = true; press = { x: e.clientX, y: e.clientY }; }
+  }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, () => {
+      if (!dragging) return;
+      dragging = false;
+      schedule();
+      setTimeout(() => { press = null; }, 0);  // the click event has fired by now
+    }, true);
+  }
+  window.addEventListener('blur', () => { if (dragging) { dragging = false; schedule(); } });
+
+  /* ---------- read the selected text aloud ---------- */
+  // Uses the speech engine built into the browser (Web Speech API): nothing is
+  // sent anywhere and it works offline with the voices installed on the system.
+  const synth = window.speechSynthesis;
+  const speakBtn = document.getElementById('speak-btn');
+  const canSpeak = !!(synth && window.SpeechSynthesisUtterance && speakBtn);
+  let speaking = false, speechSession = 0, spokenText = '';
+  if (canSpeak) synth.getVoices();  // makes the browser load its voice list
+  const selectionInArticle = () => {
+    const sel = window.getSelection();
+    return !!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(article);
+  };
+
+  // Selection.toString() also returns the hidden counterpart of every paragraph,
+  // so collect the rendered text node by node instead, one entry per language: a
+  // selection can span both in bilingual mode, and each is read with its own voice.
+  function selectedSegments() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return [];
+    const range = sel.getRangeAt(0);
+    const rendered = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length > 0);
+    const top = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(top.nodeType === 1 ? top : top.parentNode, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (range.intersectsNode(node) && rendered(node.parentElement) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    });
+    const segments = [];
+    let current = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const piece = node.nodeValue.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.nodeValue.length);
+      if (!piece) continue;
+      const el = node.parentElement;
+      const group = el.closest('[lang]') || el.closest('p, li, h1, h2, h3, h4, h5, h6, pre, td, th, figcaption');
+      if (!current || group !== current.el) {
+        current = { el: group, lang: el.closest('pre') ? LANGS.src : (group && group.lang) || root.lang || LANGS.src, text: '' };
+        segments.push(current);
+      }
+      current.text += piece;
+    }
+    return segments.map((s) => ({ lang: s.lang, text: s.text.replace(/\s+/g, ' ').trim() })).filter((s) => s.text);
+  }
+
+  // Browsers can cut off one long utterance, so the text goes in sentence by sentence.
+  function sentences(text) {
+    const out = [];
+    let buf = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i], next = text[i + 1];
+      buf += ch;
+      const end = '。！？!?'.includes(ch) || ((ch === '.' || ch === ';' || ch === '；') && (next === undefined || /\s/.test(next)));
+      if (end || buf.length >= 200) { buf = buf.trim(); if (buf) out.push(buf); buf = ''; }
+    }
+    buf = buf.trim();
+    if (buf) out.push(buf);
+    return out;
+  }
+
+  // Offline voices first: they keep working without a network. Then the system
+  // default, Microsoft's online "natural" voices (Edge), and US English.
+  function pickVoice(langCode) {
+    const norm = (l) => String(l || '').toLowerCase().replace('_', '-');
+    const want = norm(langCode), base = want.split('-')[0];
+    const voices = synth.getVoices();
+    const exact = voices.filter((v) => norm(v.lang) === want);
+    const pool = exact.length ? exact : voices.filter((v) => norm(v.lang).split('-')[0] === base);
+    const score = (v) => (v.localService ? 0 : 4) + (v.default ? 0 : 1) + (/natural/i.test(v.name) ? 0 : 2) + (base === 'en' && norm(v.lang) !== 'en-us' ? 1 : 0);
+    return pool.sort((a, b) => score(a) - score(b))[0] || null;
+  }
+
+  // A system often lacks a voice for one of the two languages (a Chinese Windows
+  // usually has no English voice). Reading it with the wrong voice sounds wrong,
+  // so the button says what is missing instead.
+  const SPEAK_TITLE = speakBtn ? speakBtn.title : '';
+  let missTimer = 0;
+  function missingVoice(langCode) {
+    const strings = UI[lang === 'tgt' ? 'tgt' : 'src'];
+    const name = strings.names[langCode.toLowerCase().split('-')[0]] || langCode;
+    speakBtn.querySelector('.miss').textContent = strings.no_voice.replace('{lang}', name);
+    speakBtn.title = strings.install_voice;
+    speakBtn.classList.add('missing');
+    clearTimeout(missTimer);
+    missTimer = setTimeout(() => { speakBtn.classList.remove('missing'); speakBtn.title = SPEAK_TITLE; }, 3200);
+  }
+
+  function speak(segments) {
+    if (!canSpeak) return;
+    const voices = synth.getVoices();
+    const queue = [], reading = [];
+    let missing = '';
+    for (const seg of segments) {
+      const voice = pickVoice(seg.lang);
+      // an empty voice list may still fill in later: let the engine pick by language then
+      if (!voice && voices.length) { missing = seg.lang; continue; }
+      reading.push(seg);
+      for (const text of sentences(seg.text)) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = seg.lang;
+        if (voice) u.voice = voice;
+        queue.push(u);
+      }
+    }
+    if (!queue.length) { if (missing) missingVoice(missing); return; }
+    const session = ++speechSession;   // whatever was queued before belongs to an earlier run now
+    synth.cancel();
+    let started = false;
+    const idle = () => { if (session === speechSession && !synth.speaking && !synth.pending) stopSpeaking(); };
+    queue[0].onstart = () => { started = true; };
+    for (const u of queue) u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') setTimeout(idle, 0); };
+    queue[queue.length - 1].onend = () => { if (session === speechSession) stopSpeaking(); };
+    spokenText = reading.map((s) => s.text).join('\n');
+    speaking = true;
+    speakBtn.classList.add('speaking');
+    speakBtn.setAttribute('aria-pressed', 'true');
+    if (missing) missingVoice(missing);
+    // Chrome drops a speak() that follows cancel() too closely
+    setTimeout(() => {
+      if (session !== speechSession) return;
+      for (const u of queue) synth.speak(u);
+      // an engine that cannot use the voice reports nothing at all: do not stay "speaking" forever
+      setTimeout(() => {
+        if (session !== speechSession || started || synth.speaking || synth.pending) return;
+        stopSpeaking();
+        missingVoice(reading[0].lang);
+      }, 4000);
+    }, 60);
+  }
+
+  function stopSpeaking() {
+    if (!canSpeak) return;
+    speechSession++;
+    synth.cancel();
+    speaking = false;
+    spokenText = '';
+    speakBtn.classList.remove('speaking');
+    speakBtn.setAttribute('aria-pressed', 'false');
+    updateSpeakButton();
+  }
+
+  // The button sits by the end of the selection while there is one (it follows
+  // on scroll and comes back when the selection is scrolled into view again),
+  // and stays within reach while something is being read.
+  function updateSpeakButton() {
+    if (!canSpeak) return;
+    const has = selectionInArticle();
+    if (speaking && has && selectedSegments().map((s) => s.text).join('\n') !== spokenText) stopSpeaking();  // the user moved on to another selection
+    if (!has && !speaking) { speakBtn.classList.remove('show'); return; }
+    speakBtn.classList.add('show');
+    if (has) placeSpeakButton();
+  }
+
+  function placeSpeakButton() {
+    if (!canSpeak) return;
+    const rects = Array.from(window.getSelection().getRangeAt(0).getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const visible = rects.filter((r) => r.bottom > 60 && r.top < vh);
+    if (!visible.length) { if (!speaking) speakBtn.classList.remove('show'); return; }   // scrolled away from the selection
+    speakBtn.classList.add('show');                      // and back in view again
+    const end = visible[visible.length - 1], start = visible[0];
+    const bw = speakBtn.offsetWidth, bh = speakBtn.offsetHeight;
+    // the translation of the selected paragraph (if shown) sits right below it: keep off it
+    const anchor = window.getSelection().anchorNode;
+    const boxBelow = !!(anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement).closest('.bi.reveal'));
+    let left, top;
+    if (end.right + 8 + bw <= vw - 8) {                 // beside the end of the selection
+      left = end.right + 8; top = end.top + end.height / 2 - bh / 2;
+    } else if (end.bottom + 8 + bh <= vh - 8 && !(boxBelow && start.top - 8 - bh >= 66)) {   // below it
+      left = end.right - bw; top = end.bottom + 8;
+    } else {                                            // above where it starts
+      left = start.left; top = start.top - 8 - bh;
+    }
+    left = Math.max(8, Math.min(left, vw - bw - 8));
+    top = Math.max(66, Math.min(top, vh - bh - 8));     // clear of the top bar
+    speakBtn.style.left = Math.round(left) + 'px';
+    speakBtn.style.top = Math.round(top) + 'px';
+  }
+
+  if (canSpeak) {
+    // Pressing the button must not replace the selection with a caret
+    speakBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    speakBtn.addEventListener('click', () => {
+      if (speaking) { stopSpeaking(); return; }
+      const segments = selectedSegments();
+      if (segments.length) speak(segments);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && speaking) stopSpeaking(); });
+  }
+
+  /* ---------- language ---------- */
+  const langButtons = Array.from(document.querySelectorAll('[data-set-lang]'));
+  const hint = document.getElementById('hint');
+
+  function updateHint() {
+    if (hint) hint.classList.toggle('show', lang !== 'both' && read(KEYS.hint) !== '1');
+  }
+
+  function applyLang(next, persist) {
+    lang = next;
+    root.setAttribute('data-lang', next);
+    root.setAttribute('lang', next === 'tgt' ? LANGS.tgt : LANGS.src);
+    for (const b of langButtons) {
+      const on = b.getAttribute('data-set-lang') === next;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    orderBlocks(next === 'tgt');
+    revealed = [];   // the selection is gone after the switch; clicked-open paragraphs stay open
+    stopSpeaking();
+    render();
+    updateHint();
+    if (persist) write(KEYS.lang, next === 'src' ? null : next);
+  }
+
+  for (const b of langButtons) b.addEventListener('click', () => applyLang(b.getAttribute('data-set-lang'), true));
+  document.getElementById('hint-close').addEventListener('click', () => { write(KEYS.hint, '1'); updateHint(); });
+
+  /* ---------- theme ---------- */
+  const themeBtn = document.getElementById('theme-btn');
+  const NEXT_THEME = { auto: 'light', light: 'dark', dark: 'auto' };
+  function applyTheme(mode, persist) {
+    if (mode === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode);
+    themeBtn.dataset.mode = mode;
+    if (persist) write(KEYS.theme, mode === 'auto' ? null : mode);
+  }
+  themeBtn.addEventListener('click', () => applyTheme(NEXT_THEME[themeBtn.dataset.mode] || 'light', true));
+
+  /* ---------- table of contents ---------- */
+  const toc = document.getElementById('toc');
+  const tocToggle = document.getElementById('toc-toggle');
+  const hasToc = !!(toc && tocToggle);      // a short page has no table of contents
+  function setToc(open) {
+    document.body.classList.toggle('toc-open', open);
+    tocToggle.setAttribute('aria-expanded', String(open));
+  }
+  if (hasToc) {
+    tocToggle.addEventListener('click', () => setToc(!document.body.classList.contains('toc-open')));
+    toc.addEventListener('click', (e) => { if (e.target.closest('a')) setToc(false); });
+  }
+
+  const headings = Array.from(article.querySelectorAll('h2[id], h3[id], h4[id]'));
+  const tocLinks = Array.from(toc ? toc.querySelectorAll('.toc-link') : []);
+  const topBtn = document.getElementById('top-btn');
+  let spyQueued = false;
+  function onScroll() {
+    spyQueued = false;
+    let current = '';
+    for (const h of headings) {
+      if (h.getBoundingClientRect().top - 110 > 0) break;
+      current = h.id;
+    }
+    for (const a of tocLinks) a.classList.toggle('on', a.getAttribute('href') === '#' + current);
+    topBtn.classList.toggle('show', window.scrollY > 700);
+    if (!dragging && selectionInArticle()) placeSpeakButton();
+  }
+  const queueScroll = () => { if (!spyQueued) { spyQueued = true; requestAnimationFrame(onScroll); } };
+  window.addEventListener('scroll', queueScroll, { passive: true });
+  window.addEventListener('resize', queueScroll);
+  new MutationObserver(queueScroll).observe(article, { attributes: true, attributeFilter: ['data-reveal'], subtree: true });
+  topBtn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' }));
+
+  /* ---------- copy buttons ---------- */
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  for (const btn of document.querySelectorAll('.copy-btn')) {
+    btn.addEventListener('click', async () => {
+      const text = btn.closest('.code').querySelector('code').textContent;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = fallbackCopy(text); }
+      btn.classList.remove('ok', 'fail');
+      btn.classList.add(ok ? 'ok' : 'fail');
+      setTimeout(() => btn.classList.remove('ok', 'fail'), ok ? 1300 : 2500);
+    });
+  }
+
+  /* ---------- syntax highlighting ----------
+     A small tokenizer, enough to make listings readable: comments, strings,
+     numbers, keywords, types, function calls. Unknown languages get the C-style rules. */
+  const KEYWORDS = {
+    c: 'auto bool break case char class const constexpr continue default delete do double else enum extern false float for if inline int long namespace new nullptr private protected public return short signed sizeof static struct switch template this true typedef typename typeof unsigned using virtual void while',
+    js: 'async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield',
+    py: 'and as assert break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield',
+    rust: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return Self self static struct super trait true type unsafe use where while',
+    go: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var',
+    sh: 'alias bg break case cd command continue do done echo elif else esac exit export fi for function if in local read return select set shift then trap unset until while',
+    sql: 'alter and as by create default delete distinct drop from group having in index inner insert into join key left limit not null on or order primary references select set table update values where',
+  };
+  const FAMILY = {
+    c: ['c', 'cpp', 'h', 'hlsl', 'glsl', 'slang', 'java', 'kotlin', 'csharp', 'objc', 'php', 'swift', 'scala', 'dart'],
+    js: ['js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'mjs', 'cjs'],
+    py: ['py', 'python'], rust: ['rs', 'rust'], go: ['go'],
+    sh: ['sh', 'bash', 'shell', 'console', 'powershell', 'batch', 'cmd', 'dockerfile'],
+    sql: ['sql', 'mysql', 'postgres', 'sqlite'],
+  };
+  const ALIAS = {   // other spellings seen in the wild -> the names above
+    python2: 'python', python3: 'python', pycon: 'python', pycon3: 'python', ipython: 'python', ipython2: 'python', ipython3: 'python',
+    node: 'javascript', golang: 'go', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', kt: 'kotlin', cs: 'csharp',
+    zsh: 'bash', con: 'bash', 'shell-session': 'bash', ps1: 'powershell', postgresql: 'sql',
+  };
+  const PLAIN = new Set(['text', 'plain', 'txt', 'default', 'none', 'output', 'log', 'nohighlight']);   // never highlighted
+  const HASH_COMMENT = new Set(['py', 'python', 'sh', 'bash', 'shell', 'console', 'powershell', 'ps1', 'yaml', 'yml', 'toml', 'rb', 'ruby', 'elixir', 'ex', 'exs',
+    'make', 'makefile', 'cmake', 'r', 'perl', 'pl', 'nim', 'properties', 'ini', 'dockerfile', 'gitignore', 'editorconfig']);
+  const DASH_COMMENT = new Set(['sql', 'lua', 'hs', 'haskell', 'elm', 'ada', 'vhdl']);
+  const HTML_COMMENT = new Set(['html', 'xml', 'svg', 'vue', 'xhtml']);
+  const TYPES = new Set('uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t int float double char bool void string str bytes list dict tuple set object self this'.split(' '));
+  const familyOf = (lang) => Object.keys(FAMILY).find((name) => FAMILY[name].includes(lang)) || 'c';
+
+  function tokenRegExp(lang) {
+    const family = familyOf(lang);
+    const markup = HTML_COMMENT.has(lang);          // in markup "//" is not a comment (think of URLs): tags are coloured instead
+    const comments = ['\\/\\*[\\s\\S]*?\\*\\/'];
+    if (markup) comments.push('<!--[\\s\\S]*?-->');
+    if (family === 'py') comments.push('"""[\\s\\S]*?"""', "'''[\\s\\S]*?'''");
+    const line = markup ? null : HASH_COMMENT.has(lang) ? '#' : DASH_COMMENT.has(lang) ? '--' : '//';
+    if (line) comments.push(line + '[^\\n]*');
+    const template = family === 'js' ? '|`[^`]*`' : '';
+    const tag = markup ? '(<\\/?[A-Za-z][\\w:-]*|\\/?>)' : '((?!))';  // the group always exists, so the numbering below holds
+    return new RegExp('(' + comments.join('|') + ')|("(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'' + template + ')|' + tag
+      + '|(\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:[uUlLfF]+)?\\b)|([A-Za-z_]\\w*)|([^\\S\\n]+|\\n|[^\\s\\w"\'`]+|[^\\s\\w])', 'g');
+  }
+  const tokenCache = {};
+  const keywordsFor = (lang) => {
+    const family = familyOf(lang);
+    return tokenCache['kw:' + family] || (tokenCache['kw:' + family] = new Set(KEYWORDS[family].split(' ')));
+  };
+
+  function classify(tokens, i, keywords) {
+    const name = tokens[i].v;
+    if (keywords.has(name)) return 'kw';
+    if (TYPES.has(name)) return 'ty';
+    let j = i + 1, k = i - 1;
+    while (j < tokens.length && tokens[j].space) j++;
+    while (k >= 0 && tokens[k].space) k--;
+    const next = tokens[j], prev = tokens[k];
+    const call = !!next && next.v === '(';
+    if (next && next.v === '::') return 'ns';
+    if (prev && prev.v === '::') return call ? 'fn' : 'ty';
+    if (prev && prev.v === '.') return 'mem';           // .member / designated initializers
+    if (/^[A-Z][A-Z0-9_]+$/.test(name)) return 'const'; // ALL_CAPS constants; SV_POSITION-like semantics
+    if (call) return 'fn';
+    if (/^[A-Z]/.test(name) && /[a-z]/.test(name)) return 'ty'; // CamelCase types (Vertex, VkInstance, ...)
+    return '';
+  }
+
+  function highlight(code, lang) {
+    lang = ALIAS[lang] || lang;
+    if (PLAIN.has(lang)) return;                     // shown as it is
+    const tokens = [];
+    for (const m of code.textContent.matchAll(tokenRegExp(lang))) {
+      const space = /^\s/.test(m[0]);
+      const kind = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'kw' : m[4] ? 'n' : m[5] ? 'id' : space ? 'ws' : 'p';
+      tokens.push({ kind, v: m[0], space });
+    }
+    const keywords = keywordsFor(lang);
+    const frag = document.createDocumentFragment();
+    let plain = '';
+    const flush = () => { if (plain) { frag.appendChild(document.createTextNode(plain)); plain = ''; } };
+    const span = (cls, text) => { flush(); const s = document.createElement('span'); s.className = 'tok-' + cls; s.textContent = text; frag.appendChild(s); };
+    tokens.forEach((tok, i) => {
+      if (tok.kind === 'id') {
+        const cls = classify(tokens, i, keywords);
+        if (cls) span(cls, tok.v); else plain += tok.v;
+      } else if (tok.kind === 'ws' || tok.kind === 'p') {
+        plain += tok.v;
+      } else {
+        span(tok.kind, tok.v);
+      }
+    });
+    flush();
+    code.textContent = '';
+    code.appendChild(frag);
+  }
+
+  /* ---------- go ---------- */
+  applyLang(lang === 'tgt' || lang === 'both' ? lang : 'src', false);
+  applyTheme(root.getAttribute('data-theme') || 'auto', false);
+  for (const code of document.querySelectorAll('pre > code')) highlight(code, (code.className.match(/language-([\w+#.-]+)/) || [])[1] || '');
+  onScroll();
+})();
+
+</script>
+<div class="snav-backdrop" id="snav-backdrop"></div>
+<script src="../../../_shared/site-nav-data.js"></script>
+<script src="../../../_shared/site-nav.js"></script>
+</body>
+</html>

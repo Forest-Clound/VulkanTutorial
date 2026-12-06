@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The OpenXR Action System :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The OpenXR Action System</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_hardware_abstraction_layer_thinking_in_actions">The Hardware Abstraction Layer: Thinking in Actions</a></li><li data-level="1"><a href="#_1_action_sets_contextual_input">1. Action Sets: Contextual Input</a></li><li data-level="1"><a href="#_2_actions_defining_intent">2. Actions: Defining Intent</a></li><li data-level="1"><a href="#_3_interaction_profiles_suggesting_the_map">3. Interaction Profiles: Suggesting the Map</a></li><li data-level="1"><a href="#_advanced_gpu_based_input_filtering_and_haptic_synthesis">Advanced: GPU-Based Input Filtering and Haptic Synthesis</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The OpenXR input system is built around three core concepts: <strong>Action Sets</strong>, <strong>Actions</strong>, and <strong>Interaction Profiles</strong>. By separating our engine’s logic from the physical hardware, we ensure that our application remains robust across a vast ecosystem of controllers.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Defining input through an action-based system is a mandatory architectural pattern in OpenXR. You must use these abstractions to ensure your application can run on the wide variety of controllers supported by the OpenXR ecosystem.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_hardware_abstraction_layer_thinking_in_actions"><a class="anchor" href="#_the_hardware_abstraction_layer_thinking_in_actions"></a>The Hardware Abstraction Layer: Thinking in Actions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a legacy input system, you might write code like <code>if (buttonA.isPressed()) { jump(); }</code>. This is a fragile approach in XR, where hardware varies wildly. OpenXR uses an <strong>Action-Based</strong> model. Instead of looking for buttons, your engine defines what the user can <strong>do</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Define the Action</strong>: "I need an action called 'Jump'."</p>
+</li>
+<li>
+<p><strong>Assign the Type</strong>: Is it a boolean (on/off), a float (analog trigger), or a pose (hand position)?</p>
+</li>
+<li>
+<p><strong>Suggest the Binding</strong>: The XR runtime handles the translation at the last possible second, giving your engine a unified stream of events.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>While the runtime acts as a translation layer—resolving paths like <code>/user/hand/right/input/grip/pose</code> to physical sensors—your engine remains focused on intent.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_action_sets_contextual_input"><a class="anchor" href="#_1_action_sets_contextual_input"></a>1. Action Sets: Contextual Input</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>An <strong>Action Set</strong> is a container for related actions. This allows you to enable or disable groups of inputs based on what the user is doing (e.g., "Gameplay" vs. "Menu").</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Create an Action Set using designated initializers</span>
+XrActionSetCreateInfo actionSetInfo{
+    .type = XR_TYPE_ACTION_SET_CREATE_INFO,
+    .actionSetName = <span class="hljs-string">"gameplay"</span>,
+    .localizedActionSetName = <span class="hljs-string">"Main Gameplay"</span>,
+    .priority = <span class="hljs-number">0</span>
+};
+XrActionSet gameplayActionSet;
+xrCreateActionSet(instance, &amp;actionSetInfo, &amp;gameplayActionSet);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_actions_defining_intent"><a class="anchor" href="#_2_actions_defining_intent"></a>2. Actions: Defining Intent</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Within an action set, we define our individual <strong>Actions</strong>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// 2. Create a Pose Action for hand tracking</span>
+XrActionCreateInfo actionInfo{
+    .type = XR_TYPE_ACTION_CREATE_INFO,
+    .actionName = <span class="hljs-string">"hand_pose"</span>,
+    .actionType = XR_ACTION_TYPE_POSE_INPUT,
+    .localizedActionName = <span class="hljs-string">"Hand Pose"</span>
+};
+XrAction handPoseAction;
+xrCreateAction(gameplayActionSet, &amp;actionInfo, &amp;handPoseAction);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_3_interaction_profiles_suggesting_the_map"><a class="anchor" href="#_3_interaction_profiles_suggesting_the_map"></a>3. Interaction Profiles: Suggesting the Map</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Finally, we provide "Suggested Bindings" for known controller types.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// 3. Map the action to a specific controller path using designated initializers</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrActionSuggestedBinding&gt; bindings = {
+    { .action = handPoseAction, .binding = xrPathToString(instance, <span class="hljs-string">"/user/hand/right/input/grip/pose"</span>) }
+};
+
+XrInteractionProfileSuggestedBinding profileBinding{
+    .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
+    .interactionProfile = xrPathToString(instance, <span class="hljs-string">"/interaction_profiles/oculus/touch_controller"</span>),
+    .countSuggestedBindings = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(bindings.size()),
+    .suggestedBindings = bindings.data()
+};
+xrSuggestInteractionProfileBindings(instance, &amp;profileBinding);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_gpu_based_input_filtering_and_haptic_synthesis"><a class="anchor" href="#_advanced_gpu_based_input_filtering_and_haptic_synthesis"></a>Advanced: GPU-Based Input Filtering and Haptic Synthesis</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows you to implement complex input logic that the OpenXR standard does not natively provide:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>GPU-Based Input Filtering</strong>: You can use Vulkan’s <strong>Compute Shaders</strong> to process high-frequency pose data streams from OpenXR, performing real-time signal analysis (like noise reduction or gesture intent prediction) directly on the GPU for maximum responsiveness.</p>
+</li>
+<li>
+<p><strong>Physics-Driven Haptics</strong>: While OpenXR haptics are simple vibration commands, you can use Vulkan’s <strong>Storage Buffers</strong> to generate complex, physics-driven haptic waveforms in your shaders and stream them to the runtime, creating a tighter link between visual effects and physical feedback.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#input">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_space_manifolds.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

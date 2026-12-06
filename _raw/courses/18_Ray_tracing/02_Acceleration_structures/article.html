@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Acceleration Structures (BLAS/TLAS) :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Acceleration Structures (BLAS/TLAS)</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_task_2_create_a_blas_for_each_submesh">Task 2: Create a BLAS for each submesh</a></li><li data-level="1"><a href="#_task_3_create_a_tlas_with_instances_of_the_blases">Task 3: Create a TLAS with instances of the BLASes</a></li><li data-level="1"><a href="#_task_4_bind_the_acceleration_structure_to_the_shader">Task 4: Bind the acceleration structure to the shader</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Objective</strong>: Create <strong>Bottom-Level Acceleration Structures</strong> (BLAS) for the model’s geometry, and a <strong>Top-Level Acceleration Structure</strong> (TLAS) to instance those BLASes.
+Bind the TLAS to the shader so we can use Ray Queries.</p>
+</div>
+<div class="paragraph">
+<p>When casting a ray in a scene, we need an optimized structure that quickly identifies which triangle the ray hits. GPUs use acceleration structures that group geometry into bounding boxes, allowing large parts of the scene to be skipped. The ray traversal proceeds down a tree, efficiently narrowing down to the intersected triangle.
+The exact implementation is GPU-dependent and opaque to the user.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_bounding_boxes.png" alt="A potted plant scene rendered with thin white wireframe boxes drawn around the objects. A tall box encloses the plant with red leaves and a second box encloses the plant with green leaves. Further boxes enclose the pot, the soil and the floor. An orange arrow points at the tall box around the red-leafed plant.">
+</div>
+</div>
+<div class="paragraph">
+<p>Our scene is a simple 3D model (a plant on a table) loaded from an OBJ file. The provided code already loads the model’s vertices, indices, normals, and textures into buffers.
+It separates the model into submeshes, each with its own material.</p>
+</div>
+<div class="paragraph">
+<p>A BLAS holds the geometry (triangles) for one mesh or object.
+A TLAS holds instances of BLASes (with transforms) to form the full scene.
+We’ll create one BLAS per distinct mesh/material and one TLAS that references them.
+The ray query will use the TLAS.
+In Vulkan, building an AS involves a few steps: describe geometry, query build sizes, allocate buffers, create the AS handle, then issue a build command.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_2_create_a_blas_for_each_submesh"><a class="anchor" href="#_task_2_create_a_blas_for_each_submesh"></a>Task 2: Create a BLAS for each submesh</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Go to the definition of <code>createAccelerationStructures</code>. Here we will first create the BLASes for each submesh in the model. The code already has a loop iterating over <code>submeshes</code>, which contains the geometry data.</p>
+</div>
+<div class="paragraph">
+<p>First, we need to describe the geometry of the BLAS. The <code>vk::AccelerationStructureGeometryKHR</code> struct is used for this purpose:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Prepare the geometry data</span>
+<span class="hljs-keyword">auto</span> trianglesData = vk::AccelerationStructureGeometryTrianglesDataKHR{
+    .vertexFormat = vk::Format::eR32G32B32Sfloat,
+    .vertexData = vertexAddr,
+    .vertexStride = <span class="hljs-keyword">sizeof</span>(Vertex),
+    .maxVertex = submesh.maxVertex,
+    .indexType = vk::IndexType::eUint32,
+    .indexData = indexAddr + submesh.indexOffset * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>)
+};
+
+<span class="hljs-function">vk::AccelerationStructureGeometryDataKHR <span class="hljs-title">geometryData</span><span class="hljs-params">(trianglesData)</span></span>;
+
+vk::AccelerationStructureGeometryKHR blasGeometry{
+    .geometryType = vk::GeometryTypeKHR::eTriangles,
+    .geometry = geometryData,
+    .flags = vk::GeometryFlagBitsKHR::eOpaque
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is then recorded in the build info structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">vk::AccelerationStructureBuildGeometryInfoKHR blasBuildGeometryInfo{
+    .type = vk::AccelerationStructureTypeKHR::eBottomLevel,
+    .mode = vk::BuildAccelerationStructureModeKHR::eBuild,
+    .geometryCount = <span class="hljs-number">1</span>,
+    .pGeometries = &amp;blasGeometry,
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we need to query the memory requirements for the BLAS:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// TASK02: Query the memory sizes that will be needed for this BLAS</span>
+vk::AccelerationStructureBuildSizesInfoKHR blasBuildSizes =
+    device.getAccelerationStructureBuildSizesKHR(
+        vk::AccelerationStructureBuildTypeKHR::eDevice,
+        blasBuildGeometryInfo,
+        { primitiveCount }
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This helper function uses <code>device.getAccelerationStructureBuildSizesKHR()</code> and returns the memory sizes needed for the BLAS. We need to allocate:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>A buffer for the BLAS itself.</p>
+</li>
+<li>
+<p>Another buffer for the scratch space used during the build process.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>We can then create these buffers and store them in persistent arrays as they will be needed later.</p>
+</div>
+<div class="paragraph">
+<p>We also need to create the BLAS handle itself, which is done with <code>vk::AccelerationStructureCreateInfoKHR</code> and this device function helper that uses <code>device.createAccelerationStructureKHR()</code>. The handle is stored in a vector for later use (remember that we need one for each submesh):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// TASK02: Create and store the BLAS handle</span>
+vk::AccelerationStructureCreateInfoKHR blasCreateInfo{
+    .buffer = blasBuffers[i],
+    .offset = <span class="hljs-number">0</span>,
+    .size = blasBuildSizes.accelerationStructureSize,
+    .type = vk::AccelerationStructureTypeKHR::eBottomLevel,
+};
+
+blasHandles.emplace_back(device.createAccelerationStructureKHR(blasCreateInfo));
+
+<span class="hljs-comment">// Save the BLAS handle in the build info structure</span>
+blasBuildGeometryInfo.dstAccelerationStructure = blasHandles[i];</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The following diagram summarizes all the structures and buffers we have created so far:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK02_blas_structures.png" alt="Diagram of the structures used to create a bottom-level acceleration structure. A vk::AccelerationStructureBuildGeometryInfoKHR with type BottomLevel, geometryCount 1 and pGeometries holds a vk::AccelerationStructureGeometryKHR with geometryType Triangles. That holds a vk::AccelerationStructureGeometryDataKHR, which holds a vk::AccelerationStructureGeometryTrianglesDataKHR with vertexFormat, vertexData, vertexStride, indexType and indexData. The build info is passed to vkGetAccelerationStructureBuildSizesKHR(), which fills a vk::AccelerationStructureBuildSizesInfoKHR with accelerationStructureSize and buildScratchSize. A blasBuffer is used in a vk::AccelerationStructureCreateInfoKHR with type BottomLevel, passed to vkCreateAccelerationStructureKHR(), which produces the vk::AccelerationStructureKHR named blas. The scratchBuffer becomes scratchData and blas becomes dstAccelerationStructure of the build info.">
+</div>
+</div>
+<div class="paragraph">
+<p>To put it all together, we need to submit a command buffer to build the BLAS on the GPU. This is done with the command buffer’s <code>buildAccelerationStructuresKHR()</code> method, which takes the build info and a range. The range adds flexibility to build multiple geometries in one go, but here we only have one geometry per BLAS so it is kept simple:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// TASK02: Prepare the build range for the BLAS</span>
+vk::AccelerationStructureBuildRangeInfoKHR blasRangeInfo{
+    .primitiveCount = primitiveCount,
+    .primitiveOffset = <span class="hljs-number">0</span>,
+    .firstVertex = firstVertex,
+    .transformOffset = <span class="hljs-number">0</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, prepare and submit a command buffer, which saves a valid handle for the bottom level acceleration structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-comment">// TASK02: Build the BLAS</span>
+<span class="hljs-keyword">auto</span> cmd = beginSingleTimeCommands();
+cmd-&gt;buildAccelerationStructuresKHR({ blasBuildGeometryInfo }, { &amp;blasRangeInfo });
+endSingleTimeCommands(*cmd);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK02_blas_build.png" alt="Diagram of building the bottom-level acceleration structure. A vk::AccelerationStructureBuildGeometryInfoKHR with type BottomLevel and dstAccelerationStructure set to the vk::AccelerationStructureKHR blas, and a vk::AccelerationStructureBuildRangeInfoKHR with primitiveCount and primitiveOffset, are both passed to vkCmdBuildAccelerationStructuresKHR(), which builds into blas.">
+</div>
+</div>
+<div class="paragraph">
+<p>Now you have a BLAS for each model in the scene. Next we need to put them all together into a single TLAS which will then be consumed by our fragment shader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_3_create_a_tlas_with_instances_of_the_blases"><a class="anchor" href="#_task_3_create_a_tlas_with_instances_of_the_blases"></a>Task 3: Create a TLAS with instances of the BLASes</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we have the BLASes, we need to create a TLAS that references them. The TLAS will hold instances of the BLASes, allowing us to place them in the scene with transformations (position, rotation, scale).</p>
+</div>
+<div class="paragraph">
+<p>We can create an instance in the same submesh loop where we created the BLASes. For each submesh, we will create an instance that references the corresponding BLAS handle. The <code>vk::AccelerationStructureInstanceKHR</code> struct is used for this purpose:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// TASK03: Create a BLAS instance for the TLAS</span>
+vk::AccelerationStructureDeviceAddressInfoKHR addrInfo{
+    .accelerationStructure = *blasHandles[i]
+};
+vk::DeviceAddress blasDeviceAddr = device.getAccelerationStructureAddressKHR(addrInfo);
+
+vk::AccelerationStructureInstanceKHR instance{
+    .transform = tm,
+    .mask = <span class="hljs-number">0xFF</span>,
+    .accelerationStructureReference = blasDeviceAddr
+};
+
+instances.push_back(instance);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note how we needed to get the device address of the BLAS using <code>device.getAccelerationStructureAddressKHR()</code>. We also set the transform matrix as the identity matrix for now, we will revisit this later in the lab.</p>
+</div>
+<div class="paragraph">
+<p>Now that all instances are stored in a vector, we need to prepare the instance data for the TLAS. This involves creating a buffer that holds the instance data.</p>
+</div>
+<div class="paragraph">
+<p>Using a very similar approach as for the BLAS, we need to prepare the data for the TLAS build, query buffer sizes, allocate buffers, create the TLAS handle, and issue a build command. The diagram below highlights the main changes needed for the TLAS:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK03_tlas_structures.png" alt="Diagram of the structures used to create a top-level acceleration structure, laid out like the bottom-level one. A vk::AccelerationStructureBuildGeometryInfoKHR with type TopLevel, geometryCount 1 and pGeometries holds a vk::AccelerationStructureGeometryKHR with geometryType Instances. That holds a vk::AccelerationStructureGeometryDataKHR and a vk::AccelerationStructureGeometryInstancesDataKHR whose data is the instanceBuffer. The build info is passed to vkGetAccelerationStructureBuildSizesKHR(), which fills a vk::AccelerationStructureBuildSizesInfoKHR with accelerationStructureSize and buildScratchSize. A tlasBuffer is used in a vk::AccelerationStructureCreateInfoKHR with type TopLevel, passed to vkCreateAccelerationStructureKHR(), which produces the vk::AccelerationStructureKHR named tlas. The scratchBuffer becomes scratchData and tlas becomes dstAccelerationStructure of the build info.">
+</div>
+</div>
+<div class="paragraph">
+<p>To prepare the geometry data for the TLAS we will use <code>vk::GeometryTypeKHR::eInstances</code> to indicate that we are building a TLAS from instances of BLASes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// TASK03: Prepare the geometry (instance) data</span>
+<span class="hljs-keyword">auto</span> instancesData = vk::AccelerationStructureGeometryInstancesDataKHR{
+    .arrayOfPointers = vk::False,
+    .data = instanceAddr
+};
+
+<span class="hljs-function">vk::AccelerationStructureGeometryDataKHR <span class="hljs-title">geometryData</span><span class="hljs-params">(instancesData)</span></span>;
+
+vk::AccelerationStructureGeometryKHR tlasGeometry{
+    .geometryType = vk::GeometryTypeKHR::eInstances,
+    .geometry = geometryData
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is then recorded in the build info structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">vk::AccelerationStructureBuildGeometryInfoKHR tlasBuildGeometryInfo{
+    .type = vk::AccelerationStructureTypeKHR::eTopLevel,
+    .mode = vk::BuildAccelerationStructureModeKHR::eBuild,
+    .geometryCount = <span class="hljs-number">1</span>,
+    .pGeometries = &amp;tlasGeometry
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we need to query the memory requirements for the TLAS:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-comment">// TASK03: Query the memory sizes that will be needed for this TLAS</span>
+vk::AccelerationStructureBuildSizesInfoKHR tlasBuildSizes =
+    device.getAccelerationStructureBuildSizesKHR(
+        vk::AccelerationStructureBuildTypeKHR::eDevice,
+        tlasBuildGeometryInfo,
+        { primitiveCount }
+);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And again we create the necessary buffers.</p>
+</div>
+<div class="paragraph">
+<p>To create the TLAS handle, we use <code>device.createAccelerationStructureKHR()</code> as before:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// TASK03: Create and store the TLAS handle</span>
+vk::AccelerationStructureCreateInfoKHR tlasCreateInfo{
+    .buffer = tlasBuffer,
+    .offset = <span class="hljs-number">0</span>,
+    .size = tlasBuildSizes.accelerationStructureSize,
+    .type = vk::AccelerationStructureTypeKHR::eTopLevel,
+};
+
+tlas = device.createAccelerationStructureKHR(tlasCreateInfo);
+
+<span class="hljs-comment">// Save the TLAS handle in the build info structure</span>
+tlasBuildGeometryInfo.dstAccelerationStructure = tlas;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And one more time, we need to prepare the build range for the TLAS. This is similar to the BLAS, but now we use the instance count. Then we can submit the command buffer to build the TLAS:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)"> <span class="hljs-comment">// TASK03: Prepare the build range for the TLAS</span>
+ vk::AccelerationStructureBuildRangeInfoKHR tlasRangeInfo{
+     .primitiveCount = primitiveCount,
+     .primitiveOffset = <span class="hljs-number">0</span>,
+     .firstVertex = <span class="hljs-number">0</span>,
+     .transformOffset = <span class="hljs-number">0</span>
+ };
+
+<span class="hljs-comment">// TASK03: Build the TLAS</span>
+<span class="hljs-keyword">auto</span> cmd = beginSingleTimeCommands();
+cmd-&gt;buildAccelerationStructuresKHR({ tlasBuildGeometryInfo }, { &amp;tlasRangeInfo });
+endSingleTimeCommands(*cmd);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Done! You have now created a TLAS that references all the BLASes for the submeshes in the model. The TLAS is ready to be used in ray queries in the fragment shader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_4_bind_the_acceleration_structure_to_the_shader"><a class="anchor" href="#_task_4_bind_the_acceleration_structure_to_the_shader"></a>Task 4: Bind the acceleration structure to the shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To make the acceleration structure available in the shader, we need to add a descriptor set binding for the TLAS. This is done in the <code>createDescriptorSetLayout()</code> function (you may ignore the higher bindings for now):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-comment">// TASK04: The acceleration structure uses binding 1</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span> global_bindings = {
+    vk::DescriptorSetLayoutBinding( <span class="hljs-number">0</span>, vk::DescriptorType::eUniformBuffer, <span class="hljs-number">1</span>, vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, <span class="hljs-literal">nullptr</span>),
+    vk::DescriptorSetLayoutBinding( <span class="hljs-number">1</span>, vk::DescriptorType::eAccelerationStructureKHR, <span class="hljs-number">1</span>, vk::ShaderStageFlagBits::eFragment, <span class="hljs-literal">nullptr</span>),
+    vk::DescriptorSetLayoutBinding( <span class="hljs-number">2</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>, vk::ShaderStageFlagBits::eFragment, <span class="hljs-literal">nullptr</span>),
+    vk::DescriptorSetLayoutBinding( <span class="hljs-number">3</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>, vk::ShaderStageFlagBits::eFragment, <span class="hljs-literal">nullptr</span>),
+    vk::DescriptorSetLayoutBinding( <span class="hljs-number">4</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>, vk::ShaderStageFlagBits::eFragment, <span class="hljs-literal">nullptr</span>)
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we need to update the descriptor set to bind the TLAS. This is done in the <code>updateDescriptorSets()</code> function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)">vk::WriteDescriptorSetAccelerationStructureKHR asInfo{
+    .accelerationStructureCount = <span class="hljs-number">1</span>,
+    .pAccelerationStructures = {&amp;*tlas}
+};
+
+vk::WriteDescriptorSet asWrite{
+    .pNext = &amp;asInfo,
+    .dstSet = globalDescriptorSets[i],
+    .dstBinding = <span class="hljs-number">1</span>,
+    .dstArrayElement = <span class="hljs-number">0</span>,
+    .descriptorCount = <span class="hljs-number">1</span>,
+    .descriptorType = vk::DescriptorType::eAccelerationStructureKHR
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And later on call <code>device.updateDescriptorSets()</code> with the TLAS included in the list:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::WriteDescriptorSet, 4&gt; descriptorWrites{bufferWrite, asWrite, indexBufferWrite, uvBufferWrite};
+
+device.updateDescriptorSets(descriptorWrites, {});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, add the corresponding attribute to the shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// TASK04: Acceleration structure binding</span>
+<span class="hljs-meta">[[vk::binding(1,0)]</span>]
+RaytracingAccelerationStructure accelerationStructure;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Re-build and run using:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 4</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You will see no visual difference, but rest assured, your Acceleration Structures are now set up and ready to be used in the fragment shader.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Previous: <a href="01_Dynamic_rendering.html" class="xref page">Dynamic rendering</a></p>
+</li>
+<li>
+<p>Next: <a href="03_Ray_query_shadows.html" class="xref page">Ray query shadows</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

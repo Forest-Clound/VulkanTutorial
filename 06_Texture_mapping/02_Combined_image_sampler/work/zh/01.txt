@@ -1,0 +1,106 @@
+# 06_Texture_mapping/02_Combined_image_sampler 译文
+
+@@ b001
+组合图像采样器
+
+@@ b002
+简介
+
+@@ b003
+在本教程的统一缓冲区部分，我们第一次接触了描述符。本章中，我们来看一种新的描述符类型：*组合图像采样器*（combined image sampler）。这种描述符让着色器能够通过采样器对象来访问图像资源，就像我们在上一章创建的那个采样器一样。
+
+@@ b004
+值得注意的是，Vulkan 通过不同的描述符类型，为着色器访问纹理的方式提供了灵活性。虽然本教程使用的是*组合图像采样器*，但 Vulkan 也支持为采样器（`vk::DescriptorType::eSampler`）和被采样图像（`vk::DescriptorType::eSampledImage`）分别使用独立描述符。使用独立描述符可以让你把同一个采样器与多张图像搭配复用，或者用不同的采样参数访问同一张图像。在有很多纹理使用相同采样配置的场景下，这样做效率可能更高。不过，组合图像采样器通常更方便，而且在某些硬件上，由于缓存使用经过优化，它还能提供更好的性能。
+
+@@ b005
+我们先修改描述符集布局、描述符池和描述符集，把这样一个组合图像采样器描述符包含进来。之后，我们会在 `Vertex` 中添加纹理坐标来替换颜色值，并修改片元着色器，让它从纹理读取颜色，而不再只是对顶点颜色做插值。
+
+@@ b006
+更新描述符
+
+@@ b007
+找到 `createDescriptorSetLayout` 函数，为组合图像采样器描述符添加一个 `vk::DescriptorSetLayoutBinding`。我们直接把它放在统一缓冲区之后的绑定里：
+
+@@ b009
+务必设置 `stageFlags`，表明我们打算在片元着色器中使用组合图像采样器描述符。片元的颜色正是在那里确定的。在顶点着色器中使用纹理采样也是可行的，例如用[高度图](https://en.wikipedia.org/wiki/Heightmap)动态使顶点网格变形。
+
+@@ b010
+我们还必须创建一个更大的描述符池，为组合图像采样器的分配腾出空间，办法是向 `vk::DescriptorPoolCreateInfo` 再添加一个类型为 `vk::DescriptorType::eCombinedImageSampler` 的 `vk::PoolSize`。找到 `createDescriptorPool` 函数，修改它以包含针对这种描述符的 `vk::DescriptorPoolSize`：
+
+@@ b012
+描述符池不够用，就是验证层不会捕获的一类问题的典型例子：从 Vulkan 1.1 起，如果池不够大，`vk::raii::Device::allocateDescriptorSets` 可能失败并抛出 `vk::OutOfPoolMemoryError` 异常，但驱动程序也可能尝试在内部解决这个问题。这意味着有时（取决于硬件、池大小和分配大小）驱动程序会放过一次超出描述符池限制的分配。另一些时候，`vk::raii::Device::allocateDescriptorSets` 则会失败并抛出 `vk::OutOfPoolMemoryError` 异常。如果分配在某些机器上成功、在另一些机器上失败，那会尤其让人沮丧。
+
+@@ b013
+由于 Vulkan 把分配的责任转移给了驱动程序，创建描述符池时，严格来说就不再要求某种类型（`vk::DescriptorType::eCombinedImageSampler` 等）的描述符分配数量不能超过创建池时相应 `descriptorCount` 成员指定的值。不过，这样做仍然是最佳实践，而且以后只要你启用了[最佳实践验证](https://vulkan.lunarg.com/doc/view/latest/windows/best_practices.html)，`VK_LAYER_KHRONOS_validation` 就会对这类问题发出警告。
+
+@@ b014
+最后一步是把实际的图像和采样器资源绑定到描述符集中的描述符上。找到 `createDescriptorSets` 函数。
+
+@@ b016
+组合图像采样器结构的资源必须在 `vk::DescriptorImageInfo` 结构体中指定，就像统一缓冲区描述符的缓冲区资源要在 `vk::DescriptorBufferInfo` 结构体中指定一样。上一章的那些对象就是在这里汇合到一起的。
+
+@@ b018
+必须用这个图像信息更新描述符，就像缓冲区那样。这次我们使用的是 `pImageInfo` 数组而不是 `pBufferInfo`。描述符现在已经准备好供着色器使用了！
+
+@@ b019
+纹理坐标
+
+@@ b020
+纹理映射还缺少一个重要的要素，那就是每个顶点实际的纹理坐标，常被称为“uv 坐标”（uv coordinates）。纹理坐标决定图像实际上如何映射到几何体上。
+
+@@ b022
+修改 `Vertex` 结构体，为纹理坐标添加一个 `vec2`。务必同时添加一个 `vk::VertexInputAttributeDescription`，这样我们才能在顶点着色器中把纹理坐标作为输入来访问。这是必需的，这样才能把纹理坐标传递给片元着色器，在整个正方形表面上进行插值。颜色在“着色器”一节末尾的附加示例中会用到，但显示图像并不需要它，可以删掉。只是别忘了相应地更新 `vertices` 数组和着色器。
+
+@@ b024
+在本教程中，我会简单地用纹理填满正方形：坐标从左上角的 `0, 0` 到右下角的 `1, 1`。欢迎尝试不同的坐标。试着使用小于 `0` 或大于 `1` 的坐标，看看寻址模式的效果！
+
+@@ b025
+着色器
+
+@@ b026
+最后一步是修改着色器，从纹理中采样颜色。我们首先需要修改顶点着色器，把纹理坐标传递给片元着色器：
+
+@@ b028
+你应该会看到类似下面图片的结果。记得重新编译着色器！
+
+@@ b029
+纹理坐标可视化
+
+@@ b030
+绿色通道表示水平坐标，红色通道表示垂直坐标。黑色和黄色的角证实了纹理坐标在整个正方形上从 `0, 0` 到 `1, 1` 正确地进行了插值。用颜色来可视化数据，就是着色器编程版的 `printf` 调试——实在没有更好的选择了！
+
+@@ b031
+在 Slang 中，一个采样器代表一个组合图像采样器描述符。在片元着色器中添加对它的引用：
+
+@@ b033
+对于其他类型的图像，有对应的 `sampler1D` 和 `sampler3D` 类型。务必在这里使用正确的绑定。
+
+@@ b035
+纹理用内置的 `texture` 函数{{tn|原文说内置 `texture` 函数；Slang 代码实际调用的是采样器的 `Sample` 方法。}}来采样。它接受一个 `sampler` 和一个坐标作为参数。采样器会在后台自动处理过滤和变换。现在运行应用程序，你应该能看到正方形上的纹理了：
+
+@@ b036
+正方形上的纹理
+
+@@ b037
+试着把纹理坐标缩放到大于 `1` 的值，体验一下各种寻址模式。例如，使用 `VK_SAMPLER_ADDRESS_MODE_REPEAT` 时，下面的片元着色器会得到下面图片中的结果：
+
+@@ b039
+正方形上的纹理（重复模式）
+
+@@ b040
+你还可以用顶点颜色来操纵纹理颜色：
+
+@@ b042
+我在这里把 RGB 通道和 alpha 通道分开处理，这样 alpha 通道就不会被缩放。
+
+@@ b043
+正方形上的纹理（着色后）
+
+@@ b044
+现在你已经知道如何在着色器中访问图像了！当与帧缓冲区中也会被写入的图像结合使用时，这是一种非常强大的技术。你可以把这些图像作为输入，实现一些很酷的效果，比如后处理和 3D 世界中的相机画面显示。
+
+@@ b045
+在[下一章](https://docs.vulkan.org/tutorial/latest/07_Depth_buffering.html)中，我们将学习如何添加深度缓冲来正确地对物体排序。
+
+@@ b046
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/26_texture_mapping.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/26_shader_textures.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/26_shader_textures.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/26_shader_textures.frag)

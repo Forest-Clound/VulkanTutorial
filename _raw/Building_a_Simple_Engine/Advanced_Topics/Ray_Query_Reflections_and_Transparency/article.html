@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Untitled :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<div class="sect1">
+<h2 id="_ray_query_reflections_and_transparency"><a class="anchor" href="#_ray_query_reflections_and_transparency"></a>Ray Query Reflections and Transparency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Ray queries make it straightforward to add reflection and refraction to a renderer without adopting a full ray tracing pipeline. In this engine, the Ray Query mode compute shader already computes primary visibility; we extend that shader with <strong>secondary rays</strong> to handle reflective and transmissive materials.</p>
+</div>
+<div class="paragraph">
+<p>This page explains the design in a way you can reuse in your own projects.</p>
+</div>
+<div class="sect2">
+<h3 id="_two_toggles_one_clear_mental_model"><a class="anchor" href="#_two_toggles_one_clear_mental_model"></a>Two toggles, one clear mental model</h3>
+<div class="paragraph">
+<p>Ray Query mode exposes two feature toggles:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Reflections</strong>: enables a reflection ray from the first hit.</p>
+</li>
+<li>
+<p><strong>Transparency/Refraction</strong>: enables a refraction ray for transmissive materials.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>There’s also a small quality knob:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Max secondary bounces</strong>: <code>0</code> disables secondary rays entirely; <code>1</code> enables a single bounce.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The point of the bounce cap is to keep performance predictable while still demonstrating how ray queries can be layered into a physically-based shading model.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_reflection_rays_one_bounce"><a class="anchor" href="#_reflection_rays_one_bounce"></a>Reflection rays (one bounce)</h3>
+<div class="paragraph">
+<p>At the first surface hit we have:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>the outgoing view direction <code>V</code></p>
+</li>
+<li>
+<p>the surface normal <code>N</code></p>
+</li>
+<li>
+<p>material parameters (roughness, metallic, and Fresnel base reflectance)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The reflection direction is the standard geometric reflection:</p>
+</div>
+<div class="paragraph">
+<p><code>R = reflect(-V, N)</code></p>
+</div>
+<div class="paragraph">
+<p>In the compute shader we trace a new ray from a small offset along the normal to avoid self-intersections:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>origin: <code>P + N * eps</code></p>
+</li>
+<li>
+<p>direction: <code>R</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>If the reflection ray hits something, we shade that hit using the same PBR path as the primary ray. If it misses, we use a stable sky/background function.</p>
+</div>
+<div class="paragraph">
+<p>The final reflection contribution is weighted by Fresnel and reduced by roughness:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>grazing angles reflect more</p>
+</li>
+<li>
+<p>rough surfaces reflect less strongly</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This keeps the result intuitive and stable.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_thin_glass_refraction_one_bounce"><a class="anchor" href="#_thin_glass_refraction_one_bounce"></a>Thin-glass refraction (one bounce)</h3>
+<div class="paragraph">
+<p>For transmissive materials we implement a “thin glass” model:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>a refraction ray gives you the view <strong>through</strong> the surface</p>
+</li>
+<li>
+<p>a reflection ray gives you the view <strong>on</strong> the surface</p>
+</li>
+<li>
+<p>Fresnel blends between them</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>We compute refraction using Snell’s law with a simple total internal reflection fallback.</p>
+</div>
+<div class="paragraph">
+<p>The refraction ray uses:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>origin: <code>P + refrDir * eps</code> (offset along the refraction direction)</p>
+</li>
+<li>
+<p>direction: <code>refrDir</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The transmitted result is blended with reflection using Fresnel, and then mixed into the base surface color using the material’s transmission factor.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_alpha_masked_surfaces_foliage"><a class="anchor" href="#_alpha_masked_surfaces_foliage"></a>Alpha-masked surfaces (foliage)</h3>
+<div class="paragraph">
+<p>Many real scenes use <strong>alpha masking</strong> for foliage and thin geometry. Alpha masking is different from regular blending:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>the surface is either present or absent per pixel</p>
+</li>
+<li>
+<p>the decision is driven by a baseColor alpha texture and an <code>alphaCutoff</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In a traditional ray tracing pipeline, alpha masking is often implemented in an any-hit shader. With ray queries, we can implement the same idea by controlling which candidate intersections get committed.</p>
+</div>
+<div class="paragraph">
+<p>The approach is:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Allow non-opaque candidates for alpha-masked instances.</p>
+</li>
+<li>
+<p>For each candidate triangle hit:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>compute the candidate UV</p>
+</li>
+<li>
+<p>sample baseColor alpha</p>
+</li>
+<li>
+<p>accept the candidate only when <code>alpha &gt;= alphaCutoff</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This produces correct visibility for masked geometry in primary rays, and it also keeps reflections/refractions consistent because they use the same traversal routine.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h3>
+<div class="ulist">
+<ul>
+<li>
+<p>Ray Query shader implementation:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>shaders/ray_query.slang</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Ray Query UI toggles and bounce cap:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

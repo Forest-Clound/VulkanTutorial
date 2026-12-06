@@ -1,0 +1,172 @@
+# ML_Inference/Third_Party_Libraries/05_directml 译文 3/3（b103–b160）
+
+@@ b103
+性能注意事项
+
+@@ b104
+共享资源集成也有开销：
+
+@@ b105
+**同步成本**：在栅栏上等待有一定的 CPU 开销。要尽量减少同步点的数量。
+
+@@ b106
+**内存布局**：对同一份数据，Vulkan 和 DirectX 12 的最优内存布局可能不同。你可能需要选一个双方都能接受的布局，哪怕它对谁都算不上最优。
+
+@@ b107
+**驱动开销**：在 API 之间共享资源需要驱动程序协调，这会带来一些开销。通常很小，但如果共享的资源很多，就会累积起来。
+
+@@ b108
+对大多数应用来说，省掉数据复制带来的收益远超这些成本。但对于极高频率的推理（以 120+ FPS 的帧率每帧都推理），你可能需要仔细做性能分析和优化。
+
+@@ b109
+通过 ONNX Runtime 使用 DirectML
+
+@@ b110
+虽然可以直接使用 DirectML，但大多数应用是通过 ONNX Runtime 的 DirectML 执行提供程序来用它的。这样能获得更高层的 API，同时仍然享有 DirectML 的性能。
+
+@@ b111
+为什么要用 ONNX Runtime？
+
+@@ b112
+与直接使用 DirectML 相比，ONNX Runtime 有几个优势：
+
+@@ b113
+**更简单的 API**：算子创建、图编译和内存管理都由 ONNX Runtime 负责，你只需加载模型、运行推理。
+
+@@ b114
+**模型格式支持**：ONNX Runtime 可以直接加载 ONNX 模型。若直接使用 DirectML，你就得自己解析模型格式、手动创建算子。
+
+@@ b115
+**跨平台**：ONNX Runtime 可运行于所有平台，由你选择用哪个执行提供程序。你可以在所有平台上默认使用 WebGPU 来获得 GPU 加速，因为它在 Windows 上由 DirectML 支撑，在 Linux/Android 上则由 Vulkan 支撑。不过，某些能力可能只出现在更具体的执行提供程序里，所以要按自己的需求调整。合理的做法是：在所有平台上都以 CPU 作为标准配置，其次考虑 WebGPU，再比如在 NVIDIA 上用 CUDA、在 Apple 平台上用 Metal。
+
+@@ b116
+**优化**：ONNX Runtime 会自动应用图优化——算子融合（operator fusion）、常量折叠（constant folding）、内存规划（memory planning）等。
+
+@@ b117
+对大多数应用来说，“ONNX Runtime + DirectML 执行提供程序”就是正确的选择。只有当你需要细粒度控制，或者有 ONNX Runtime 满足不了的特定需求时，才去直接使用 DirectML。
+
+@@ b118
+使用 DirectML 执行提供程序
+
+@@ b119
+在 ONNX Runtime 中启用 DirectML 很简单：
+
+@@ b121
+就这么简单。DirectML 的全部设置、算子创建和执行都由 ONNX Runtime 处理，在 Windows 上你的推理会自动用上 DirectML 加速。
+
+@@ b122
+经由 ONNX Runtime 与 Vulkan 集成
+
+@@ b123
+使用带 DirectML 的 ONNX Runtime 时，与 Vulkan 的集成遵循与直接使用 DirectML 相同的模式：
+
+@@ b124
+在 Vulkan 和 DirectX 12 之间创建共享内存
+
+@@ b125
+把输入数据复制到共享内存（或直接渲染到其中）
+
+@@ b126
+运行 ONNX Runtime 推理（内部使用 DirectML）
+
+@@ b127
+从共享内存读取结果
+
+@@ b128
+区别在于 DirectML 的细节由 ONNX Runtime 代劳：你不需要创建算子或编译图——这些 ONNX Runtime 都会替你做好。
+
+@@ b129
+性能：DirectML 与其他方案的比较
+
+@@ b130
+与 CUDA、TensorFlow Lite 以及其他方案相比，DirectML 的性能如何？
+
+@@ b131
+DirectML 与 CUDA 的对比
+
+@@ b132
+在 NVIDIA GPU 上，CUDA 通常比 DirectML 快。CUDA 的优化更成熟、编译器技术更好，而且直接访问硬件。对于 NVIDIA 专属的应用，CUDA 就是性能之王。
+
+@@ b133
+但差距正在缩小。DirectML 的元命令让厂商得以提供高度优化的实现。在元命令支持良好的新近 NVIDIA GPU 上，DirectML 与 CUDA 的性能差异往往只有 10-20%，而不是 2-3 倍。
+
+@@ b134
+在 AMD 和 Intel GPU 上，由于 CUDA 无法在非 NVIDIA 硬件上运行，DirectML 是 GPU 加速的唯一选择。DirectML 针对这些 GPU 做了优化，性能十分出色。
+
+@@ b135
+对于跨厂商的 Windows 应用，DirectML 的普遍加速通常比 CUDA 在 NVIDIA 硬件上的峰值性能更有价值。
+
+@@ b136
+DirectML 与 TensorFlow Lite 的对比
+
+@@ b137
+TensorFlow Lite 以移动端为重点，没有针对桌面 GPU 优化。在 Windows 桌面上，对大多数模型而言 DirectML 都明显快于 TensorFlow Lite。
+
+@@ b138
+TensorFlow Lite 的强项是移动端部署——在那里它的激进优化和小体积才真正重要。在 Windows 桌面上，这些优势相关性不大，DirectML 对桌面 GPU 更好的利用率占了上风。
+
+@@ b139
+DirectML 与 ONNX Runtime（通用后端）的对比
+
+@@ b140
+搭配 **WebGPU** 执行提供程序的 ONNX Runtime 是放之四海皆准的运行方式。在 Windows 平台上，WebGPU 会在幕后借助 DirectML 实现加速。
+
+@@ b141
+与纯 CPU 推理相比，DirectML 可带来 5-50 倍的提速。虽然对 Windows 专属软件来说，明确指定 DirectML 能提供最好的集成，但在 Windows 上，使用通用 WebGPU 执行提供程序的性能收益几乎完全相同，因此对大多数跨平台开发者来说，WebGPU 是更好的选择。
+
+@@ b142
+DirectML 的适用场景
+
+@@ b143
+DirectML 并不总是正确的选择。下面说说它大放异彩的时候，以及何时该考虑其他方案。
+
+@@ b144
+理想的使用场景
+
+@@ b145
+**Windows 专属应用**：如果你只为 Windows 开发（许多 PC 游戏、Windows 专用工具），DirectML 是自然的选择。
+
+@@ b146
+**跨厂商 GPU 支持**：如果用户的 GPU 五花八门（NVIDIA、AMD、Intel），DirectML 能确保每个人都得到加速。
+
+@@ b147
+**DirectX 12 应用**：如果你已经在用 DirectX 12 做渲染，DirectML 可以无缝集成。
+
+@@ b148
+**Windows 上的 Vulkan**：如果你在 Windows 上用 Vulkan 并想要 GPU 加速的机器学习，DirectML（配合共享资源集成）是一个强有力的选项。
+
+@@ b149
+**ONNX Runtime 用户**：如果你用 ONNX Runtime 做跨平台部署，在 Windows 上启用 DirectML 轻而易举，还能带来显著的提速。
+
+@@ b150
+何时考虑其他方案
+
+@@ b151
+**跨平台部署**：如果你需要在 Linux、macOS 或移动端部署，DirectML 帮不上忙。用搭配 **WebGPU** 后端的 ONNX Runtime 来获得通用的跨平台加速。
+
+@@ b152
+**NVIDIA 专属应用**：如果你确定所有用户都用 NVIDIA GPU，使用 **CUDA** 或 **TensorRT** 这类专门的执行提供程序可能会给你的特定硬件目标带来更好的性能。
+
+@@ b153
+**移动端部署**：DirectML 只面向桌面。移动端请用 TensorFlow Lite、PyTorch Mobile 或平台专属方案。
+
+@@ b154
+**Linux 开发**：DirectML 只能在 Windows 上用。在 Linux 上，请用 **WebGPU** 后端来获得通用的跨厂商加速，它会自动借助 **Vulkan** 来发挥性能。
+
+@@ b155
+小结
+
+@@ b156
+DirectML 是微软的 Windows 硬件加速机器学习方案，构建在 DirectX 12 之上，设计上可配合任何 GPU 工作。它厂商无关的路线确保了在 NVIDIA、AMD、Intel 和 Qualcomm 硬件上都能获得加速，对用户硬件五花八门的 Windows 应用来说非常理想。
+
+@@ b157
+它的架构沿袭 DirectX 12 的显式控制模型，提供全面的算子库、基于命令列表的执行和显式的内存管理。元命令在保持厂商中立的同时实现了硬件特定的优化。
+
+@@ b158
+通过共享资源（内存和栅栏）可以与 Vulkan 应用集成，在保持正确同步的同时消除数据复制。大多数应用经由 ONNX Runtime 的 DirectML 执行提供程序来使用 DirectML，它在保留 DirectML 性能优势的同时提供了更简单的 API。
+
+@@ b159
+DirectML 擅长 Windows 专属应用、跨厂商 GPU 支持，以及 Windows 上的 DirectX 12 或 Vulkan 应用。对于跨平台部署或移动应用，请考虑搭配平台合适后端的 ONNX Runtime 或 TensorFlow Lite。
+
+@@ b160
+[上一页：PyTorch Mobile](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/04_pytorch_mobile.html) \| [下一页：集成模式](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/06_integration_patterns.html)

@@ -1,0 +1,82 @@
+# OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/02_last_second_update 译文 1/1（b001–b028）
+
+@@ b001
+最后一刻更新
+
+@@ b002
+要实现延迟锁定（late latching），我们需要一种机制，让 GPU 能尽可能长时间地处于“就绪状态”。在 Vulkan 1.3 中，**时间线信号量**（timeline semaphore）与**同步 2**（Synchronization 2）的组合提供了完美的工具集。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于以下类别：**超越 OpenXR 标准**。
+
+@@ b005
+位姿由 OpenXR 提供，但“延迟锁定”这种特定的低延迟同步技术要用 Vulkan 的核心同步特性来实现。这是一项强大的优化，你用 Vulkan 亲自实现它，就能取得比标准集成更好的效果。
+
+@@ b006
+门控管线：提交前等待模式
+
+@@ b007
+把时间线信号量想象成一扇**数字闸门**。在“延迟锁定”的循环里，我们改变标准的操作顺序，把从位姿采样到像素显示之间的时间压到最短：
+
+@@ b008
+**CPU 录制命令**：我们用占位矩阵或帧开头拿到的“过时”数据录制整份命令缓冲区。
+
+@@ b009
+**CPU 提交工作**：我们用 `vkQueueSubmit2` 把命令缓冲区提交给 GPU。
+
+@@ b010
+**GPU 等待**：我们让 GPU 在管线的最开头（通常是顶点着色器阶段）**等待**，直到某个时间线信号量达到目标值。
+
+@@ b011
+**CPU 轮询**：GPU 守在闸门处时，CPU 可以腾出手来，持续向 OpenXR 轮询绝对最新的头部位姿。
+
+@@ b012
+**触发信号**：直到最后一刻，CPU 才更新内存中的矩阵并**触发**（signal）信号量。GPU 的闸门开启，绘制调用带着尽可能新鲜的数据开始执行。
+
+@@ b014
+阶段掩码的选择：在哪里等待？
+
+@@ b015
+一个关键的性能决策是 GPU 应该**在哪里**等待。在 `vk::SemaphoreSubmitInfo` 里，我们指定一个 `stageMask`。
+
+@@ b016
+**管线顶端（Top of Pipe）**：在这里等待的话，GPU 什么都做不了。
+
+@@ b017
+**顶点着色器**：在这里等待的话，GPU 仍然能执行“管线顶端”的工作，比如解析命令或抓取索引。只有真正需要顶点数据时它才会停住。
+
+@@ b018
+**片元着色器**：对延迟锁定来说这一步通常太晚了，因为几何体已经根据顶点位置完成了光栅化。
+
+@@ b019
+通过在**顶点着色器**阶段等待，我们既最大化了硬件利用率，又确保投影矩阵和视图矩阵像硬件所允许的那样新鲜。
+
+@@ b020
+进阶：实时调度与统一缓冲区更新
+
+@@ b021
+Vulkan 让我们能够实现 OpenXR 标准本身并不原生支持的晚绑定（late binding）：
+
+@@ b022
+**晚绑定的统一缓冲区更新**：利用 Vulkan 的**外部主机内存**（external host memory）和**一致性映射**（coherent mapping），你可以把包含变换矩阵的缓冲区直接映射到 CPU 可见的内存。这样即使命令缓冲区已经提交，CPU 仍然能更新头部位姿。
+
+@@ b023
+**高优先级队列**：运行时的合成器是高优先级的，而你的应用通常不是。你可以用 Vulkan 的**优先级队列**（priority queue）为延迟锁定的工作请求一条“高优先级”图形队列，确保你的更新永远不会被低优先级的后台任务抢占。
+
+@@ b024
+为什么这能消灭“漂移”
+
+@@ b025
+“漂移”（swim）是一种令人恶心的效果：当你移动头部时，虚拟物体似乎会微微漂浮或滑动。它的成因是**延迟差**（latency gap）——从引擎采样头部位姿到像素真正显示之间的那段时间。
+
+@@ b026
+使用提交前等待模式后，我们把这段延迟差从 \~10-15ms 缩短到 \~1-2ms。虚拟世界感觉“锚定”在物理空间上，因为 GPU 所用的视图矩阵是在第一个顶点被处理前仅仅几微秒才更新的。
+
+@@ b027
+关于同步的更多细节，请查阅官方的 [Vulkan 规范](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#synchronization)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/00_introduction.adoc)。
+
+@@ b028
+[上一页：延迟锁定与时间线信号量](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/01_introduction.html) \| [下一页：延迟锁定的实现](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/06_Late_Latching/03_implementation.html)

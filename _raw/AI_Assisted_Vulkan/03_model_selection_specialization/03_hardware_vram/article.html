@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hardware & VRAM Budgeting :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Hardware &amp; VRAM Budgeting</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_vram_is_a_shared_resource">VRAM is a shared resource</a></li><li data-level="1"><a href="#_vram_contention_and_swapping_to_system_ram">VRAM contention and swapping to system RAM</a></li><li data-level="1"><a href="#_calculating_your_actual_budget">Calculating your actual budget</a></li><li data-level="1"><a href="#_quantization">Quantization</a></li><li data-level="1"><a href="#_quantizing_a_model_yourself">Quantizing a model yourself</a></li><li data-level="1"><a href="#_if_vram_is_still_tight">If VRAM is still tight</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_vram_is_a_shared_resource"><a class="anchor" href="#_vram_is_a_shared_resource"></a>VRAM is a shared resource</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once you introduce a local AI assistant, you’re no longer only competing with other applications for CPU time — you’re competing with your own engine for VRAM. Treating this seriously means working out a budget rather than assuming things will fit.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_vram_contention_and_swapping_to_system_ram"><a class="anchor" href="#_vram_contention_and_swapping_to_system_ram"></a>VRAM contention and swapping to system RAM</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>VRAM isn’t a static bucket you fill once. With a local model running, your GPU is regularly switching between two demanding workloads:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>The LLM inference engine</strong>, holding the model’s weights in memory to generate output.</p>
+</li>
+<li>
+<p><strong>The Vulkan application</strong>, holding textures, buffers, and render targets.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>If the combined requirement exceeds your physical VRAM, the OS starts moving AI weights or Vulkan resources into much slower system RAM. This is bad for both sides: token generation can drop from ~50/s to single digits, and your application’s frame rate can fall into the single digits too.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_calculating_your_actual_budget"><a class="anchor" href="#_calculating_your_actual_budget"></a>Calculating your actual budget</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The model-size number on a download page isn’t the whole picture — you also need to account for the KV cache, the model’s short-term memory for the current conversation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">Total VRAM - (OS/Desktop + Vulkan Peak + (Model Size * Quantization) + KV Cache) = Safety Margin</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>OS/Desktop:</strong> typically 1.5–2GB on Windows/Linux.</p>
+</li>
+<li>
+<p><strong>Vulkan peak:</strong> the maximum VRAM your engine uses during a heavy debug session.</p>
+</li>
+<li>
+<p><strong>Model size × quantization:</strong> a 30B model (e.g. Qwen 3-Coder) at 4-bit (Q4_K_M) is roughly 18GB; a 12B model (e.g. Mistral-Nemo) is roughly 8GB.</p>
+</li>
+<li>
+<p><strong>KV cache:</strong> easy to overlook. At a 16k context window, this can add another 1–2GB.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Example: a 24GB card.</strong> On an RTX 4090 (24GB), with 6GB going to OS + Vulkan app and 18GB to Qwen 3-Coder (30B) at Q4_K_M, that’s <code>24 - (6 + 18) = 0GB</code> of margin. Any long conversation that grows the KV cache will push you into swapping. The fix is either a smaller model (Mistral-Nemo 12B or Llama 4 17B) or reducing the context window to something like 4,096 tokens to free up that 1–2GB.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_quantization"><a class="anchor" href="#_quantization"></a>Quantization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Running a model at full precision (FP16) usually isn’t necessary. Quantization reduces the bits used per weight — similar in spirit to texture compression (BC7, ASTC): you trade some precision for a large reduction in memory.</p>
+</div>
+<div class="paragraph">
+<p>4-bit (Q4_K_M) or 5-bit (Q5_K_M) is a reasonable default. At 4-bit, size drops by about 75% while reasoning ability on C++ code stays close to its original level. Going below 4-bit (e.g. 2-bit) tends to cause real degradation — the model starts making mistakes on the finer details of Vulkan’s state machine because the weights no longer encode them precisely enough.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_quantizing_a_model_yourself"><a class="anchor" href="#_quantizing_a_model_yourself"></a>Quantizing a model yourself</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Most people download pre-quantized models from HuggingFace, but it’s worth knowing how to do this yourself so you can take a freshly released FP16 model and fit it to your hardware.</p>
+</div>
+<div class="paragraph">
+<p>The main tool is <strong>llama.cpp</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Clone and build:</strong></p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">git <span class="hljs-built_in">clone</span> https://github.com/ggerganov/llama.cpp
+<span class="hljs-built_in">cd</span> llama.cpp
+make -j  <span class="hljs-comment"># Builds the quantize and convert binaries</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Convert to GGUF.</strong> Most models ship in HuggingFace <code>SafeTensors</code> format and need converting to GGUF for local inference:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">python3 convert_hf_to_gguf.py models/my_vulkan_model/</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Quantize.</strong> <code>Q4_K_M</code> is a reasonable balance of speed and accuracy:</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">./quantize models/my_vulkan_model/model-f16.gguf models/my_vulkan_model/model-Q4_K_M.gguf Q4_K_M</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Verify.</strong> A 32GB FP16 model should come out to roughly 18GB. Load it into Ollama or LM Studio and check the VRAM headroom for your swapchain.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_if_vram_is_still_tight"><a class="anchor" href="#_if_vram_is_still_tight"></a>If VRAM is still tight</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A few concrete options if your hardware is limited:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Limit the context window.</strong> Set <code>context_length</code> to something like 8192 in Ollama/LM Studio — usually enough for a few files of Vulkan code, and it saves 1.5GB or so versus the default.</p>
+</li>
+<li>
+<p><strong>Offload layers to CPU.</strong> With GGUF, you can move some layers off the GPU — e.g. 10 of 60 layers — trading roughly 20% inference speed for a few GB of VRAM back.</p>
+</li>
+<li>
+<p><strong>Use a second GPU.</strong> If you have a spare 8–12GB card, put it in a second PCIe slot and point Ollama at it exclusively, keeping your primary GPU dedicated to the Vulkan application.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Hardware budgeting is the unglamorous part of running a local AI setup, but understanding your VRAM footprint — and actively managing the KV cache and quantization — is what keeps the assistant from competing with your renderer for memory.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="04_rag_mcp_specialization.html" class="xref page">MCP &amp; RAG Specialization</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

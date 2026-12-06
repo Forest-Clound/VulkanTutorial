@@ -1,0 +1,69 @@
+b001 h1       L10    | Descriptor layout and buffer
+b002 h2       L12    | Introduction
+b003 p        L14    | We’re now able to pass arbitrary attributes to the vertex shader for each vertex, but what about global variables? We’re going to move on to 3D graphics from this chapter on, and that requires a model-view-projection matrix. We could include it as vertex data, but that’s a waste of memory, and it would require us to update the vertex buffer whenever the transformation changes. The transformation could easily change every single frame.
+b004 p        L16    | The right way to tackle this in Vulkan is to use *resource descriptors*. A descriptor is a way for shaders to freely access resources like buffers and images. We’re going to set up a buffer that contains the transformation matrices and have the vertex shader access them through a descriptor. Usage of descriptors consists of three parts:
+b005 li       L18    | Specify a descriptor set layout during pipeline creation
+b006 li       L19    | Allocate a descriptor set from a descriptor pool
+b007 li       L20    | Bind the descriptor set during rendering
+b008 p        L22    | The *descriptor set layout* specifies the types of resources that are going to be accessed by the pipeline, just like a render pass specifies the types of attachments that will be accessed. A *descriptor set* specifies the actual buffer or image resources that will be bound to the descriptors, just like a framebuffer specifies the actual image views to bind to render pass attachments. The descriptor set is then bound for the drawing commands just like the vertex buffers and framebuffer.
+b009 p        L24    | There are many types of descriptors, but in this chapter we’ll work with uniform buffer objects (UBO). We’ll look at other types of descriptors in future chapters, but the basic process is the same. Let’s say we have the data we want the vertex shader to have in a C struct like this:
+b010 code cpp      L27    (6 lines, kept as is)
+b011 h2       L35    | Vertex shader
+b012 p        L37    | Then we can copy the data to a `vk::raii::Buffer` and access it through a uniform buffer object descriptor from the vertex shader like this:
+b013 code slang    L40    (25 lines, kept as is)
+b014 p        L67    | We’re going to update the model, view and projection matrices every frame to make the rectangle from the previous chapter spin around in 3D. I will assume that you are familiar with MVP transformations. If you’re not, see [the resource](https://www.opengl-tutorial.org/beginners-tutorials/tutorial-3-matrices/) mentioned in the first chapter.
+b015 p        L69    | Modify the vertex shader to include the uniform buffer object like it was specified above. The line with `SV_Position` is changed to use the transformations to compute the final position in clip coordinates. Unlike the 2D triangles, the last component of the clip coordinates may not be `1`, which will result in a division when converted to the final normalized device coordinates on the screen. This is used in perspective projection as the *perspective division* and is essential for making closer objects look larger than objects that are further away.
+b016 h2       L71    | Fragment shader
+b017 p        L73    | The fragment shader stays the same as in the previous chapters:
+b018 code slang    L76    (4 lines, kept as is)
+b019 h2       L82    | Descriptor set layout
+b020 p        L84    | The next step is to define the UBO on the C++ side and to tell Vulkan about this descriptor in the vertex shader.
+b021 code cpp      L87    (6 lines, kept as is)
+b022 p        L95    | We can exactly match the definition in the shader using data types in GLM. The data in the matrices is binary compatible with the way the shader expects it, so we can later just `memcpy` a `UniformBufferObject` to a `vk::raii::Buffer`.
+b023 p        L97    | We need to provide details about every descriptor binding used in the shaders for pipeline creation, just like we had to do for every vertex attribute and its `location` index. We’ll set up a new function to define all of this information called `createDescriptorSetLayout`. It should be called right before pipeline creation, because we’re going to need it there.
+b024 code cpp      L100   (13 lines, kept as is)
+b025 p        L115   | Every binding needs to be described through a `vk::DescriptorSetLayoutBinding` struct.
+b026 code cpp      L118   (4 lines, kept as is)
+b027 p        L124   | The first two fields specify the `binding` used in the shader and the type of descriptor, which is a uniform buffer object. It is possible for the shader variable to represent an array of uniform buffer objects, and `descriptorCount` specifies the number of values in the array. This could be used to specify a transformation for each of the bones in a skeleton for skeletal animation, for example. Our MVP transformation is in a single uniform buffer object, so we’re using a `descriptorCount` of `1`.
+b028 p        L126   | We also need to specify in which shader stages the descriptor is going to be referenced. The `stageFlags` field can be a combination of `vk::ShaderStageFlagBits` values or the value `vk::ShaderStageFlagBits::eAllGraphics`. In our case, we’re only referencing the descriptor from the vertex shader.
+b029 p        L128   | The `pImmutableSamplers` field is only relevant for image sampling related descriptors, which we’ll look at later. You can leave this to its default value.
+b030 p        L130   | All the descriptor bindings are combined into a single `vk::raii::DescriptorSetLayout` object. Define a new class member above `pipelineLayout`:
+b031 code cpp      L133   (2 lines, kept as is)
+b032 p        L137   | We can then create it using `vk::raii::DescriptorSetLayout` constructor. This function accepts a simple `vk::DescriptorSetLayoutCreateInfo` with the array of bindings:
+b033 code cpp      L140   (4 lines, kept as is)
+b034 p        L146   | We need to specify the descriptor set layout during pipeline creation to tell Vulkan which descriptors the shaders will be using. Descriptor set layouts are specified in the pipeline layout object. Modify the `vk::PipelineLayoutCreateInfo` to reference the layout object:
+b035 code cpp      L149   (1 lines, kept as is)
+b036 p        L152   | You may be wondering why it’s possible to specify multiple descriptor set layouts here, because a single one already includes all of the bindings. We’ll get back to that in the next chapter, where we’ll look into descriptor pools and descriptor sets.
+b037 h2       L154   | Uniform buffer
+b038 p        L156   | In the next chapter we’ll specify the buffer that contains the UBO data for the shader, but we need to create this buffer first. We’re going to copy new data to the uniform buffer every frame, so it doesn’t really make any sense to have a staging buffer. It would just add extra overhead in this case and likely degrade performance instead of improving it.
+b039 p        L158   | We should have multiple buffers, because multiple frames may be in flight at the same time and we don’t want to update the buffer in preparation of the next frame while a previous one is still reading from it! Thus, we need to have as many uniform buffers as we have frames in flight, and write to a uniform buffer that is not currently being read by the GPU.
+b040 p        L160   | To that end, add new class members for `uniformBuffers`, and `uniformBuffersMemory`:
+b041 code cpp      L163   (6 lines, kept as is)
+b042 p        L171   | Similarly, create a new function `createUniformBuffers` that is called after `createIndexBuffer` and allocates the buffers:
+b043 code cpp      L174   (23 lines, kept as is)
+b044 p        L199   | We map the buffer right after creation using `vk::raii::DeviceMemory::mapMemory` to get a pointer to which we can write the data later on. The buffer stays mapped to this pointer for the application’s whole lifetime. This technique is called **"persistent mapping"** and works on all Vulkan implementations. Not having to map the buffer every time we need to update it increases performances, as mapping is not free.
+b045 h2       L201   | Updating uniform data
+b046 p        L203   | Create a new function `updateUniformBuffer` and add a call to it from the `drawFrame` function before submitting the next frame:
+b047 code cpp      L206   (24 lines, kept as is)
+b048 p        L232   | This function will generate a new transformation every frame to make the geometry spin around. We need to include two new headers to implement this functionality:
+b049 code cpp      L235   (4 lines, kept as is)
+b050 p        L241   | The `glm/gtc/matrix_transform.hpp` header exposes functions that can be used to generate model transformations like `glm::rotate`, view transformations like `glm::lookAt` and projection transformations like `glm::perspective`.
+b051 p        L243   | The `chrono` standard library header exposes functions to do precise timekeeping. We’ll use this to make sure that the geometry rotates 90 degrees per second regardless of frame rate.
+b052 code cpp      L246   (7 lines, kept as is)
+b053 p        L255   | The `updateUniformBuffer` function will start out with some logic to calculate the time in seconds since rendering has started with floating point accuracy.
+b054 p        L257   | We will now define the model, view and projection transformations in the uniform buffer object. The model rotation will be a simple rotation around the Z-axis using the `time` variable:
+b055 code cpp      L260   (2 lines, kept as is)
+b056 p        L264   | The `glm::rotate` function takes an existing transformation, rotation angle and rotation axis as parameters. The `glm::mat4(1.0f)` constructor returns an identity matrix. Using a rotation angle of `time * glm::radians(90.0f)` accomplishes the purpose of rotating 90 degrees per second.
+b057 code cpp      L267   (1 lines, kept as is)
+b058 p        L270   | For the view transformation I’ve decided to look at the geometry from above at a 45 degree angle. The `glm::lookAt` function takes the eye position, center position and up axis as parameters.
+b059 code cpp      L273   (2 lines, kept as is)
+b060 p        L277   | I’ve chosen to use a perspective projection with a 45 degree vertical field-of-view. The other parameters are the aspect ratio, near and far view planes. It is important to use the current swap chain extent to calculate the aspect ratio to take into account the new width and height of the window after a resize.
+b061 p        L279   | GLM was originally designed for OpenGL, where the Y coordinate of the clip coordinates is inverted compared to Vulkan. If you don’t compensate for that somewhere, the image will be rendered upside down.
+b062 p        L281   | One common way to compensate is to flip the sign of the Y scaling factor in the projection matrix (`ubo.proj[1][1] *= -1;`). That works, but it also flips the handedness of the projection matrix, which then requires flipping `frontFace` wherever back-face culling is enabled, and can trip up anything downstream that assumes a standard right-handed projection. Instead, we’ll apply the same correction at the viewport stage, where it doesn’t affect the projection matrix at all. Go back to the `vk::Viewport` you set up in [Command buffers](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/03_Drawing/01_Command_buffers.html) and give it a negative height:
+b063 code cpp      L284   (1 lines, kept as is)
+b064 p        L287   | Setting `y` to the full height and `height` to its negative flips the Y axis during the viewport transform, which is applied after clipping - the net effect on the final image is identical to flipping the projection matrix, but the projection matrix itself, and therefore its handedness, is left alone. This is core Vulkan functionality (promoted from `VK_KHR_maintenance1`), so no extra feature or extension needs to be enabled.
+b065 p        L289   | All of the transformations are defined now, so we can copy the data in the uniform buffer object to the current uniform buffer. This happens in exactly the same way as we did for vertex buffers, except without a staging buffer. As noted earlier, we only map the uniform buffer once, so we can directly write to it without having to map again:
+b066 code cpp      L292   (1 lines, kept as is)
+b067 p        L295   | Using a UBO this way is not the most efficient way to pass frequently changing values to the shader. A more efficient way to pass a small buffer of data to shaders is *push constants*. We may look at these in a future chapter.
+b068 p        L297   | In the [next chapter](https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/01_Descriptor_pool_and_sets.html) we’ll look at descriptor sets, which will actually bind the `vk::raii::Buffer`s to the uniform buffer descriptors so that the shader can access this transformation data.
+b069 p        L299   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/22_descriptor_layout.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

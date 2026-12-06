@@ -1,0 +1,44 @@
+b001 h1       L10    | The Compute Skinning Pipeline
+b002 h2       L12    | Why a Compute Shader?
+b003 p        L14    | In a traditional rendering pipeline, the vertex shader runs once per vertex, as the first stage of rasterization. This makes it an obvious candidate for skinning—the vertex shader already has access to each vertex’s position and attributes, and it can transform them before the triangle assembly and rasterization stages do their work.
+b004 p        L16    | However, the vertex shader has a fundamental constraint: its output is ephemeral. The results of a vertex shader invocation exist only for the duration of that draw call. Once the frame is rendered, those transformed positions are gone. No other system—not the physics engine, not the ray tracer—can read what the vertex shader produced. This is precisely the "pay for it twice" problem we identified in the introduction.
+b005 p        L18    | A **Compute Shader** is a general-purpose GPU program that runs outside the rasterization pipeline entirely. It reads from **Shader Storage Buffer Objects (SSBOs)** and writes its results back to other SSBOs. Those output buffers persist on the GPU and can be used by any subsequent pipeline stage or draw call. The compute shader runs once per frame, skins the mesh, and deposits the animated vertex data into a buffer that every downstream consumer can read at no additional cost.
+b006 p        L20    | This is the core architectural shift: we go from skinning as a **side effect of rendering** to skinning as a **dedicated, first-class step** in our frame pipeline.
+b007 h2       L22    | Buffer Architecture
+b008 p        L24    | Before writing a single line of shader code, it is worth designing the buffer layout carefully. A skinned character’s compute pipeline requires four key buffers:
+b009 p        L26    | **Input Vertex Buffer (Read-Only)**: This stores the mesh vertices in their rest pose—exactly as loaded from the glTF file. It never changes after the initial upload. It contains positions, normals, tangents, texture coordinates, and the joint indices and weights for each vertex.
+b010 p        L28    | **Joint Matrix Buffer (Write-Once-Per-Frame)**: This stores the array of pre-computed joint matrices we calculated on the CPU in the previous section. It is uploaded to the GPU at the beginning of each frame, after the animation system and scene graph have been updated. Its contents change every frame.
+b011 p        L30    | **Output Vertex Buffer (Write by Compute, Read by Everything Else)**: This is the key buffer. The compute shader writes the animated positions, normals, and tangents here. The rasterizer’s draw call uses this as its vertex input. The ray tracer’s BLAS update reads from it. The physics system can query it for surface queries.
+b012 p        L32    | **Indirect Draw Buffer (Optional but Recommended)**: For complex scenes with many animated characters, you may also want a buffer for GPU-driven indirect draw commands, but that is a more advanced topic we will address in a later chapter.
+b013 p        L34    | The C++ side of this setup looks like this:
+b014 code cpp      L37    (18 lines, kept as is)
+b015 p        L57    | Both the input and output vertex buffers should be created with the `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT` flag so the compute shader can read and write them via SSBO bindings. The output buffer additionally needs `VK_BUFFER_USAGE_VERTEX_BUFFER_BIT` so the rasterizer can use it directly as a vertex input source.
+b016 code cpp      L60    (6 lines, kept as is)
+b017 h2       L68    | The Compute Shader
+b018 p        L70    | Now we can write the actual skinning shader. We will use **Slang**, the modern GPU shading language that offers C++-like syntax and excellent cross-compilation support.
+b019 h3       L72    | Why Slang?
+b020 p        L74    | While you may be familiar with GLSL from the "Simple Engine," Slang offers several advantages for complex character pipelines: \* **Natural Alignment**: Slang automatically handles the alignment of structs to match SPIR-V standards, reducing the "padding bugs" common in GLSL SSBOs. \* **Modern Syntax**: It supports generics, interfaces, and operator overloading, making complex skinning math much cleaner. \* **C++ Compatibility**: Slang’s syntax is so close to C++ that you can often share struct definitions between your engine and your shaders.
+b021 p*       L77    | The **Slang compiler (`slangc`)** is bundled with the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), so if you have already installed the SDK to follow this tutorial, `slangc` should already be available in your PATH without any additional download. If you need a standalone installation or a newer version, binaries are also available on the [Slang GitHub releases page](https://github.com/shader-slang/slang/releases).
+b022 h3       L80    | Compiling and Loading Slang Shaders
+b023 p        L82    | Slang compiles `.slang` files into standard SPIR-V (`.spv`), which your Vulkan engine can load exactly like the GLSL shaders you used previously.
+b024 code cmake    L85    (7 lines, kept as is)
+b025 p        L94    | To load the shader, use your existing `VkShaderModule` creation code:
+b026 code cpp      L97    (7 lines, kept as is)
+b027 code slang    L107   (89 lines, kept as is)
+b028 p        L198   | The structure of this shader maps directly to the math we built in the previous section. Each thread processes exactly one vertex. It looks up the vertex’s four joint matrices, builds the blended skin matrix from them, and applies it to the position, normal, and tangent. The output goes into the shared buffer.
+b029 p        L200   | The thread group size of 64 is a common starting point for vertex-processing compute shaders. Modern GPU architectures process threads in groups of 32 or 64 (called a "warp" on NVIDIA and a "wave" on AMD). By aligning our thread group to these hardware boundaries, we avoid wasting processing lanes.
+b030 h2       L202   | Compute Pipeline Setup
+b031 p        L204   | To run our shader, we need to create a `VkComputePipeline`. This requires defining the descriptor set layout that matches our shader’s bindings.
+b032 code cpp      L207   (58 lines, kept as is)
+b033 h2       L267   | Dispatching the Compute Shader
+b034 p        L269   | On the CPU side, we need to dispatch this shader once per skinned mesh, per frame, with enough thread groups to cover all the vertices.
+b035 code cpp      L272   (26 lines, kept as is)
+b036 h2       L300   | Synchronization: The Pipeline Barrier
+b037 p        L302   | A critical detail that is easy to miss: after the compute shader writes to the output vertex buffer, we must insert a **pipeline barrier** before any other pipeline stage reads from it. Without this barrier, the GPU might start rasterizing with stale data from the previous frame while the compute shader is still writing the current frame’s results.
+b038 code cpp      L305   (25 lines, kept as is)
+b039 p        L332   | This barrier uses the Vulkan 1.3 `VkPipelineBarrier2` API, which allows us to express the source and destination stages with fine-grained granularity in a single call. The GPU’s scheduler will ensure the compute writes complete before any vertex input or ray tracing reads begin.
+b040 h2       L334   | The Frame Loop
+b041 p        L336   | With all the pieces in place, our per-frame compute skinning loop looks like this:
+b042 code cpp      L339   (28 lines, kept as is)
+b043 p        L369   | In the next section, we will look in detail at steps 6 and beyond—how the rasterizer, the ray tracing acceleration structure, and the physics system each consume the same output vertex buffer, and what the setup for each of those consumers looks like.
+b044 p        L371   | [Previous: The Mathematics of Skinning](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/02_skinning_math.html) \| [Next: Skin Once, Use Everywhere](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/04_shared_vertex_buffer.html)

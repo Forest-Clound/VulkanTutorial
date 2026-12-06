@@ -1,0 +1,85 @@
+# OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/04_memory_ownership_lifecycle 译文 1/1（b001–b032）
+
+@@ b001
+内存所有权生命周期
+
+@@ b002
+在标准的桌面 Vulkan 应用程序中，我们用 `vkAcquireNextImageKHR` 从交换链取得一个图像索引，用完之后再调用 `vkQueuePresentKHR`。在 OpenXR 中，这套流程被一个更明确的三步生命周期取代：**等待（Wait）**、**获取（Acquire）**和**释放（Release）**。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于这样一个类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+等待—获取—释放周期是 OpenXR 帧处理的核心同步机制。任何高性能空间引擎都必须正确实现它。
+
+@@ b006
+三步之舞：与合成器同步
+
+@@ b007
+桌面窗口可以在 GPU 一就绪时就开始处理图像，XR 头戴设备却不是这样——它是一块严格受时间约束的显示器。合成器在管理**异步重投影**这类高频任务的同时，通过一个三步生命周期让我们的渲染管线保持高效：
+
+@@ b008
+**等待**：“有没有可以开始绘制的图像？”
+
+@@ b009
+**获取**：“把那幅图像的索引给我，锁定它供我使用。”
+
+@@ b010
+**释放**：“我画完了，现在可以拿回去了。”
+
+@@ b011
+这支舞确保引擎和合成器永远不会同时访问同一块内存，避免“撕裂”或“卡顿”。
+
+@@ b012
+1. 等待（`xrWaitSwapchainImage`）
+
+@@ b013
+第一步是 `xrWaitSwapchainImage`。这个调用是一个阻塞操作，会一直等到 XR 运行时准备好让应用程序开始写入交换链中的下一幅图像。
+
+@@ b015
+**节奏控制与资源耗尽**：如果你的引擎渲染得比头戴设备的刷新率还快，`xrWaitSwapchainImage` 会阻塞你的引擎线程，起到天然的节奏调节作用。但如果你不及时释放图像，这个调用就会无限期阻塞，让整个引擎停摆。
+
+@@ b016
+2. 获取（`xrAcquireSwapchainImage`）
+
+@@ b017
+等待满足之后，我们调用 `xrAcquireSwapchainImage`。这个函数会指明我们应该渲染到交换链中的哪个具体图像索引上。
+
+@@ b019
+这个调用之后，我们的应用就正式“拥有”了 `imageIndex` 处的那幅图像。这是 Vulkan 层面的保证：合成器不再读取这块特定的显存。
+
+@@ b020
+3. 同步与布局转换
+
+@@ b021
+虽然所有权由 OpenXR 管理，Vulkan 侧的同步仍然归我们负责。我们使用**同步 2（Synchronization 2）**（Vulkan 1.3）在使用前把图像转换到 `VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL`。
+
+@@ b023
+4. 释放（`xrReleaseSwapchainImage`）
+
+@@ b024
+最后，命令缓冲区提交给 GPU 之后，我们调用 `xrReleaseSwapchainImage`。这是在告诉 XR 运行时：“我写完这幅图像了，你可以拿回去合成了。”
+
+@@ b026
+**异步重投影**：你 `Release` 图像之后，运行时会把它收进自己的高优先级队列。如果你的引擎错过了下一帧的期限，运行时会拿**最近一次**释放的图像，根据用户最新的头部动作对它进行“扭曲”，即使在性能下降时也能维持舒适感。
+
+@@ b027
+进阶：协调异步计算
+
+@@ b028
+OpenXR 管理着获取周期，而 Vulkan 的**时间线信号量**让你能与自己内部的异步计算队列或物理队列建立起细粒度的同步关系。
+
+@@ b029
+**细粒度释放**：你可以确保只有在渲染通道和一个次要计算通道（比如基于帧数据的实时音频合成）都完成之后，才释放图像。
+
+@@ b030
+**延迟监控**：你可以用 Vulkan 的**查询池（Query Pool）**监控自己的 GPU 时序，确保资源释放得足够快，避免引擎停摆。
+
+@@ b031
+更多细节请查阅官方的 [OpenXR 规范](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrWaitSwapchainImage)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/00_introduction.adoc)。
+
+@@ b032
+[上一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/03_raii_resource_integration.html) \| [下一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/05_incorporating_into_the_engine.html)

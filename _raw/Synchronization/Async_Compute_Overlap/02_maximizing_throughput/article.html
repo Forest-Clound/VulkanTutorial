@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Maximizing Throughput: Identifying Overlap Candidates :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Maximizing Throughput: Identifying Overlap Candidates</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_finding_the_holes_in_the_gpu">Finding the "Holes" in the GPU</a></li><li data-level="1"><a href="#_the_simple_engine_case_study_physics_and_audio_compute">The Simple Engine Case Study: Physics and Audio Compute</a></li><li data-level="1"><a href="#_the_dependency_architecture">The Dependency Architecture</a></li><li data-level="1"><a href="#_submitting_for_overlap">Submitting for Overlap</a><ul><li data-level="2"><a href="#_identifying_dedicated_queues">Identifying Dedicated Queues</a></li></ul></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_finding_the_holes_in_the_gpu"><a class="anchor" href="#_finding_the_holes_in_the_gpu"></a>Finding the "Holes" in the GPU</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To maximize GPU throughput, we need to think beyond the simple linear execution of our command buffers. We want to find workloads that are <strong>latency-bound</strong> (spending a lot of time waiting for memory or fixed-function units) and pair them with workloads that are <strong>compute-bound</strong> (using the GPU’s arithmetic units heavily).</p>
+</div>
+<div class="paragraph">
+<p>A classic example of this is the <strong>Shadow Pass</strong>. While the GPU is busy doing vertex processing and rasterizing depth-only geometry for shadows, many of the compute and shading units are sitting idle. This is a perfect "hole" that can be filled with an asynchronous compute task, such as a physics simulation or an occlusion culling pass.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_simple_engine_case_study_physics_and_audio_compute"><a class="anchor" href="#_the_simple_engine_case_study_physics_and_audio_compute"></a>The Simple Engine Case Study: Physics and Audio Compute</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In our <code>Simple Engine</code>, we have two major systems that are prime candidates for asynchronous compute: the <strong>Physics System</strong> (<code>physics_system.cpp</code>) and the <strong>Audio HRTF System</strong> (<code>audio_system.cpp</code>).</p>
+</div>
+<div class="paragraph">
+<p>The <code>PhysicsSystem</code> performs complex simulation tasks like integration and collision detection using GPU-accelerated compute shaders (<code>shaders/physics.slang</code>). Similarly, the <code>AudioSystem</code> uses a compute shader (<code>shaders/hrtf.slang</code>) to process audio spatialization (Head-Related Transfer Function) on the GPU.</p>
+</div>
+<div class="paragraph">
+<p>Currently, both systems follow a <strong>sequential, blocking</strong> pattern. For example, the physics simulation is submitted to the GPU, and the CPU immediately stalls at a fence:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Sequential Physics Dispatch (Current Engine)</span>
+physicsSystem-&gt;Update(deltaTime); <span class="hljs-comment">// Internally calls SimulatePhysicsOnGPU</span>
+
+<span class="hljs-comment">// Inside PhysicsSystem::SimulatePhysicsOnGPU:</span>
+<span class="hljs-comment">// 1. Submit compute commands to computeQueue</span>
+<span class="hljs-comment">// 2. ReadbackGPUPhysicsData: blocks on a fence (CPU STALL!)</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This CPU-side stall is a missed opportunity for overlap. To maximize throughput, we can re-architect this flow to be asynchronous by utilizing the engine’s dedicated <strong>Compute Queue</strong> (obtained via <code>renderer→GetComputeQueue()</code>). By submitting these tasks early in the frame and only synchronizing when the data is strictly necessary, we can keep both the graphics and compute hardware units fully occupied.</p>
+</div>
+<div class="paragraph">
+<p>Beyond physics and audio, the engine’s <strong>Forward+ Rendering</strong> path (see <code>ForwardPlus_Rendering.adoc</code>) is another prime candidate for overlap. The Forward+ compute pass (<code>forward_plus_cull.slang</code>) builds light lists for each tile on the screen. While this compute pass <strong>does</strong> require the depth buffer from the current frame to perform effective Z-culling, it doesn’t need to wait for the entire geometry pass to finish.</p>
+</div>
+<div class="paragraph">
+<p>If we use <strong>Timeline Semaphores</strong>, we can tell the compute queue to wait only until the <strong>Depth Pre-pass</strong> is complete. While the graphics queue continues with the main <strong>Opaque Geometry</strong> rendering, the compute queue can simultaneously be culling lights for those same pixels, perfectly overlapping the compute-heavy light assignment with the raster-heavy geometry processing.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_dependency_architecture"><a class="anchor" href="#_the_dependency_architecture"></a>The Dependency Architecture</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The key to allowing these workloads to overlap is the way we architect our dependencies. If we use a single, global timeline for everything, we might inadvertently create a bottleneck. Instead, we should use multiple timeline semaphores—one for each major "engine" of the GPU—and have them coordinate only when strictly necessary.</p>
+</div>
+<div class="paragraph">
+<p>For example, your graphics queue could signal a "Geometry Complete" value on its own timeline. Your compute queue could wait for that value before starting its work, while simultaneously continuing with other tasks that don’t depend on the geometry.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// Compute queue waiting for graphics geometry completion</span>
+<span class="hljs-keyword">auto</span> computeWaitInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *graphicsTimeline,
+    .value = geometryFrameValue,
+    .stageMask = vk::PipelineStageFlagBits2::eComputeShader
+};
+
+<span class="hljs-keyword">auto</span> computeSubmit = vk::SubmitInfo2{
+    .waitSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreInfos = &amp;computeWaitInfo,
+    <span class="hljs-comment">// ...</span>
+};
+
+computeQueue.submit2(computeSubmit);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_submitting_for_overlap"><a class="anchor" href="#_submitting_for_overlap"></a>Submitting for Overlap</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Simply having multiple queues isn’t enough. You also need to submit your work in a way that the hardware can actually parallelize. On most modern hardware, this means submitting your "background" compute work to a dedicated asynchronous compute queue.</p>
+</div>
+<div class="sect2">
+<h3 id="_identifying_dedicated_queues"><a class="anchor" href="#_identifying_dedicated_queues"></a>Identifying Dedicated Queues</h3>
+<div class="paragraph">
+<p>In Vulkan, queues are grouped into <strong>Queue Families</strong>. To get a truly asynchronous compute queue, you should look for a queue family that supports <code>vk::QueueFlagBits::eCompute</code> but NOT <code>vk::QueueFlagBits::eGraphics</code>. This ensures the hardware has a dedicated path for compute that doesn’t share the same front-end command processor as the graphics unit.</p>
+</div>
+<div class="paragraph">
+<p>Here is how we identify these dedicated families in our engine:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">uint32_t</span> computeQueueFamilyIndex = <span class="hljs-built_in">std</span>::numeric_limits&lt;<span class="hljs-keyword">uint32_t</span>&gt;::max();
+<span class="hljs-keyword">auto</span> queueFamilies = physicalDevice.getQueueFamilyProperties();
+
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; queueFamilies.size(); ++i) {
+    <span class="hljs-comment">// Look for a family that has compute but NOT graphics for true async</span>
+    <span class="hljs-keyword">if</span> ((queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eCompute) &amp;&amp;
+        !(queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eGraphics)) {
+        computeQueueFamilyIndex = i;
+        <span class="hljs-keyword">break</span>;
+    }
+}
+
+<span class="hljs-comment">// Fallback: if no dedicated compute family exists, use any that supports compute</span>
+<span class="hljs-keyword">if</span> (computeQueueFamilyIndex == <span class="hljs-built_in">std</span>::numeric_limits&lt;<span class="hljs-keyword">uint32_t</span>&gt;::max()) {
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; queueFamilies.size(); ++i) {
+        <span class="hljs-keyword">if</span> (queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eCompute) {
+            computeQueueFamilyIndex = i;
+            <span class="hljs-keyword">break</span>;
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By decoupling the submission of your compute work from your main graphics loop using these dedicated queues, you allow the driver to schedule them concurrently. If the graphics queue is momentarily stalled (e.g., waiting for the display or a cache flush), the compute queue can step in and keep the hardware busy.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll see a concrete implementation of this pattern: async post-processing.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_async_post_processing.html" class="xref page">Async Post-Processing</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

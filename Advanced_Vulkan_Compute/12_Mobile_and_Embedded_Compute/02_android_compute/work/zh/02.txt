@@ -1,0 +1,94 @@
+# Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute 译文 2/2（b063–b099）
+
+@@ b063
+一个移动端特有的细节是一致性（coherency）：如果你分配的堆是主机可见但**不是** `HOST_COHERENT`（某些芯片上很常见），就必须在 `memcpy` 之前调用 `vkInvalidateMappedMemoryRanges`，否则你可能读到过期的 CPU 缓存数据。
+
+@@ b064
+把分发挪出主线程
+
+@@ b065
+Android 在主（UI）线程上派发 UI 和输入事件，阻塞它超过几毫秒就会弹出 “Application Not Responding”（ANR，应用无响应）对话框。长时间运行的计算必须从工作线程提交，并用 `VkFence` 或时间线信号量同步回来，绝不要靠在 UI 线程上用 `vkQueueWaitIdle` 卡住渲染线程。
+
+@@ b066
+一个实用的模式是专门养一条计算线程，它从队列里取出任务、提交、等待栅栏，然后把结果发回 UI/渲染线程：
+
+@@ b068
+还要注意，Android 可能在一次分发还在执行中的时候就调用你的 `onPause`/`onDestroy` 并拆掉 `ANativeWindow`。要守护好你的计算提交，让它们在生命周期转换时要么干净地完成、要么被干净地取消，并且绝不要从计算线程触碰交换链。
+
+@@ b069
+在 Android 上使用 clvk
+
+@@ b070
+第 5 章介绍过 `clvk`，它是架在 Vulkan 之上、符合规范的 OpenCL 3.0 运行时。在 Android 上，同一个库让你能在设备的 Vulkan 驱动上运行现有的 OpenCL C 内核——以及任何调用 `clCreateContext`、`clEnqueueNDRangeKernel` 等函数的主机端代码——而内核和主机应用代码一行都不用改。
+
+@@ b071
+为 Android 构建 clvk
+
+@@ b072
+为 Android 交叉编译 `clvk` 需要 NDK。克隆 `clvk` 及其依赖，然后传入 CMake 的 Android 工具链文件：
+
+@@ b074
+`CLVK_COMPILER_AVAILABLE=OFF` 这个标志告诉 `clvk` 不要捆绑用于运行时内核编译的 `clspv`（体积很大）。取而代之，在**主机**上、构建期间用 `clspv` 把你的 OpenCL C 内核编译成 SPIR-V，把得到的 `.spv` 打包成 APK 资产，并在运行时加载。这和你处理原生 Vulkan 着色器用的是同一个模式，还能消除设备上的 JIT 编译开销。
+
+@@ b075
+构建会产出 `libOpenCL.so`。把它复制进你 Android 工程的 `jniLibs/arm64-v8a/` 目录，让 Gradle 打包器把它收进 APK。
+
+@@ b076
+从 NDK 代码加载 clvk 的 OpenCL 库
+
+@@ b077
+大多数设备上的 Android 并没有系统级的 OpenCL 加载器。在启动时、调用任何 OpenCL 函数之前，先显式加载 ``clvk’s `libOpenCL.so``：
+
+@@ b079
+对真实项目来说，更干净的做法是使用 **OpenCL-ICD-Loader**（[github.com/KhronosGroup/OpenCL-ICD-Loader](https://github.com/KhronosGroup/OpenCL-ICD-Loader)），并用 `OPENCL_ICD_LOADER_DISABLE_LAYER_SETTINGS=ON` 为 Android 编译。在 JNI 里、任何 OpenCL 调用之前，设置环境变量 `OPENCL_ICD_FILENAMES`，让它指向 `clvk` 的 `libOpenCL.so`：
+
+@@ b081
+Android 上完整的 clvk 工作流
+
+@@ b082
+下面是完整的流程：内核在主机上用 `clspv` 编译，打包成 APK 资产，运行时通过由 `clvk` 支撑的 OpenCL API 进行分发：
+
+@@ b083
+**主机构建步骤（在你的桌面上、Gradle 的 `compileShaders` 任务期间运行）：**
+
+@@ b085
+**设备运行时（NDK C++）：**
+
+@@ b087
+在底层，这些调用中的每一个都会被 `clvk` 翻译成 Vulkan 命令，提交到你的原生 Vulkan 代码本来也会使用的同一个驱动——以及同一个 `vkCmdDispatch`——上。功能上的结果完全相同。
+
+@@ b088
+在 Android 上什么时候用 clvk，什么时候用原生 Vulkan
+
+@@ b089
+两种做法都是正当的。正确的选择取决于你现有的代码库和约束条件：
+
+@@ b090
+| 标准 | clvk / OpenCL | 原生 Vulkan
+
+@@ b091
+| 现有的 OpenCL 代码库 | **完美契合**——零重写 | 需要移植内核和主机代码
+
+@@ b092
+| 子组和推送常量控制 | 有限 | 完整
+
+@@ b093
+| 二进制体积 | \+1–2 MB（`libOpenCL.so`） | 无额外开销
+
+@@ b094
+| 特性覆盖 | OpenCL 3.0 子集 | 完整的 Vulkan 特性集
+
+@@ b095
+| 性能分析器支持 | 有限（没有 GPU 帧捕获） | 完整的 AGI / 供应商工具支持
+
+@@ b096
+如果你在开始一个新的 Android 计算项目、此前没有 OpenCL 方面的积累，原生 Vulkan 计算能给你更多控制和更好的工具。如果你要移植一个现有的 OpenCL 库——某个视觉算法、某个 机器学习运行时，或某个物理求解器——`clvk` 往往是让它在设备上跑起来的最快路径。
+
+@@ b097
+小结
+
+@@ b098
+Android 上的计算就是你已经熟悉的那个 Vulkan，只是有三点要注意：查询并尊重**严苛得多**的设备限制；把 DRAM 流量当作功耗成本，而不只是延迟成本；利用统一内存来简化回读，同时依然遵守内存模型。对新项目，直接基于 NDK 的 Vulkan 头文件来构建，并使用 Android Studio 的原生调试器；要移植现有的 OpenCL 代码库，则把 `clvk` 作为共享库集成进来，并用 `clspv` 提前编译内核。下一节我们会把这些观察变成一套具体的优化策略。
+
+@@ b099
+[上一页：简介](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/01_introduction.html) \| [下一页：针对移动 GPU 的优化](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization.html)

@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Development: Rendering Approaches :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Mobile Development: Rendering Approaches</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_rendering_approaches_for_mobile_gpus">Rendering Approaches for Mobile GPUs</a><ul><li data-level="2"><a href="#_tile_based_rendering_tbr">Tile-Based Rendering (TBR)</a></li><li data-level="2"><a href="#_immediate_mode_rendering_imr">Immediate Mode Rendering (IMR)</a></li><li data-level="2"><a href="#_detecting_rendering_architecture">Detecting Rendering Architecture</a></li><li data-level="2"><a href="#_adapting_to_both_architectures">Adapting to Both Architectures</a></li><li data-level="2"><a href="#_best_practices_for_both_architectures">Best Practices for Both Architectures</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_rendering_approaches_for_mobile_gpus"><a class="anchor" href="#_rendering_approaches_for_mobile_gpus"></a>Rendering Approaches for Mobile GPUs</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile GPUs typically use different rendering architectures compared to desktop GPUs. Understanding these differences is crucial for optimizing your Vulkan application for mobile platforms. In this section, we’ll explore the two main rendering approaches: Tile-Based Rendering (TBR) and Immediate Mode Rendering (IMR).</p>
+</div>
+<div class="sect2">
+<h3 id="_tile_based_rendering_tbr"><a class="anchor" href="#_tile_based_rendering_tbr"></a>Tile-Based Rendering (TBR)</h3>
+<div class="paragraph">
+<p>Most modern mobile GPUs use a tile-based rendering architecture, also known as Tile-Based Deferred Rendering (TBDR) in some implementations.</p>
+</div>
+<div class="sect3">
+<h4 id="_how_tbr_works"><a class="anchor" href="#_how_tbr_works"></a>How TBR Works</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Tiling Phase</strong>: The screen is divided into small tiles (typically 16x16 or 32x32 pixels).</p>
+</li>
+<li>
+<p><strong>Binning Phase</strong>: The GPU determines which primitives (triangles) affect each tile.</p>
+</li>
+<li>
+<p><strong>Rendering Phase</strong>: For each tile:</p>
+<div class="olist loweralpha">
+<ol class="loweralpha" type="a">
+<li>
+<p>Load the primitives affecting that tile into on-chip memory.</p>
+</li>
+<li>
+<p>Render the primitives to the tile.</p>
+</li>
+<li>
+<p>Write the completed tile back to main memory.</p>
+</li>
+</ol>
+</div>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_advantages_of_tbr"><a class="anchor" href="#_advantages_of_tbr"></a>Advantages of TBR</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Reduced Memory Bandwidth</strong>: Since rendering happens in on-chip memory, there’s less traffic to main memory.</p>
+</li>
+<li>
+<p><strong>Power Efficiency</strong>: Lower memory bandwidth means lower power consumption, which is crucial for battery-powered devices.</p>
+</li>
+<li>
+<p><strong>Hidden Surface Removal</strong>: Many TBR GPUs perform early depth testing during the binning phase, reducing overdraw.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_optimizing_for_tbr"><a class="anchor" href="#_optimizing_for_tbr"></a>Optimizing for TBR</h4>
+<div class="paragraph">
+<p>To get the best performance from TBR GPUs, consider these optimizations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Transient Attachments</strong>: Use transient attachments for render targets that are only used within a render pass:</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">vk::AttachmentDescription depth_attachment{};
+depth_attachment.setFormat(depth_format);
+depth_attachment.setSamples(vk::SampleCountFlagBits::e1);
+depth_attachment.setLoadOp(vk::AttachmentLoadOp::eClear);
+depth_attachment.setStoreOp(vk::AttachmentStoreOp::eDontCare);  <span class="hljs-comment">// Don't store the result</span>
+depth_attachment.setStencilLoadOp(vk::AttachmentLoadOp::eDontCare);
+depth_attachment.setStencilStoreOp(vk::AttachmentStoreOp::eDontCare);
+depth_attachment.setInitialLayout(vk::ImageLayout::eUndefined);
+depth_attachment.setFinalLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal);
+
+<span class="hljs-comment">// When creating the image, mark the attachment as transient</span>
+vk::ImageCreateInfo image_info{};
+image_info.setImageType(vk::ImageType::e2D);
+image_info.setExtent(vk::Extent3D(width, height, <span class="hljs-number">1</span>));
+image_info.setMipLevels(<span class="hljs-number">1</span>);
+image_info.setArrayLayers(<span class="hljs-number">1</span>);
+image_info.setFormat(depth_format);
+image_info.setTiling(vk::ImageTiling::eOptimal);
+image_info.setInitialLayout(vk::ImageLayout::eUndefined);
+image_info.setUsage(vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransientAttachment);
+image_info.setSamples(vk::SampleCountFlagBits::e1);
+<span class="hljs-comment">// Prefer lazily allocated memory for transient attachments when supported</span>
+<span class="hljs-comment">// Choose memory with vk::MemoryPropertyFlagBits::eLazilyAllocated</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Render Pass Structure</strong>: Design your render passes to take advantage of
+tile-based rendering:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Use subpasses to keep rendering operations within the tile memory.</p>
+</li>
+<li>
+<p>Use the right load/store operations to minimize memory traffic.</p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Create a render pass with multiple subpasses</span>
+vk::SubpassDescription subpass1{};
+subpass1.setPipelineBindPoint(vk::PipelineBindPoint::eGraphics);
+subpass1.setColorAttachments(color_attachment_refs);
+subpass1.setDepthStencilAttachment(&amp;depth_attachment_ref);
+
+vk::SubpassDescription subpass2{};
+subpass2.setPipelineBindPoint(vk::PipelineBindPoint::eGraphics);
+subpass2.setInputAttachments(input_attachment_refs);  <span class="hljs-comment">// Use output from subpass1 as input</span>
+subpass2.setColorAttachments(final_color_attachment_refs);
+
+<span class="hljs-comment">// Create a dependency to ensure proper ordering</span>
+vk::SubpassDependency dependency{};
+dependency.setSrcSubpass(<span class="hljs-number">0</span>);
+dependency.setDstSubpass(<span class="hljs-number">1</span>);
+dependency.setSrcStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+dependency.setDstStageMask(vk::PipelineStageFlagBits::eFragmentShader);
+dependency.setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);
+dependency.setDstAccessMask(vk::AccessFlagBits::eInputAttachmentRead);
+
+<span class="hljs-comment">// Create the render pass</span>
+vk::RenderPassCreateInfo render_pass_info{};
+render_pass_info.setAttachments(attachments);
+render_pass_info.setSubpasses({subpass1, subpass2});
+render_pass_info.setDependencies(dependency);
+
+vk::RenderPass render_pass = device.createRenderPass(render_pass_info);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_best_practices_for_tbr"><a class="anchor" href="#_best_practices_for_tbr"></a>Best Practices for TBR</h4>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Avoid External Framebuffer Reads</strong>: Avoid reading from images that require the tile to be flushed to external memory and reloaded; this is expensive on TBR.</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Local, same-pixel reads from on-chip/tile memory are fine and encouraged on tile-based GPUs.</p>
+</li>
+<li>
+<p>In Vulkan, use input attachments within subpasses or the <code>VK_KHR_dynamic_rendering_local_read</code> capability to perform tile-local reads without leaving tile memory. This is often referred to as pixel-local storage (PLS) on tile-based architectures.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Optimize for Tile Size</strong>: Consider the tile size when designing your rendering algorithm. For example, if you know the tile size is 16x16, you might organize your data or algorithms to work efficiently with that size.</p>
+</li>
+</ul>
+</div>
+<div class="sect4">
+<h5 id="_attachment_loadstore_operations_on_tilers"><a class="anchor" href="#_attachment_loadstore_operations_on_tilers"></a>Attachment Load/Store Operations on Tilers</h5>
+<div class="paragraph">
+<p>On tile-based GPUs, correctly using loadOp and storeOp is one of the highest-impact optimizations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Clear attachments with loadOp = CLEAR and initialLayout = UNDEFINED when you don’t need previous contents. This avoids an external memory read for the tile.</p>
+</li>
+<li>
+<p>Use storeOp = DONT_CARE for attachments whose results are not needed after the render pass (e.g., transient depth or intermediate color targets). This can prevent flushing the tile back to main memory.</p>
+</li>
+<li>
+<p>For the swapchain image (or any image you will sample/transfer from later), use storeOp = STORE and set finalLayout appropriately (e.g., PRESENT_SRC_KHR for the swapchain).</p>
+</li>
+<li>
+<p>For MSAA, resolve within the same render pass so the hardware can resolve from tile memory and only store the resolved image to external memory.</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Color attachment that we clear and present</span>
+vk::AttachmentDescription color_attachment{};
+color_attachment.setFormat(swapchain_format);
+color_attachment.setSamples(vk::SampleCountFlagBits::e1);
+color_attachment.setLoadOp(vk::AttachmentLoadOp::eClear);
+color_attachment.setStoreOp(vk::AttachmentStoreOp::eStore); <span class="hljs-comment">// we need to present</span>
+color_attachment.setStencilLoadOp(vk::AttachmentLoadOp::eDontCare);
+color_attachment.setStencilStoreOp(vk::AttachmentStoreOp::eDontCare);
+color_attachment.setInitialLayout(vk::ImageLayout::eUndefined); <span class="hljs-comment">// no need to load previous contents</span>
+color_attachment.setFinalLayout(vk::ImageLayout::ePresentSrcKHR);
+
+<span class="hljs-comment">// Depth attachment used only within the pass</span>
+vk::AttachmentDescription depth_attachment{};
+depth_attachment.setFormat(depth_format);
+depth_attachment.setSamples(vk::SampleCountFlagBits::e1);
+depth_attachment.setLoadOp(vk::AttachmentLoadOp::eClear);
+depth_attachment.setStoreOp(vk::AttachmentStoreOp::eDontCare); <span class="hljs-comment">// don't flush depth to memory</span>
+depth_attachment.setStencilLoadOp(vk::AttachmentLoadOp::eDontCare);
+depth_attachment.setStencilStoreOp(vk::AttachmentStoreOp::eDontCare);
+depth_attachment.setInitialLayout(vk::ImageLayout::eUndefined);
+depth_attachment.setFinalLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>If you use dynamic rendering, the same rules apply via vk::RenderingAttachmentInfo loadOp/storeOp fields.
+See Vulkan Guide for background: Render Passes and Subpasses, Tile-based GPUs.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_pipelining_on_tilers_subpass_dependencies_and_by_region"><a class="anchor" href="#_pipelining_on_tilers_subpass_dependencies_and_by_region"></a>Pipelining on Tilers: Subpass Dependencies and BY_REGION</h5>
+<div class="paragraph">
+<p>Tile-based GPUs benefit from fine-grained synchronization that keeps work and data on-chip:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Prefer subpasses with input attachments to keep producer/consumer within the same render pass, enabling tile-local reads.</p>
+</li>
+<li>
+<p>Use vk::DependencyFlagBits::eByRegion to scope hazards to the pixel regions actually written/read, avoiding unnecessary tile flushes.</p>
+</li>
+<li>
+<p>Avoid over-broad barriers (e.g., ALL_COMMANDS, MEMORY_READ/WRITE) that serialize the pipeline and may force external memory traffic. Use precise stage/access masks.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Example: dependency from a color-writing subpass to a subpass that reads that color as an input attachment.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">vk::SubpassDependency dep{};
+dep.setSrcSubpass(<span class="hljs-number">0</span>);
+dep.setDstSubpass(<span class="hljs-number">1</span>);
+dep.setSrcStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+dep.setDstStageMask(vk::PipelineStageFlagBits::eFragmentShader);
+dep.setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);
+dep.setDstAccessMask(vk::AccessFlagBits::eInputAttachmentRead);
+dep.setDependencyFlags(vk::DependencyFlagBits::eByRegion);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Example: external dependency to the first subpass of a render pass, allowing pipelining with prior pass while limiting scope by region.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">vk::SubpassDependency externalDep{};
+externalDep.setSrcSubpass(VK_SUBPASS_EXTERNAL);
+externalDep.setDstSubpass(<span class="hljs-number">0</span>);
+externalDep.setSrcStageMask(vk::PipelineStageFlagBits::eColorAttachmentOutput);
+externalDep.setDstStageMask(vk::PipelineStageFlagBits::eEarlyFragmentTests | vk::PipelineStageFlagBits::eColorAttachmentOutput);
+externalDep.setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite);
+externalDep.setDstAccessMask(vk::AccessFlagBits::eDepthStencilAttachmentWrite | vk::AccessFlagBits::eColorAttachmentWrite);
+externalDep.setDependencyFlags(vk::DependencyFlagBits::eByRegion);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>With Synchronization2 (vkCmdPipelineBarrier2 and friends) avoid ALL_COMMANDS and prefer the minimal set of stages/access that capture your hazard. Use render pass/subpass structure when possible—it’s the most tiler-friendly way to express pipelining.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>For further guidance, see the <a href="#https://docs.vulkan.org/guide/latest/">Vulkan Guide</a> topics on Tile-based GPUs, Render Passes, and Synchronization.</p>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_memory_management"><a class="anchor" href="#_memory_management"></a>Memory Management</h5>
+<div class="paragraph">
+<p>To improve the efficiency of memory allocation in TBR architectures:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Select Optimal Memory Types</strong>: Choose the best matching memory type (with the appropriate VkMemoryPropertyFlags) when using vkAllocateMemory.</p>
+</li>
+<li>
+<p><strong>Batch Allocations</strong>: For each type of resource (e.g., index buffer, vertex buffer, and uniform buffer), allocate large chunks of memory with a specific size in one go when possible.</p>
+</li>
+<li>
+<p><strong>Reuse Memory Resources</strong>: Let multiple passes take turns using the allocated memory through time slicing.</p>
+</li>
+<li>
+<p><strong>Use Cached Memory When Appropriate</strong>: Consider using VK_MEMORY_PROPERTY_HOST_CACHED_BIT and manually flushing memory when it may be accessed by the CPU. This is often more efficient than VK_MEMORY_PROPERTY_HOST_COHERENT_BIT because the driver can refresh a large block of memory at once.</p>
+</li>
+<li>
+<p><strong>Minimize Allocation Calls</strong>: Avoid frequent calls to vkAllocateMemory. The number of memory allocations is limited by maxMemoryAllocationCount.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_shader_optimizations"><a class="anchor" href="#_shader_optimizations"></a>Shader Optimizations</h5>
+<div class="paragraph">
+<p>Optimizing shaders for TBR architectures can significantly improve performance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Vectorized Memory Access</strong>: Access memory in a vectorized manner to reduce access cycles and bandwidth. For example:</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl"><span class="hljs-comment">// Recommended: Vectorized access</span>
+struct TileStructSample {
+    <span class="hljs-type">vec4</span> data;
+};
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> idx = <span class="hljs-number">0</span>u;
+    TileStructSample ts[<span class="hljs-number">3</span>];
+    <span class="hljs-keyword">while</span> (idx &lt; <span class="hljs-number">3</span>u) {
+        ts[<span class="hljs-type">int</span>(idx)].data = a;
+        idx++;
+    }
+}
+
+<span class="hljs-comment">// Not recommended: Non-vectorized access</span>
+struct TileStructSample {
+    <span class="hljs-type">float</span> data1;
+    <span class="hljs-type">float</span> data2;
+    <span class="hljs-type">float</span> data3;
+    <span class="hljs-type">float</span> data4;
+};
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> idx = <span class="hljs-number">0</span>u;
+    TileStructSample ts[<span class="hljs-number">3</span>];
+    <span class="hljs-keyword">while</span> (idx &lt; <span class="hljs-number">3</span>u) {
+        ts[<span class="hljs-type">int</span>(idx)].data1 = a;
+        ts[<span class="hljs-type">int</span>(idx)].data2 = b;
+        ts[<span class="hljs-type">int</span>(idx)].data3 = c;
+        ts[<span class="hljs-type">int</span>(idx)].data4 = d;
+        idx++;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Optimize Uniform Buffers</strong>: Consider using push constants or macro constants instead of uniform buffers for small data. Avoid dynamic indexing when possible.</p>
+</li>
+<li>
+<p><strong>Minimize Branching</strong>: Reduce complex branch structures, branch nesting, and loop structures as they can harm parallelism.</p>
+</li>
+<li>
+<p><strong>Use Half-Precision</strong>: When appropriate, use half-precision floats to reduce bandwidth and power consumption. In SPIR-V, use relaxed-precision decoration on variables or results.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect4">
+<h5 id="_depth_testing_optimizations"><a class="anchor" href="#_depth_testing_optimizations"></a>Depth Testing Optimizations</h5>
+<div class="paragraph">
+<p>Proper depth testing is crucial for TBR performance:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Enable Depth Testing and Writing</strong>: This allows the GPU to cull hidden primitives and reduce overdraw.</p>
+</li>
+<li>
+<p><strong>Avoid Operations That Disable Early-Z</strong>: The following operations can prevent effective early depth testing:</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Using the discard instruction in fragment shaders</p>
+</li>
+<li>
+<p>Writing to gl_FragDepth (GLSL) SV_Depth (slang) explicitly</p>
+</li>
+<li>
+<p>Using storage images or storage buffers</p>
+</li>
+<li>
+<p>Using gl_SampleMask (GLSL explicit way to turn on/off specific pixels)</p>
+</li>
+<li>
+<p>Enabling both depth bounds and depth write</p>
+</li>
+<li>
+<p>Enabling both blending and depth write</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Consistent Compare Operations</strong>: When using compareOp, try to keep the values consistent for each draw in the render pass.</p>
+</li>
+<li>
+<p><strong>Clear Attachments Properly</strong>: Attachments should be cleared at the beginning of the render pass, or when no valid compareOp value is assigned to previous draw calls.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_immediate_mode_rendering_imr"><a class="anchor" href="#_immediate_mode_rendering_imr"></a>Immediate Mode Rendering (IMR)</h3>
+<div class="paragraph">
+<p>Traditional desktop GPUs and some older mobile GPUs use an immediate mode rendering architecture.</p>
+</div>
+<div class="sect3">
+<h4 id="_how_imr_works"><a class="anchor" href="#_how_imr_works"></a>How IMR Works</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Vertex Processing</strong>: Process vertices and assemble primitives.</p>
+</li>
+<li>
+<p><strong>Rasterization</strong>: Convert primitives to fragments.</p>
+</li>
+<li>
+<p><strong>Fragment Processing</strong>: Process each fragment and write the result directly to the framebuffer in main memory.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_advantages_of_imr"><a class="anchor" href="#_advantages_of_imr"></a>Advantages of IMR</h4>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Simplicity</strong>: The rendering model is more straightforward and matches the traditional graphics pipeline.</p>
+</li>
+<li>
+<p><strong>Flexibility</strong>: Some algorithms that require reading from the framebuffer are easier to implement.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_optimizing_for_imr"><a class="anchor" href="#_optimizing_for_imr"></a>Optimizing for IMR</h4>
+<div class="paragraph">
+<p>If your target device uses IMR, consider these optimizations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Front-to-Back Rendering</strong>: Render opaque objects from front to back to minimize overdraw.</p>
+</li>
+<li>
+<p><strong>Early-Z</strong>: Use depth testing to reject fragments early in the pipeline.</p>
+</li>
+<li>
+<p><strong>Occlusion Culling</strong>: Implement occlusion culling to avoid rendering objects that won’t be visible.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_detecting_rendering_architecture"><a class="anchor" href="#_detecting_rendering_architecture"></a>Detecting Rendering Architecture</h3>
+<div class="paragraph">
+<p>Vulkan doesn’t provide a direct way to determine if a GPU uses TBR or IMR. However, you can make educated guesses based on the device vendor and model:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">is_likely_tbr_gpu</span><span class="hljs-params">(vk::PhysicalDevice physical_device)</span> </span>{
+    vk::PhysicalDeviceProperties props = physical_device.getProperties();
+
+    <span class="hljs-comment">// Most mobile GPUs from these vendors use TBR</span>
+    <span class="hljs-keyword">if</span> (props.vendorID == <span class="hljs-number">0x5143</span>) {  <span class="hljs-comment">// Qualcomm</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+    <span class="hljs-keyword">if</span> (props.vendorID == <span class="hljs-number">0x1010</span>) {  <span class="hljs-comment">// PowerVR (Imagination Technologies)</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+    <span class="hljs-keyword">if</span> (props.vendorID == <span class="hljs-number">0x13B5</span>) {  <span class="hljs-comment">// ARM Mali</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+    <span class="hljs-keyword">if</span> (props.vendorID == <span class="hljs-number">0x19E5</span>) {  <span class="hljs-comment">// Huawei</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-comment">// Apple GPUs are also TBR</span>
+    <span class="hljs-keyword">if</span> (props.vendorID == <span class="hljs-number">0x106B</span>) {  <span class="hljs-comment">// Apple</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+    }
+
+    <span class="hljs-comment">// For other vendors, you might need to maintain a list of known TBR GPUs</span>
+    <span class="hljs-comment">// or just assume desktop GPUs are IMR and mobile GPUs are TBR</span>
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_adapting_to_both_architectures"><a class="anchor" href="#_adapting_to_both_architectures"></a>Adapting to Both Architectures</h3>
+<div class="paragraph">
+<p>The best approach is to design your engine to work well on both TBR and IMR architectures:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Detect the Architecture</strong>: Use heuristics to detect the likely architecture.</p>
+</li>
+<li>
+<p><strong>Conditional Optimizations</strong>: Apply different optimizations based on the
+detected architecture:</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">configure_rendering_pipeline</span><span class="hljs-params">(vk::PhysicalDevice physical_device)</span> </span>{
+    <span class="hljs-keyword">bool</span> is_tbr = is_likely_tbr_gpu(physical_device);
+
+    <span class="hljs-keyword">if</span> (is_tbr) {
+        <span class="hljs-comment">// TBR optimizations</span>
+        use_transient_attachments = <span class="hljs-literal">true</span>;
+        prioritize_subpass_dependencies = <span class="hljs-literal">true</span>;
+        avoid_framebuffer_reads = <span class="hljs-literal">true</span>;
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// IMR optimizations</span>
+        use_front_to_back_sorting = <span class="hljs-literal">true</span>;
+        prioritize_early_z = <span class="hljs-literal">true</span>;
+        implement_occlusion_culling = <span class="hljs-literal">true</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Fallback Strategy</strong>: If you can’t determine the architecture, optimize for
+TBR, as those optimizations generally don’t harm IMR performance significantly.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_best_practices_for_both_architectures"><a class="anchor" href="#_best_practices_for_both_architectures"></a>Best Practices for Both Architectures</h3>
+<div class="paragraph">
+<p>Regardless of the rendering architecture, these practices will help optimize performance:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Minimize State Changes</strong>: Group draw calls by material to reduce state changes.</p>
+</li>
+<li>
+<p><strong>Batch Similar Objects</strong>: Use instancing or batching to reduce draw call overhead.</p>
+</li>
+<li>
+<p><strong>Use Appropriate Synchronization</strong>: Use the minimum synchronization required to ensure correct rendering.</p>
+</li>
+<li>
+<p><strong>Profile on Target Devices</strong>: Always test your optimizations on actual target devices.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore Vulkan extensions that can help you optimize performance on mobile devices, particularly those that leverage the tile-based architecture.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_performance_optimizations.html" class="xref page">Previous: Performance Optimizations</a> | <a href="05_vulkan_extensions.html" class="xref page">Next: Vulkan Extensions for Mobile</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

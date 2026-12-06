@@ -1,0 +1,1491 @@
+<!--
+  Bilingual edition of one web page, assembled by scripts/build.py.
+  Page template, styles and scripts: SPDX-License-Identifier: MIT
+  The original author, the source URL and the licenses of the content are named in the footer.
+-->
+<!DOCTYPE html>
+<html lang="en" data-lang="src">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera &amp; Transformations: Camera Implementation · English/中文</title>
+<meta name="description" content="Now that we understand the mathematical foundations and transformation matrices, let’s implement a flexible camera system for our Vulkan application. We’ll create a camera class that can be used to na">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a41e22'/%3E%3Ctext x='16' y='17' text-anchor='middle' dominant-baseline='central' font-size='16' font-weight='700' font-family='sans-serif' fill='%23fff'%3E%E8%AF%91%3C/text%3E%3C/svg%3E">
+<script>
+// Applied before first paint so a remembered language/theme does not flash.
+// ?lang=src|tgt|both (or a language tag such as zh-CN) overrides the remembered choice.
+(function () {
+  try {
+    var L = {"src": "en", "tgt": "zh-CN"};
+    var base = function (tag) { return tag.toLowerCase().split('-')[0]; };
+    var pick = function (v) {
+      if (!v) return null;
+      v = String(v).toLowerCase();
+      if (v === 'both') return 'both';
+      if (v === 'tgt' || v === L.tgt.toLowerCase() || v === base(L.tgt)) return 'tgt';
+      if (v === 'src' || v === L.src.toLowerCase() || v === base(L.src)) return 'src';
+      return null;
+    };
+    var lang = pick(new URLSearchParams(location.search).get('lang')) || pick(localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang'));
+    if (lang) document.documentElement.setAttribute('data-lang', lang);
+    var theme = localStorage.getItem("docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.setAttribute('data-theme', theme);
+  } catch (e) {}
+})();
+</script>
+<style>
+/*
+Styles of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+Language classes: `.src` = source language, `.tgt` = translation. <html data-lang="src|tgt|both">
+switches what is visible; `.bi` elements hold one span per language and show both when `.reveal`.
+*/
+:root {
+  color-scheme: light;
+  --font: "Segoe UI", system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --mono: "Cascadia Code", "JetBrains Mono", "Fira Code", Consolas, "SF Mono", Menlo, monospace;
+  --bg: #ffffff;
+  --bg-soft: #f6f8fa;
+  --bg-top: rgba(255, 255, 255, 0.86);
+  --fg: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --link: #0b5cad;
+  --accent: #a41e22;
+  --accent-soft: #fbecec;
+  --accent-contrast: #ffffff;
+  --pair-bg: #f1f6fc;
+  --pair-border: #3b82c4;
+  --code-bg: #f6f8fa;
+  --code-border: #e2e8ee;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.12);
+  --sel: rgba(164, 30, 34, 0.16);
+  --ok: #1a7f37;
+  --c-info: #0969da; --c-tip: #1a7f37; --c-note: #57606a; --c-warn: #9a6700; --c-danger: #cf222e;
+  --t-info: rgba(9, 105, 218, 0.07); --t-tip: rgba(26, 127, 55, 0.08); --t-note: rgba(87, 96, 106, 0.08);
+  --t-warn: rgba(154, 103, 0, 0.09); --t-danger: rgba(207, 34, 46, 0.07);
+  --tok-kw: #cf222e; --tok-ty: #0550ae; --tok-fn: #8250df; --tok-c: #6e7781; --tok-s: #0a3069; --tok-n: #0550ae;
+  --tok-const: #953800; --tok-ns: #953800; --tok-mem: #116329; --tok-attr: #953800;
+  /* build.py overrides these per language pair: margin tags, line heights of the two scripts */
+  --tag-hover: "译"; --tag-src: "EN"; --tag-tgt: "中文"; --lh-src: 1.7; --lh-tgt: 1.9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+    --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+    --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+    --pair-bg: #141d29; --pair-border: #5aa0e6;
+    --code-bg: #11161d; --code-border: #262d36;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+    --sel: rgba(240, 106, 110, 0.32);
+    --ok: #3fb950;
+    --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+    --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+    --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0d1117; --bg-soft: #161b22; --bg-top: rgba(13, 17, 23, 0.86);
+  --fg: #e6edf3; --muted: #9198a1; --border: #30363d; --link: #71b2ff;
+  --accent: #f06a6e; --accent-soft: #2a1719; --accent-contrast: #1f2328;
+  --pair-bg: #141d29; --pair-border: #5aa0e6;
+  --code-bg: #11161d; --code-border: #262d36;
+  --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  --sel: rgba(240, 106, 110, 0.32);
+  --ok: #3fb950;
+  --c-info: #58a6ff; --c-tip: #3fb950; --c-note: #9198a1; --c-warn: #d29922; --c-danger: #ff7b72;
+  --tok-kw: #ff7b72; --tok-ty: #79c0ff; --tok-fn: #d2a8ff; --tok-c: #8b949e; --tok-s: #a5d6ff; --tok-n: #79c0ff;
+  --tok-const: #ffa657; --tok-ns: #ffa657; --tok-mem: #7ee787; --tok-attr: #ffa657;
+}
+
+* { box-sizing: border-box; }
+html { --lh: 1.7; scroll-padding-top: 80px; }
+html[data-lang="tgt"] { --lh: var(--lh-tgt); }
+body { margin: 0; font-family: var(--font); font-size: 16px; line-height: var(--lh); color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; /* long identifiers such as VMA_..._BIT must not widen a phone screen */ }
+::selection { background: var(--sel); }
+
+/* ---------- language visibility ----------
+   Default (also without JavaScript) is the source language. The translation is shown
+   in tgt mode, per block in bilingual mode, and for any block revealed by a click or selection. */
+html .tgt, html[data-lang="src"] .tgt { display: none; }
+html[data-lang="both"] .toc-link .src, html[data-lang="both"] .toc-link .tgt { display: block; }
+html[data-lang="tgt"] .src { display: none; }
+html[data-lang="tgt"] .tgt { display: inline; }
+html .tgt-only { display: none; }
+html[data-lang="tgt"] .tgt-only, html[data-lang="both"] .tgt-only { display: block; }
+html[data-lang="both"] .bi > .src { display: block; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src { display: block; }
+
+/* ---------- top bar ---------- */
+.topbar { position: sticky; top: 0; z-index: 40; background: var(--bg-top); -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--border); }
+.topbar-inner { max-width: 1240px; height: 58px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-right: auto; color: var(--fg); font-weight: 650; text-decoration: none; white-space: nowrap; }
+.brand:hover { color: var(--accent); text-decoration: none; }
+.brand-icon { flex: none; width: 26px; height: 26px; color: var(--accent); }
+.brand-text { overflow: hidden; text-overflow: ellipsis; }
+.controls { display: flex; align-items: center; gap: 10px; }
+.seg { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg-soft); }
+.seg button { font: inherit; font-size: 13.5px; line-height: 1.2; padding: 7px 14px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; white-space: nowrap; }
+.seg button:hover { color: var(--fg); }
+.seg button.on { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.icon-btn { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.icon-btn:hover { color: var(--fg); border-color: var(--muted); }
+.icon-btn svg { width: 18px; height: 18px; }
+#theme-btn .icon { display: none; }
+#theme-btn[data-mode="auto"] .icon-auto, #theme-btn[data-mode="light"] .icon-light, #theme-btn[data-mode="dark"] .icon-dark { display: block; }
+.toc-toggle { display: none; }
+
+/* ---------- layout ---------- */
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 48px; }
+.toc { position: sticky; top: 58px; align-self: start; max-height: calc(100vh - 58px); overflow-y: auto; padding: 22px 12px 30px 0; font-size: 13.5px; line-height: 1.5; scrollbar-width: thin; }
+.toc-list, .toc-list ul { list-style: none; margin: 0; padding: 0; }
+.toc-list > li { margin: 2px 0; }
+.toc-list ul { margin: 2px 0 6px; padding-left: 12px; border-left: 1px solid var(--border); }
+.toc-link { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.toc-link:hover { color: var(--fg); background: var(--bg-soft); text-decoration: none; }
+.toc-link.on { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.content { min-width: 0; max-width: 880px; padding: 26px 0 90px; }
+.layout.no-toc { grid-template-columns: minmax(0, 1fr); }
+.no-toc .content { margin: 0 auto; }
+
+/* ---------- text ---------- */
+p { margin: 0 0 1.05em; }
+ul, ol { margin: 0 0 1.05em; padding-left: 1.5em; }
+ul ul, ul ol, ol ul, ol ol { margin: 0.3em 0 0.5em; }
+li { margin: 0.35em 0; }
+li::marker { color: var(--muted); }
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; letter-spacing: -0.01em; font-weight: 650; scroll-margin-top: 80px; }
+h1 { font-size: 2.15rem; margin: 0.2em 0 0.5em; }
+h2 { font-size: 1.6rem; margin: 2.3em 0 0.8em; padding-bottom: 0.3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: 1.25rem; margin: 1.9em 0 0.6em; }
+h4 { font-size: 1.1rem; margin: 1.7em 0 0.55em; }
+h5, h6 { font-size: 1rem; margin: 1.5em 0 0.5em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.byline { margin-top: -0.2em; margin-bottom: 1.6em; color: var(--muted); font-size: 0.95em; }
+strong { font-weight: 700; }
+
+/* ---------- paired paragraphs (bilingual mode / revealed counterpart) ---------- */
+.bi { position: relative; scroll-margin: 76px 0 16px; }
+html[data-lang="both"] .bi > .tgt,
+.bi.reveal[data-reveal="tgt"] > .tgt,
+.bi.reveal[data-reveal="src"] > .src {
+  margin-top: 0.65em;
+  padding: 0.7em 1.1em;
+  border-left: 3px solid var(--pair-border);
+  border-radius: 0 10px 10px 0;
+  background: var(--pair-bg);
+  animation: pair-in 0.22s ease-out;
+}
+html[data-lang="both"] .bi > .tgt, .bi.reveal[data-reveal="tgt"] > .tgt { line-height: var(--lh-tgt); }
+/* table rows and figure captions: the other language goes under each cell / under the caption */
+html[data-lang="both"] .tbl .tgt, html[data-lang="both"] figure.bi .tgt,
+tr.bi.reveal[data-reveal="tgt"] .tgt, figure.bi.reveal[data-reveal="tgt"] .tgt,
+tr.bi.reveal[data-reveal="src"] .src, figure.bi.reveal[data-reveal="src"] .src { display: block; }
+.bi.reveal[data-reveal="src"] > .src { line-height: var(--lh-src); }
+/* headings: counterpart goes on its own line, without the paragraph box */
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.src, .tgt),
+html[data-lang="both"] :is(h1, h2, h3, h4, h5, h6).bi > .tgt { margin-top: 0.05em; padding: 0; border: 0; background: none; line-height: 1.3; animation: none; }
+.bi.reveal::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--accent); }
+.bi.reveal[data-reveal="tgt"] > .tgt::before { content: var(--tag-tgt); }
+.bi.reveal[data-reveal="src"] > .src::before { content: var(--tag-src); }
+.bi.reveal > :is(.tgt, .src)::before { display: inline-block; margin-right: 0.6em; padding: 0 0.55em; border: 1px solid var(--pair-border); border-radius: 999px; color: var(--pair-border); font-size: 0.7em; font-weight: 700; letter-spacing: 0.06em; line-height: 1.7; vertical-align: 0.12em; }
+:is(h1, h2, h3, h4, h5, h6).bi.reveal[data-reveal] > :is(.tgt, .src)::before { content: none; }
+/* clicking a paragraph toggles its translation: hint at it with a tag in the left margin */
+.bi:hover:not(.reveal)::before { content: ""; position: absolute; left: -18px; top: 0.2em; bottom: 0.2em; width: 3px; border-radius: 3px; background: var(--pair-border); opacity: .5; }
+@keyframes pair-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* the tag needs a pointing device and room beside the text column */
+@media (hover: hover) and (min-width: 1101px) {
+  .bi::after { content: var(--tag-hover); position: absolute; left: -56px; top: 0.12em; display: grid; place-items: center; width: 28px; height: 24px; border: 1px solid var(--pair-border); border-radius: 999px; background: var(--bg); color: var(--pair-border); font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .15s; }
+  html[data-lang="tgt"] .bi::after { content: var(--tag-src); font-size: 11px; }
+  .bi:hover::after, .bi.reveal::after { opacity: 1; }
+  .bi.reveal::after { background: var(--pair-border); color: var(--bg); }
+  .byline::after, html[data-lang="both"] .bi::after, tr.bi::after, figure.bi::after { display: none; }
+}
+
+/* ---------- callouts ---------- */
+.admon { --c: var(--c-note); --tint: var(--t-note); margin: 1.3em 0 1.5em; padding: 12px 18px 12px 20px; border-left: 4px solid var(--c); border-radius: 0 10px 10px 0; background: var(--tint); }
+.admon > p:last-child, .admon > ul:last-child, .admon > ol:last-child, .admon > .table-wrap:last-child { margin-bottom: 0; }
+.admon::before { content: attr(data-label-src); display: block; margin-bottom: 4px; color: var(--c); font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+html[data-lang="tgt"] .admon::before { content: attr(data-label-tgt); }
+html[data-lang="both"] .admon::before { content: attr(data-label-src) " · " attr(data-label-tgt); }
+.admon-info { --c: var(--c-info); --tint: var(--t-info); }
+.admon-tip { --c: var(--c-tip); --tint: var(--t-tip); }
+.admon-note { --c: var(--c-note); --tint: var(--t-note); }
+.admon-warning { --c: var(--c-warn); --tint: var(--t-warn); }
+.admon-danger { --c: var(--c-danger); --tint: var(--t-danger); }
+
+/* ---------- translator's notes ---------- */
+.tn { display: block; margin-top: 0.55em; padding-top: 0.55em; border-top: 1px dashed var(--border); color: var(--muted); font-size: 0.94em; }
+.tn-label { display: inline-block; margin-right: 0.5em; padding: 0 0.5em; border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 0.78em; font-weight: 700; line-height: 1.7; vertical-align: 0.12em; }
+.tn code { color: var(--fg); }
+
+/* ---------- tables, figures, quotes, misc ---------- */
+.table-wrap { margin: 1.15em 0 1.5em; overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 0.95em; }
+.tbl th, .tbl td { padding: 7px 12px; border: 1px solid var(--border); vertical-align: top; text-align: left; }
+.tbl th { background: var(--bg-soft); font-weight: 650; }
+.tbl .tgt, figure.bi figcaption .tgt { margin-top: 0.15em; padding-top: 0.2em; border-top: 1px dashed var(--border); }
+tr.bi { cursor: pointer; }
+tr.bi:hover td { background: var(--pair-bg); }
+figure { margin: 1.4em 0 1.6em; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+figcaption { margin-top: 0.6em; color: var(--muted); font-size: 0.93em; }
+p img, li img { max-width: 100%; height: auto; vertical-align: middle; }
+blockquote.quote { margin: 1.15em 0 1.4em; padding: 2px 0 2px 18px; border-left: 4px solid var(--border); }
+blockquote.quote > p:last-child { margin-bottom: 0.3em; }
+hr { margin: 2.2em 0; border: 0; border-top: 1px solid var(--border); }
+del { color: var(--muted); }
+mark { padding: 0 0.1em; background: var(--accent-soft); color: inherit; }
+kbd { font-family: var(--mono); font-size: 0.85em; padding: 0.05em 0.4em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--bg-soft); }
+var { font-family: var(--mono); font-style: italic; }
+
+/* ---------- code ---------- */
+code { font-family: var(--mono); font-size: 0.875em; padding: 0.05em 0.38em; border: 1px solid var(--code-border); border-radius: 4px; background: var(--code-bg); color: var(--fg); }
+.code { margin: 1.15em 0 1.5em; border: 1px solid var(--code-border); border-radius: 10px; background: var(--code-bg); overflow: hidden; }
+.code-bar { display: flex; justify-content: space-between; align-items: center; padding: 5px 8px 5px 14px; border-bottom: 1px solid var(--code-border); color: var(--muted); font-size: 12px; }
+.code-lang { font-family: var(--mono); letter-spacing: 0.02em; }
+.copy-btn { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.copy-btn:hover { color: var(--fg); border-color: var(--muted); }
+.copy-btn.ok { color: var(--ok); border-color: var(--ok); }
+.copy-btn.ok::after { content: " ✓"; }
+.copy-btn.fail { color: var(--c-danger); border-color: var(--c-danger); }
+.copy-btn.fail::after { content: " ✗"; }
+pre { margin: 0; padding: 14px 18px; overflow: auto; overflow-wrap: normal; line-height: 1.55; tab-size: 4; scrollbar-width: thin; }
+pre code { padding: 0; border: 0; background: none; color: inherit; font-size: 13.5px; }
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-ty { color: var(--tok-ty); }
+.tok-fn { color: var(--tok-fn); }
+.tok-const { color: var(--tok-const); }
+.tok-ns { color: var(--tok-ns); }
+.tok-mem { color: var(--tok-mem); }
+.tok-attr { color: var(--tok-attr); }
+.tok-n { color: var(--tok-n); }
+.tok-s { color: var(--tok-s); }
+.tok-c { color: var(--tok-c); font-style: italic; }
+
+/* ---------- glossary ---------- */
+.glossary { width: 100%; margin: 1em 0 2em; border-collapse: collapse; font-size: 0.95em; }
+.glossary th, .glossary td { padding: 7px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.glossary th { color: var(--muted); font-size: 0.85em; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.glossary tbody tr:hover td { background: var(--bg-soft); }
+
+/* ---------- hint, back-to-top, footer ---------- */
+.hint { display: none; align-items: center; gap: 10px; margin: 0 0 1.5em; padding: 10px 12px 10px 14px; border: 1px dashed var(--pair-border); border-radius: 10px; background: var(--pair-bg); color: var(--muted); font-size: 0.93em; }
+.hint.show { display: flex; }
+.hint svg { flex: none; width: 18px; height: 18px; color: var(--pair-border); }
+.hint-close { margin-left: auto; flex: none; font: inherit; font-size: 0.9em; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.hint-close:hover { color: var(--fg); border-color: var(--muted); }
+#top-btn { position: fixed; right: 22px; bottom: 22px; z-index: 30; display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; opacity: 0; visibility: hidden; transform: translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; }
+#top-btn.show { opacity: 1; visibility: visible; transform: none; }
+#top-btn:hover { color: var(--fg); }
+#top-btn svg { width: 20px; height: 20px; }
+/* ---------- read the selection aloud (Web Speech API) ---------- */
+#speak-btn { position: fixed; z-index: 39; display: none; align-items: center; gap: 6px; padding: 6px 13px 6px 10px; border: 1px solid var(--accent); border-radius: 999px; background: var(--accent); color: var(--accent-contrast); box-shadow: var(--shadow); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none; animation: speak-in 0.15s ease-out; }
+#speak-btn.show { display: inline-flex; }
+#speak-btn:hover { filter: brightness(1.08); }
+#speak-btn svg { width: 16px; height: 16px; }
+#speak-btn .busy, #speak-btn .miss, #speak-btn.speaking .idle { display: none; }
+#speak-btn.speaking { background: var(--bg); color: var(--accent); animation: none; }
+#speak-btn.speaking .busy { display: inline; }
+#speak-btn.speaking .wave { animation: speak-wave 0.7s ease-in-out infinite alternate; }
+/* no voice for that language on this system: say so instead of reading it with the wrong one */
+#speak-btn.missing { background: var(--bg); color: var(--c-danger); border-color: var(--c-danger); }
+#speak-btn.missing .idle, #speak-btn.missing .busy { display: none; }
+#speak-btn.missing .miss { display: inline; }
+@keyframes speak-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes speak-wave { from { opacity: 0.3; } to { opacity: 1; } }
+.footer { margin-top: 4em; padding-top: 1.4em; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.88em; }
+.footer p { margin: 0 0 0.5em; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .toc { position: fixed; top: 58px; left: 0; right: 0; z-index: 35; display: none; max-height: calc(100vh - 58px); padding: 12px 24px 24px; border-bottom: 1px solid var(--border); background: var(--bg); box-shadow: var(--shadow); }
+  body.toc-open .toc { display: block; }
+  .toc-toggle { display: inline-grid; }
+}
+@media (max-width: 640px) {
+  .topbar-inner { padding: 0 12px; gap: 8px; }
+  .layout { padding: 0 16px; }
+  .seg button { padding: 7px 11px; }
+  .brand-text { max-width: 30vw; }
+  .bi.reveal::before, .bi:hover:not(.reveal)::before { left: -10px; }
+  h1 { font-size: 1.75rem; }
+  h2 { font-size: 1.4rem; }
+}
+@media (max-width: 520px) {
+  /* the controls need the room: keep the brand icon only */
+  html body .topbar .brand .brand-text { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media print {
+  .topbar, .toc, #top-btn, #speak-btn, .hint, .copy-btn { display: none !important; }
+  .layout { display: block; max-width: none; padding: 0; }
+  html .tgt, html[data-lang="both"] .bi > .tgt { display: none !important; }
+  html[data-lang="tgt"] .src { display: none !important; }
+  .code { break-inside: avoid; }
+}
+
+:root{--tag-hover:"译";--tag-src:"EN";--tag-tgt:"中文";--lh-src:1.7;--lh-tgt:1.9}
+</style>
+<link rel="stylesheet" href="../../../_shared/site-nav.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+<button type="button" class="snav-toggle" id="snav-toggle" aria-expanded="false" aria-controls="snav" title="全站目录 / Contents"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4zM9 5v14"/></svg></button>
+
+<button type="button" class="icon-btn toc-toggle" id="toc-toggle" aria-expanded="false" aria-controls="toc" title="Contents / 目录"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<a class="brand" href="#title"><svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="currentColor"/><text x="16" y="17" text-anchor="middle" dominant-baseline="central" font-size="16" font-weight="700" font-family="sans-serif" fill="var(--bg)">译</text></svg><span class="brand-text src" lang="en">Camera &amp; Transformations: Camera Implementation</span><span class="brand-text tgt" lang="zh-CN">相机与变换：相机实现</span></a>
+<div class="controls">
+<div class="seg" role="group" aria-label="Language / 语言">
+<button type="button" data-set-lang="src" aria-pressed="true">English</button>
+<button type="button" data-set-lang="tgt" aria-pressed="false">中文</button>
+<button type="button" data-set-lang="both" aria-pressed="false" title="对照"><span class="src" lang="en">Bilingual</span><span class="tgt" lang="zh-CN">对照</span></button>
+</div>
+<button type="button" class="icon-btn" id="theme-btn" data-mode="auto" title="Theme: auto → light → dark / 主题"><svg class="icon icon-auto" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><svg class="icon icon-light" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="icon icon-dark" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+</div>
+</div>
+</header>
+
+<div class="layout has-snav">
+<aside class="snav" id="snav" aria-label="全站目录" data-cur="Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation" data-root="../../../">
+<p class="snav-home"><a href="../../../index.html">Khronos Vulkan® 教程 · 总目录</a></p>
+<nav class="snav-page" id="toc" aria-label="Table of contents"><ul class="toc-list"><li><a class="toc-link" href="#_camera_implementation"><span class="src" lang="en">Camera Implementation</span><span class="tgt" lang="zh-CN">相机实现</span></a></li><li><a class="toc-link" href="#_camera_types"><span class="src" lang="en">Camera Types</span><span class="tgt" lang="zh-CN">相机类型</span></a></li><li><a class="toc-link" href="#_camera_class_design"><span class="src" lang="en">Camera Class Design</span><span class="tgt" lang="zh-CN">相机类的设计</span></a></li><li><a class="toc-link" href="#_camera_architecture_core_data_members_and_spatial_representation"><span class="src" lang="en">Camera Architecture: Core Data Members and Spatial Representation</span><span class="tgt" lang="zh-CN">相机架构：核心数据成员与空间表示</span></a></li><li><a class="toc-link" href="#_camera_architecture_euler_angle_representation_and_control_parameters"><span class="src" lang="en">Camera Architecture: Euler Angle Representation and Control Parameters</span><span class="tgt" lang="zh-CN">相机架构：欧拉角表示与控制参数</span></a></li><li><a class="toc-link" href="#_camera_architecture_internal_methods_and_state_management"><span class="src" lang="en">Camera Architecture: Internal Methods and State Management</span><span class="tgt" lang="zh-CN">相机架构：内部方法与状态管理</span></a></li><li><a class="toc-link" href="#_camera_architecture_public_interface_and_constructor_design"><span class="src" lang="en">Camera Architecture: Public Interface and Constructor Design</span><span class="tgt" lang="zh-CN">相机架构：公开接口与构造函数设计</span></a></li><li><a class="toc-link" href="#_camera_architecture_matrix_generation_and_geometric_transformation_interface"><span class="src" lang="en">Camera Architecture: Matrix Generation and Geometric Transformation Interface</span><span class="tgt" lang="zh-CN">相机架构：矩阵生成与几何变换接口</span></a></li><li><a class="toc-link" href="#_camera_architecture_input_processing_and_user_interaction"><span class="src" lang="en">Camera Architecture: Input Processing and User Interaction</span><span class="tgt" lang="zh-CN">相机架构：输入处理与用户交互</span></a></li><li><a class="toc-link" href="#_camera_movement"><span class="src" lang="en">Camera Movement</span><span class="tgt" lang="zh-CN">相机移动</span></a></li><li><a class="toc-link" href="#_handling_input_events"><span class="src" lang="en">Handling Input Events</span><span class="tgt" lang="zh-CN">处理输入事件</span></a></li><li><a class="toc-link" href="#_input_integration_keyboard_input_processing_and_movement_translation"><span class="src" lang="en">Input Integration: Keyboard Input Processing and Movement Translation</span><span class="tgt" lang="zh-CN">输入集成：键盘输入处理与移动转换</span></a></li><li><a class="toc-link" href="#_input_integration_mouse_movement_processing_and_rotation_state_management"><span class="src" lang="en">Input Integration: Mouse Movement Processing and Rotation State Management</span><span class="tgt" lang="zh-CN">输入集成：鼠标移动处理与旋转状态管理</span></a></li><li><a class="toc-link" href="#_input_integration_scroll_input_processing_and_zoom_control"><span class="src" lang="en">Input Integration: Scroll Input Processing and Zoom Control</span><span class="tgt" lang="zh-CN">输入集成：滚轮输入处理与缩放控制</span></a></li><li><a class="toc-link" href="#_input_integration_system_integration_and_input_mode_configuration"><span class="src" lang="en">Input Integration: System Integration and Input Mode Configuration</span><span class="tgt" lang="zh-CN">输入集成：系统集成与输入模式配置</span></a></li><li><a class="toc-link" href="#_camera_rotation"><span class="src" lang="en">Camera Rotation</span><span class="tgt" lang="zh-CN">相机旋转</span></a></li><li><a class="toc-link" href="#_updating_camera_vectors"><span class="src" lang="en">Updating Camera Vectors</span><span class="tgt" lang="zh-CN">更新相机向量</span></a></li><li><a class="toc-link" href="#_view_matrix"><span class="src" lang="en">View Matrix</span><span class="tgt" lang="zh-CN">视图矩阵</span></a></li><li><a class="toc-link" href="#_projection_matrix"><span class="src" lang="en">Projection Matrix</span><span class="tgt" lang="zh-CN">投影矩阵</span></a></li><li><a class="toc-link" href="#_advanced_topics_third_person_camera_implementation"><span class="src" lang="en">Advanced Topics: Third-Person Camera Implementation</span><span class="tgt" lang="zh-CN">进阶主题：第三人称相机的实现</span></a></li><li><a class="toc-link" href="#_third_person_camera_design"><span class="src" lang="en">Third-Person Camera Design</span><span class="tgt" lang="zh-CN">第三人称相机的设计</span></a></li><li><a class="toc-link" href="#_third_person_camera_architecture_target_tracking_and_spatial_relationship_management"><span class="src" lang="en">Third-Person Camera Architecture: Target Tracking and Spatial Relationship Management</span><span class="tgt" lang="zh-CN">第三人称相机架构：目标跟踪与空间关系管理</span></a></li><li><a class="toc-link" href="#_look_at_basics_pointing_the_camera_at_something"><span class="src" lang="en">Look-At Basics: Pointing the Camera at Something</span><span class="tgt" lang="zh-CN">Look-At 基础：让相机指向某个物体</span></a></li><li><a class="toc-link" href="#_implementation_for_camera_target_relationship"><span class="src" lang="en">Implementation for camera target relationship</span><span class="tgt" lang="zh-CN">相机与目标关系的实现</span></a></li><li><a class="toc-link" href="#_third_person_camera_architecture_behavioral_configuration_and_control_parameters"><span class="src" lang="en">Third-Person Camera Architecture: Behavioral Configuration and Control Parameters</span><span class="tgt" lang="zh-CN">第三人称相机架构：行为配置与控制参数</span></a></li><li><a class="toc-link" href="#_third_person_camera_architecture_collision_detection_and_occlusion_management"><span class="src" lang="en">Third-Person Camera Architecture: Collision Detection and Occlusion Management</span><span class="tgt" lang="zh-CN">第三人称相机架构：碰撞检测与遮挡管理</span></a></li><li><a class="toc-link" href="#_third_person_camera_architecture_internal_state_management_and_motion_control"><span class="src" lang="en">Third-Person Camera Architecture: Internal State Management and Motion Control</span><span class="tgt" lang="zh-CN">第三人称相机架构：内部状态管理与运动控制</span></a></li><li><a class="toc-link" href="#_third_person_camera_architecture_public_interface_and_configuration_control"><span class="src" lang="en">Third-Person Camera Architecture: Public Interface and Configuration Control</span><span class="tgt" lang="zh-CN">第三人称相机架构：公开接口与配置控制</span></a></li><li><a class="toc-link" href="#_character_following_algorithm"><span class="src" lang="en">Character Following Algorithm</span><span class="tgt" lang="zh-CN">角色跟随算法</span></a></li><li><a class="toc-link" href="#_occlusion_avoidance"><span class="src" lang="en">Occlusion Avoidance</span><span class="tgt" lang="zh-CN">遮挡规避</span></a></li><li><a class="toc-link" href="#_performance_considerations_for_occlusion_avoidance"><span class="src" lang="en">Performance Considerations for Occlusion Avoidance</span><span class="tgt" lang="zh-CN">遮挡规避的性能考量</span></a></li><li><a class="toc-link" href="#_implementing_orbit_controls"><span class="src" lang="en">Implementing Orbit Controls</span><span class="tgt" lang="zh-CN">实现轨道控制</span></a></li><li><a class="toc-link" href="#_integrating_with_character_movement"><span class="src" lang="en">Integrating with Character Movement</span><span class="tgt" lang="zh-CN">与角色移动集成</span></a></li><li><a class="toc-link" href="#glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></a></li></ul></nav>
+</aside>
+
+
+
+  <main class="content" id="content">
+<div class="hint" id="hint" role="note"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><span class="src" lang="en">Click any paragraph to show its Chinese translation; click again to hide it. Select text and press Listen to hear it read aloud.</span><span class="tgt" lang="zh-CN">单击任意段落即可展开对应的英文原文，再次单击收起。选中文字后可点「朗读」听发音。</span><button type="button" class="hint-close" id="hint-close"><span class="src" lang="en">Got it</span><span class="tgt" lang="zh-CN">知道了</span></button>
+</div>
+
+    <article id="article">
+<h1 class="bi" data-id="b001" id="title"><span class="src" lang="en">Camera &amp; Transformations: Camera Implementation</span><span class="tgt" lang="zh-CN">相机与变换：相机实现</span></h1>
+<p class="byline bi"><span class="src" lang="en">By Holochip Corporation · Original: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html" target="_blank" rel="noopener">docs.vulkan.org</a></span><span class="tgt" lang="zh-CN">作者：Holochip Corporation · 原文：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html" target="_blank" rel="noopener">docs.vulkan.org</a></span></p>
+<aside class="admon admon-note preface tgt-only" data-label-src="Translator&#x27;s note" data-label-tgt="翻译说明"><p lang="zh-CN">本页是相机与变换：相机实现的中文译本，与原文逐段对照。翻译约定：函数、类型、命令等标识符保留原文；专业术语首次出现时在括号中附上英文原词；文末附术语表；标注“译注”的内容为译者补充，不属于原文。使用方法：单击任意段落即可展开它对应的另一种语言，再次单击收起；选中一段文字后，旁边会出现「朗读」按钮，可以用系统语音读出来（需要系统装有对应语言的语音）。</p></aside>
+<h2 class="bi" data-id="b002" id="_camera_implementation"><span class="src" lang="en">Camera Implementation</span><span class="tgt" lang="zh-CN">相机实现</span></h2>
+<p class="bi" data-id="b003"><span class="src" lang="en">Now that we understand the mathematical foundations and transformation matrices, let’s implement a flexible camera system for our Vulkan application. We’ll create a camera class that can be used to navigate our 3D scenes. This implementation is designed for a general-purpose 3D application or game engine, and the concepts can be applied to various types of applications, from first-person games to architectural visualization tools.</span><span class="tgt" lang="zh-CN">在理解了数学基础和变换矩阵之后，我们来为 Vulkan 应用程序实现一个灵活的相机系统。我们将创建一个相机类，用来在 3D 场景中导航。这套实现是为通用的 3D 应用程序或游戏引擎设计的，其中的概念可以应用到各种类型的应用程序上，从第一人称游戏到建筑可视化工具。</span></p>
+<h3 class="bi" data-id="b004" id="_camera_types"><span class="src" lang="en">Camera Types</span><span class="tgt" lang="zh-CN">相机类型</span></h3>
+<p class="bi" data-id="b005"><span class="src" lang="en">There are several types of cameras commonly used in 3D applications:</span><span class="tgt" lang="zh-CN">3D 应用程序中常用的相机有以下几种类型：</span></p>
+<ul>
+<li class="bi" data-id="b006"><span class="src" lang="en"><strong>First-Person Camera</strong>: Simulates viewing the world through the eyes of a character.</span><span class="tgt" lang="zh-CN"><strong>第一人称相机</strong>：模拟通过角色的眼睛观察世界。</span>
+</li>
+<li class="bi" data-id="b007"><span class="src" lang="en"><strong>Third-Person Camera</strong>: Follows a character from behind or another fixed relative position.</span><span class="tgt" lang="zh-CN"><strong>第三人称相机</strong>：从角色身后或其他固定的相对位置跟随角色。</span>
+</li>
+<li class="bi" data-id="b008"><span class="src" lang="en"><strong>Orbit Camera</strong>: Rotates around a fixed point, useful for object inspection.</span><span class="tgt" lang="zh-CN"><strong>轨道相机</strong>：绕着一个固定点旋转，适合观察物体。</span>
+</li>
+<li class="bi" data-id="b009"><span class="src" lang="en"><strong>Free Camera</strong>: Allows unrestricted movement in all directions.</span><span class="tgt" lang="zh-CN"><strong>自由相机</strong>：可以向所有方向不受限制地移动。</span>
+</li>
+</ul>
+<p class="bi" data-id="b010"><span class="src" lang="en">For our implementation, we’ll focus on a versatile camera that can be configured for different use cases.</span><span class="tgt" lang="zh-CN">在我们的实现中，我们会把重点放在一个用途多样的相机上，它可以针对不同的使用场景进行配置。</span></p>
+<h3 class="bi" data-id="b011" id="_camera_class_design"><span class="src" lang="en">Camera Class Design</span><span class="tgt" lang="zh-CN">相机类的设计</span></h3>
+<p class="bi" data-id="b012"><span class="src" lang="en">Our camera system is built around a Camera class that manages 3D navigation and view generation. Let’s break down the implementation into logical sections to understand both the technical details and design decisions behind each component.</span><span class="tgt" lang="zh-CN">我们的相机系统围绕一个 Camera 类构建，它负责管理 3D 导航和视图生成。我们把实现拆分成若干逻辑部分，以便理解每个组件的技术细节和背后的设计决策。</span></p>
+<h3 class="bi" data-id="b013" id="_camera_architecture_core_data_members_and_spatial_representation"><span class="src" lang="en">Camera Architecture: Core Data Members and Spatial Representation</span><span class="tgt" lang="zh-CN">相机架构：核心数据成员与空间表示</span></h3>
+<p class="bi" data-id="b014"><span class="src" lang="en">First, we establish the fundamental data structures that represent the camera’s position, orientation, and coordinate system within 3D space.</span><span class="tgt" lang="zh-CN">首先，我们建立起基本的数据结构，用来表示相机在 3D 空间中的位置、朝向和坐标系。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">class Camera {
+private:
+    // Spatial positioning and orientation vectors
+    // These form the camera&#x27;s local coordinate system in world space
+    glm::vec3 position;     // Camera&#x27;s location in world coordinates
+    glm::vec3 front;        // Forward direction (where camera is looking)
+    glm::vec3 up;           // Camera&#x27;s local up direction (for roll control)
+    glm::vec3 right;        // Camera&#x27;s local right direction (perpendicular to front and up)
+    glm::vec3 worldUp;      // Global up vector reference (typically Y-axis)</code></pre></div>
+<p class="bi" data-id="b016"><span class="src" lang="en">The spatial representation uses a right-handed coordinate system where the camera maintains its own local coordinate frame within the world space. The <code>position</code> vector defines where the camera exists, while <code>front</code>, <code>up</code>, and <code>right</code> vectors form an orthonormal basis that defines the camera’s orientation. This approach provides intuitive control where moving along the <code>front</code> vector moves the camera forward, <code>right</code> moves sideways, and <code>up</code> moves vertically relative to the camera’s current orientation.</span><span class="tgt" lang="zh-CN">空间表示采用右手坐标系，相机在世界空间中维护着自己的局部坐标系。<code>position</code> 向量定义了相机所在的位置，而 <code>front</code>、<code>up</code> 和 <code>right</code> 三个向量构成一个标准正交基（orthonormal basis），定义了相机的朝向。这种方式提供了直观的控制：沿着 <code>front</code> 向量移动就是让相机向前，<code>right</code> 是横向移动，<code>up</code> 是相对相机当前朝向的竖直移动。</span></p>
+<p class="bi" data-id="b017"><span class="src" lang="en">The <code>worldUp</code> vector serves as a reference point for maintaining proper orientation, typically pointing along the world’s Y-axis. This reference prevents the camera from becoming disoriented during complex rotations and ensures that operations like &quot;level the horizon&quot; have a consistent reference point.</span><span class="tgt" lang="zh-CN"><code>worldUp</code> 向量是保持正确朝向的参考点，通常指向世界的 Y 轴。这个参考可以防止相机在复杂旋转中迷失方向，并保证诸如“把地平线调平”这样的操作有一个一致的参考点。</span></p>
+<h3 class="bi" data-id="b018" id="_camera_architecture_euler_angle_representation_and_control_parameters"><span class="src" lang="en">Camera Architecture: Euler Angle Representation and Control Parameters</span><span class="tgt" lang="zh-CN">相机架构：欧拉角表示与控制参数</span></h3>
+<p class="bi" data-id="b019"><span class="src" lang="en">Next, we define how rotations are represented and controlled, using Euler angles for intuitive user input while managing the mathematical complexities internally.</span><span class="tgt" lang="zh-CN">接下来，我们定义旋转的表示和控制方式：用欧拉角（Euler angles）承接直观的用户输入，同时在内部处理复杂的数学问题。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Rotation representation using Euler angles
+    // Provides intuitive control while managing gimbal lock and other rotation complexities
+    float yaw;              // Horizontal rotation around the world up-axis (left-right looking)
+    float pitch;            // Vertical rotation around the camera&#x27;s right axis (up-down looking)
+
+    // User interaction and behavior parameters
+    // These control how the camera responds to input and environmental factors
+    float movementSpeed;    // Units per second for translation movement
+    float mouseSensitivity; // Multiplier for mouse input to rotation angle conversion
+    float zoom;             // Field of view control for perspective projection</code></pre></div>
+<p class="bi" data-id="b021"><span class="src" lang="en">Euler angles provide an intuitive interface for camera rotation that maps naturally to user input devices. Yaw controls horizontal rotation (looking left-right), while pitch controls vertical rotation (looking up-down). We deliberately avoid roll for most applications as it can be disorienting for users, though the system could be extended to support it.</span><span class="tgt" lang="zh-CN">欧拉角为相机旋转提供了一个直观的接口，能自然地映射到各种用户输入设备上。偏航角（yaw）控制水平旋转（左右看），俯仰角（pitch）控制垂直旋转（上下看）。大多数应用程序都刻意不用滚转角（roll），因为它容易让用户迷失方向，不过这个系统也可以扩展来支持它。</span></p>
+<p class="bi" data-id="b022"><span class="src" lang="en">The parameter system allows fine-tuning of camera behavior for different use cases. Movement speed can be adjusted for different scene scales, mouse sensitivity can accommodate user preferences and different input devices, and zoom provides dynamic field-of-view control for gameplay or cinematic effects.</span><span class="tgt" lang="zh-CN">参数系统允许针对不同的使用场景微调相机的行为。移动速度可以按场景规模调整，鼠标灵敏度可以适应用户偏好和不同的输入设备，而缩放（zoom）则为游戏玩法或电影化效果提供动态的视场角（field of view）控制。</span></p>
+<h3 class="bi" data-id="b023" id="_camera_architecture_internal_methods_and_state_management"><span class="src" lang="en">Camera Architecture: Internal Methods and State Management</span><span class="tgt" lang="zh-CN">相机架构：内部方法与状态管理</span></h3>
+<p class="bi" data-id="b024"><span class="src" lang="en">Next, we define the internal methods responsible for maintaining mathematical consistency and updating the camera’s coordinate system when rotations change.</span><span class="tgt" lang="zh-CN">接下来，我们定义内部方法，它们负责在旋转变化时维持数学上的一致性，并更新相机的坐标系。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Internal coordinate system maintenance
+    // Ensures mathematical consistency when orientation changes occur
+    void updateCameraVectors();
+
+public:</code></pre></div>
+<p class="bi" data-id="b026"><span class="src" lang="en">The <code>updateCameraVectors</code> method serves as the mathematical foundation of the camera system, recalculating the <code>front</code>, <code>right</code>, and <code>up</code> vectors whenever the Euler angles change. This process involves trigonometric calculations that convert the intuitive Euler angle representation into the orthonormal vector basis required for matrix operations and movement calculations.</span><span class="tgt" lang="zh-CN"><code>updateCameraVectors</code> 方法是相机系统的数学基础：每当欧拉角变化，它都会重新计算 <code>front</code>、<code>right</code> 和 <code>up</code> 向量。这一过程涉及三角函数计算，把直观的欧拉角表示转换成矩阵运算和移动计算所需的标准正交基。</span></p>
+<p class="bi" data-id="b027"><span class="src" lang="en">This approach separates the user-friendly angle interface from the computationally efficient vector operations, allowing the camera to present simple controls while maintaining the mathematical rigor required for accurate 3D transformations.</span><span class="tgt" lang="zh-CN">这种做法把对用户友好的角度接口与计算高效的向量操作分离开来，让相机既能呈现简单的控制方式，又能保持精确 3D 变换所要求的数学严谨性。</span></p>
+<h3 class="bi" data-id="b028" id="_camera_architecture_public_interface_and_constructor_design"><span class="src" lang="en">Camera Architecture: Public Interface and Constructor Design</span><span class="tgt" lang="zh-CN">相机架构：公开接口与构造函数设计</span></h3>
+<p class="bi" data-id="b029"><span class="src" lang="en">Next, we establish the public interface that external code uses to create, configure, and interact with camera instances.</span><span class="tgt" lang="zh-CN">接下来，我们建立公开接口，外部代码通过它来创建、配置相机实例并与相机交互。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Constructor with sensible defaults for common use cases
+    // Provides flexibility while ensuring the camera starts in a predictable state
+    Camera(
+        glm::vec3 position = glm::vec3(0.0f, 0.0f, 0.0f),  // Start at world origin
+        glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f),        // Y-axis as world up
+        float yaw = -90.0f,                                 // Look along negative Z-axis (OpenGL convention)
+        float pitch = 0.0f                                  // Level horizon
+    );</code></pre></div>
+<p class="bi" data-id="b031"><span class="src" lang="en">The constructor design reflects common 3D graphics conventions and practical defaults. The default position at the origin provides a predictable starting point, while the Y-axis world up aligns with the standard mathematical coordinate system. The initial yaw of -90° follows OpenGL conventions where the default view looks down the negative Z-axis, creating a right-handed coordinate system that feels natural to users.</span><span class="tgt" lang="zh-CN">构造函数的设计遵循常见的 3D 图形约定，并采用实用的默认值。默认位置在原点，提供了一个可预期的起点；以 Y 轴作为世界上方，与标准数学坐标系一致。初始偏航角为 -90°，遵循 OpenGL 的约定——默认视线沿负 Z 轴方向，由此构成一个让用户感觉自然的右手坐标系。</span></p>
+<p class="bi" data-id="b032"><span class="src" lang="en">The parameter defaults eliminate the need for complex initialization in simple use cases while still allowing full customization when needed for specialized applications.</span><span class="tgt" lang="zh-CN">这些参数默认值让简单的使用场景无需复杂的初始化，而在专门的应用需要时，仍然支持完全自定义。</span></p>
+<h3 class="bi" data-id="b033" id="_camera_architecture_matrix_generation_and_geometric_transformation_interface"><span class="src" lang="en">Camera Architecture: Matrix Generation and Geometric Transformation Interface</span><span class="tgt" lang="zh-CN">相机架构：矩阵生成与几何变换接口</span></h3>
+<p class="bi" data-id="b034"><span class="src" lang="en">Now we define the core mathematical interface that transforms the camera’s spatial representation into the matrices required by graphics pipelines.</span><span class="tgt" lang="zh-CN">现在我们定义核心的数学接口，把相机的空间表示转换成图形管线所需的矩阵。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Matrix generation for graphics pipeline integration
+    // These methods bridge between the camera&#x27;s spatial representation and GPU requirements
+    glm::mat4 getViewMatrix() const;
+    glm::mat4 getProjectionMatrix(float aspectRatio, float nearPlane = 0.1f, float farPlane = 100.0f) const;</code></pre></div>
+<p class="bi" data-id="b036"><span class="src" lang="en">The matrix generation methods serve as the critical bridge between our intuitive camera representation and the mathematical requirements of 3D graphics pipelines. The view matrix transforms world coordinates into camera space, effectively positioning the world relative to the camera’s viewpoint. The projection matrix then transforms camera space into clip space, handling perspective effects and preparing coordinates for rasterization.</span><span class="tgt" lang="zh-CN">矩阵生成方法是直观的相机表示与 3D 图形管线数学要求之间的关键桥梁。视图矩阵（view matrix）把世界坐标变换到相机空间，实际上是让世界相对于相机的视点来摆放。投影矩阵（projection matrix）再把相机空间变换到裁剪空间（clip space），处理透视效果，并为光栅化准备好坐标。</span></p>
+<p class="bi" data-id="b037"><span class="src" lang="en">The separation of view and projection matrices follows standard graphics pipeline architecture, allowing independent control over camera positioning and perspective characteristics. This design enables techniques like changing field-of-view for zoom effects without recalculating the camera’s spatial relationships.</span><span class="tgt" lang="zh-CN">视图矩阵和投影矩阵的分离遵循标准的图形管线架构，让相机定位和透视特性可以独立控制。这一设计支持诸如改变视场角来实现缩放效果之类的技术，而无需重新计算相机的空间关系。</span></p>
+<h3 class="bi" data-id="b038" id="_camera_architecture_input_processing_and_user_interaction"><span class="src" lang="en">Camera Architecture: Input Processing and User Interaction</span><span class="tgt" lang="zh-CN">相机架构：输入处理与用户交互</span></h3>
+<p class="bi" data-id="b039"><span class="src" lang="en">Finally, let’s define how the camera responds to various forms of user input, providing the interface between human interaction and camera movement.</span><span class="tgt" lang="zh-CN">最后，我们来定义相机如何响应各种形式的用户输入，在人的交互和相机移动之间搭起接口。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Input processing methods for different interaction modalities
+    // Each method handles a specific type of user input with appropriate transformations
+    void processKeyboard(CameraMovement direction, float deltaTime);     // Keyboard-based translation
+    void processMouseMovement(float xOffset, float yOffset, bool constrainPitch = true);  // Mouse-based rotation
+    void processMouseScroll(float yOffset);                              // Scroll-based zoom control
+
+    // Property access methods for external systems
+    // Provide controlled access to internal state without exposing implementation details
+    glm::vec3 getPosition() const { return position; }
+    glm::vec3 getFront() const { return front; }
+    float getZoom() const { return zoom; }
+};</code></pre></div>
+<p class="bi" data-id="b041"><span class="src" lang="en">The input processing architecture recognizes that different input modalities serve different purposes in camera control. Keyboard input typically handles discrete directional movement, mouse movement provides continuous rotation control, and scroll wheels offer intuitive zoom adjustment. Each method is designed to handle its specific input type with appropriate mathematical transformations and timing considerations.</span><span class="tgt" lang="zh-CN">输入处理架构认识到，不同的输入方式在相机控制中承担不同的用途：键盘输入通常负责离散的方向移动，鼠标移动提供连续的旋转控制，滚轮则提供直观的缩放调节。每个方法都为处理自己特定的输入类型而设计，配有合适的数学变换和时序方面的考量。</span></p>
+<p class="bi" data-id="b042"><span class="src" lang="en">The getter methods provide controlled access to internal state, allowing external systems (like audio systems that need listener position, or culling systems that need view direction) to access camera properties without exposing the internal implementation details or allowing uncontrolled modification of the camera’s state.</span><span class="tgt" lang="zh-CN">getter 方法提供了对内部状态受控的访问，让外部系统（比如需要监听者位置的音频系统，或需要视线方向的剔除系统）能够访问相机属性，同时不暴露内部实现细节，也不允许对相机状态做不受控的修改。</span></p>
+<h3 class="bi" data-id="b043" id="_camera_movement"><span class="src" lang="en">Camera Movement</span><span class="tgt" lang="zh-CN">相机移动</span></h3>
+<p class="bi" data-id="b044"><span class="src" lang="en">We’ll define an enum for camera movement directions:</span><span class="tgt" lang="zh-CN">我们将为相机移动方向定义一个枚举：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">enum class CameraMovement {
+    FORWARD,
+    BACKWARD,
+    LEFT,
+    RIGHT,
+    UP,
+    DOWN
+};</code></pre></div>
+<p class="bi" data-id="b046"><span class="src" lang="en">And implement the movement logic:</span><span class="tgt" lang="zh-CN">接着实现移动逻辑：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void Camera::processKeyboard(CameraMovement direction, float deltaTime) {
+    float velocity = movementSpeed * deltaTime;
+
+    switch (direction) {
+        case CameraMovement::FORWARD:
+            position += front * velocity;
+            break;
+        case CameraMovement::BACKWARD:
+            position -= front * velocity;
+            break;
+        case CameraMovement::LEFT:
+            position -= right * velocity;
+            break;
+        case CameraMovement::RIGHT:
+            position += right * velocity;
+            break;
+        case CameraMovement::UP:
+            position += up * velocity;
+            break;
+        case CameraMovement::DOWN:
+            position -= up * velocity;
+            break;
+    }
+}</code></pre></div>
+<h4 class="bi" data-id="b048" id="_handling_input_events"><span class="src" lang="en">Handling Input Events</span><span class="tgt" lang="zh-CN">处理输入事件</span></h4>
+<p class="bi" data-id="b049"><span class="src" lang="en">The camera class provides methods to process input, but integrating these with your application’s input system requires careful consideration of different input modalities and their unique characteristics. Let’s break down the input handling implementation to demonstrate both the technical integration and the design principles behind effective camera controls.</span><span class="tgt" lang="zh-CN">相机类提供了处理输入的方法，但要把它们与你的应用程序的输入系统集成，需要仔细考虑不同的输入方式及其各自的特性。我们把输入处理的实现逐一拆解，既展示技术上的集成，也说明有效的相机控制背后的设计原则。</span></p>
+<h3 class="bi" data-id="b050" id="_input_integration_keyboard_input_processing_and_movement_translation"><span class="src" lang="en">Input Integration: Keyboard Input Processing and Movement Translation</span><span class="tgt" lang="zh-CN">输入集成：键盘输入处理与移动转换</span></h3>
+<p class="bi" data-id="b051"><span class="src" lang="en">First, we handle discrete directional input from keyboards, translating key presses into camera movement commands with proper frame-rate independence.</span><span class="tgt" lang="zh-CN">首先，我们处理来自键盘的离散方向输入，把按键转换成相机移动命令，并做到与帧率无关。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Keyboard input processing for camera translation
+// Handles discrete directional commands with frame-rate independent timing
+void processInput(GLFWwindow* window, Camera&amp; camera, float deltaTime) {
+    // WASD movement scheme following standard FPS conventions
+    // Each key press translates to a specific directional movement relative to camera orientation
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::FORWARD, deltaTime);    // Move forward along camera&#x27;s front vector
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::BACKWARD, deltaTime);   // Move backward opposite to front vector
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::LEFT, deltaTime);       // Strafe left along camera&#x27;s right vector
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::RIGHT, deltaTime);      // Strafe right along camera&#x27;s right vector
+
+    // Vertical movement controls for 3D navigation
+    // Space and Control provide intuitive up/down movement
+    if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::UP, deltaTime);         // Move up along camera&#x27;s up vector
+    if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::DOWN, deltaTime);       // Move down opposite to up vector
+}</code></pre></div>
+<p class="bi" data-id="b053"><span class="src" lang="en">The keyboard input processing follows established conventions from first-person games, where WASD keys control horizontal movement and Space/Control handle vertical movement. This mapping feels intuitive to users and provides complete 6-degrees-of-freedom movement control. The frame-rate independence achieved through deltaTime ensures consistent movement speed regardless of rendering performance, which is crucial for predictable user experience across different hardware configurations.</span><span class="tgt" lang="zh-CN">键盘输入处理遵循第一人称游戏的既有惯例：WASD 键控制水平移动，Space 和 Control 负责垂直移动。这种映射对用户来说很直观，并提供了完整的六自由度移动控制。通过 deltaTime 实现的帧率无关性保证了移动速度的一致性，不受渲染性能影响，这对在不同硬件配置上都获得可预期的用户体验至关重要。</span></p>
+<p class="bi" data-id="b054"><span class="src" lang="en">Each movement command uses the camera’s local coordinate system rather than world coordinates. Meaning &quot;forward&quot; always moves in the direction the camera is facing, &quot;right&quot; moves perpendicular to the view direction, and &quot;up&quot; moves along the camera’s local vertical axis. This approach provides intuitive controls that respond naturally to camera orientation changes.</span><span class="tgt" lang="zh-CN">每个移动命令使用的都是相机自身的局部坐标系，而不是世界坐标。也就是说，“向前”总是沿相机面对的方向移动，“向右”沿垂直于视线方向的方向移动，“向上”沿相机局部的竖直轴移动。这种方式提供的控制很直观，能自然地响应相机朝向的变化。</span></p>
+<h3 class="bi" data-id="b055" id="_input_integration_mouse_movement_processing_and_rotation_state_management"><span class="src" lang="en">Input Integration: Mouse Movement Processing and Rotation State Management</span><span class="tgt" lang="zh-CN">输入集成：鼠标移动处理与旋转状态管理</span></h3>
+<p class="bi" data-id="b056"><span class="src" lang="en">Now, let’s handle continuous mouse input for camera rotation, managing state persistence and coordinate system conversions for smooth camera control.</span><span class="tgt" lang="zh-CN">现在，我们来处理用于相机旋转的连续鼠标输入，管理状态的持久化和坐标系之间的转换，实现平滑的相机控制。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Mouse movement callback for continuous camera rotation
+// Manages state persistence and coordinate transformations for smooth rotation control
+void mouseCallback(GLFWwindow* window, double xpos, double ypos) {
+    // State persistence for calculating movement deltas
+    // Static variables maintain state between callback invocations
+    static bool firstMouse = true;          // Flag to handle initial mouse position
+    static float lastX = 0.0f, lastY = 0.0f;  // Previous mouse position for delta calculation
+
+    // Handle initial mouse position to prevent sudden camera jumps
+    // First callback provides absolute position, not relative movement
+    if (firstMouse) {
+        lastX = xpos;               // Initialize previous position
+        lastY = ypos;
+        firstMouse = false;         // Disable special handling for subsequent calls
+    }
+
+    // Calculate mouse movement deltas since last callback
+    // These deltas represent the amount and direction of mouse movement
+    float xoffset = xpos - lastX;                   // Horizontal movement (left-right)
+    float yoffset = lastY - ypos;                   // Vertical movement (inverted: screen Y increases downward, camera pitch increases upward)
+
+    // Update state for next callback iteration
+    lastX = xpos;
+    lastY = ypos;
+
+    // Convert mouse movement to camera rotation
+    // Delta values drive continuous camera orientation changes
+    camera.processMouseMovement(xoffset, yoffset);
+}</code></pre></div>
+<p class="bi" data-id="b058"><span class="src" lang="en">The mouse callback demonstrates the complexities of handling continuous input in event-driven systems. The static variables maintain state between callback invocations, which is necessary because mouse movement is reported as absolute positions rather than relative deltas. The first-mouse handling prevents jarring camera jumps when the mouse cursor is first captured.</span><span class="tgt" lang="zh-CN">这个鼠标回调展示了在事件驱动的系统中处理连续输入的复杂之处。静态变量在多次回调调用之间维护状态，这是必需的，因为鼠标移动是以绝对位置的形式上报的，而不是相对增量。对首次鼠标事件的处理避免了刚捕获鼠标光标时相机突兀地跳动。</span></p>
+<p class="bi" data-id="b059"><span class="src" lang="en">The Y-axis inversion (<code>lastY - ypos</code>) addresses the coordinate system mismatch between screen space (where Y increases downward) and camera space (where positive pitch looks upward). This inversion ensures that moving the mouse upward rotates the camera to look up, matching user expectations from other 3D applications.</span><span class="tgt" lang="zh-CN">Y 轴反转（<code>lastY - ypos</code>）解决的是屏幕空间（Y 轴向下增大）与相机空间（俯仰角为正时向上看）之间的坐标系不匹配。这一反转保证了向上移动鼠标时相机向上看，与其他 3D 应用程序给用户养成的预期一致。</span></p>
+<h3 class="bi" data-id="b060" id="_input_integration_scroll_input_processing_and_zoom_control"><span class="src" lang="en">Input Integration: Scroll Input Processing and Zoom Control</span><span class="tgt" lang="zh-CN">输入集成：滚轮输入处理与缩放控制</span></h3>
+<p class="bi" data-id="b061"><span class="src" lang="en">Next, let’s work on the scroll-wheel input to give us zoom control, providing a simple interface for field-of-view adjustments that feel natural to users.</span><span class="tgt" lang="zh-CN">接下来，我们处理滚轮输入来实现缩放控制，为视场角调节提供一个让用户感觉自然的简单接口。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Scroll wheel callback for zoom control
+// Provides intuitive field-of-view adjustment through scroll wheel interaction
+void scrollCallback(GLFWwindow* window, double xoffset, double yoffset) {
+    // Direct scroll-to-zoom mapping
+    // Positive yoffset (scroll up) typically zooms in, negative (scroll down) zooms out
+    camera.processMouseScroll(yoffset);
+}</code></pre></div>
+<p class="bi" data-id="b063"><span class="src" lang="en">The scroll callback maintains simplicity by directly passing the scroll delta to the camera’s zoom processing method. This design delegates the mathematical details of zoom control to the camera class while providing a clean interface for scroll wheel events. The scroll direction convention (positive for zoom in, negative for zoom out) follows standard user interface patterns.</span><span class="tgt" lang="zh-CN">滚轮回调保持了简单：直接把滚动增量传给相机的缩放处理方法。这一设计把缩放控制的数学细节委托给相机类，同时为滚轮事件提供了一个干净的接口。滚动方向的约定（正值放大、负值缩小）遵循标准的用户界面模式。</span></p>
+<h3 class="bi" data-id="b064" id="_input_integration_system_integration_and_input_mode_configuration"><span class="src" lang="en">Input Integration: System Integration and Input Mode Configuration</span><span class="tgt" lang="zh-CN">输入集成：系统集成与输入模式配置</span></h3>
+<p class="bi" data-id="b065"><span class="src" lang="en">Finally, we establish the integration between the input callbacks and the windowing system, configuring mouse capture and callback registration for complete camera control.</span><span class="tgt" lang="zh-CN">最后，我们在输入回调与窗口系统之间建立集成，配置鼠标捕获和回调注册，实现完整的相机控制。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">// Input system initialization and callback registration
+// Establishes the connection between windowing system and camera control callbacks
+void setupInputCallbacks(GLFWwindow* window) {
+    // Register callback functions with the windowing system
+    // These establish the event-driven connection between hardware input and camera control
+    glfwSetCursorPosCallback(window, mouseCallback);        // Connect mouse movement to camera rotation
+    glfwSetScrollCallback(window, scrollCallback);          // Connect scroll wheel to camera zoom
+
+    // Configure mouse capture mode for first-person camera behavior
+    // Disabling the cursor provides continuous mouse input without cursor interference
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+}</code></pre></div>
+<p class="bi" data-id="b067"><span class="src" lang="en">The system integration demonstrates how camera controls integrate with the broader application architecture. The callback registration creates the event-driven connection between hardware input and camera responses, while the cursor disabling provides the seamless mouse control expected in 3D applications.</span><span class="tgt" lang="zh-CN">这一系统集成展示了相机控制如何融入更大的应用程序架构。回调注册在硬件输入和相机响应之间建立了事件驱动的连接，而禁用光标则提供了 3D 应用程序所期待的无缝鼠标控制。</span></p>
+<p class="bi" data-id="b068"><span class="src" lang="en">The <code>GLFW_CURSOR_DISABLED</code> mode captures the mouse cursor, allowing unlimited mouse movement without the cursor hitting screen boundaries. This configuration is essential for first-person camera controls where users expect to be able to turn the camera continuously in any direction without cursor limitations.</span><span class="tgt" lang="zh-CN"><code>GLFW_CURSOR_DISABLED</code> 模式会捕获鼠标光标，让鼠标移动不受限制，光标不会撞上屏幕边界。对于第一人称相机控制来说，这种配置必不可少：用户期望能够朝任意方向连续转动相机，而不受光标限制。</span></p>
+<aside class="admon admon-note" data-label-src="Note" data-label-tgt="注意">
+<p class="bi" data-id="b069"><span class="src" lang="en">The specific implementation of input handling will depend on your windowing library and application architecture. The example above uses GLFW, but similar principles apply to other libraries like SDL, Qt, or platform-specific APIs. For more details on input handling with GLFW, refer to the <a href="https://www.glfw.org/docs/latest/input_guide.html" target="_blank" rel="noopener">GLFW Input Guide</a>.</span><span class="tgt" lang="zh-CN">输入处理的具体实现取决于你使用的窗口库和应用程序架构。上面的示例使用 GLFW，但类似的原则也适用于其他库，比如 SDL、Qt 或平台专有的 API。想深入了解 GLFW 的输入处理，请参阅<a href="https://www.glfw.org/docs/latest/input_guide.html" target="_blank" rel="noopener">GLFW 输入指南</a>。</span></p>
+</aside>
+<h3 class="bi" data-id="b070" id="_camera_rotation"><span class="src" lang="en">Camera Rotation</span><span class="tgt" lang="zh-CN">相机旋转</span></h3>
+<p class="bi" data-id="b071"><span class="src" lang="en">For camera rotation, we’ll use mouse input to adjust the yaw and pitch angles:</span><span class="tgt" lang="zh-CN">对于相机旋转，我们用鼠标输入来调整偏航角和俯仰角：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void Camera::processMouseMovement(float xOffset, float yOffset, bool constrainPitch) {
+    xOffset *= mouseSensitivity;
+    yOffset *= mouseSensitivity;
+
+    yaw += xOffset;
+    pitch += yOffset;
+
+    // Constrain pitch to avoid flipping
+    if (constrainPitch) {
+        pitch = std::clamp(pitch, -89.0f, 89.0f);
+    }
+
+    // Update camera vectors based on updated Euler angles
+    updateCameraVectors();
+}</code></pre></div>
+<h3 class="bi" data-id="b073" id="_updating_camera_vectors"><span class="src" lang="en">Updating Camera Vectors</span><span class="tgt" lang="zh-CN">更新相机向量</span></h3>
+<p class="bi" data-id="b074"><span class="src" lang="en">After changing the camera’s orientation, we need to recalculate the front, right, and up vectors:</span><span class="tgt" lang="zh-CN">在改变相机的朝向之后，我们需要重新计算 front、right 和 up 向量：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void Camera::updateCameraVectors() {
+    // Calculate the new front vector
+    glm::vec3 newFront;
+    newFront.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+    newFront.y = sin(glm::radians(pitch));
+    newFront.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+    front = glm::normalize(newFront);
+
+    // Recalculate the right and up vectors
+    right = glm::normalize(glm::cross(front, worldUp));
+    up = glm::normalize(glm::cross(right, front));
+}</code></pre></div>
+<h3 class="bi" data-id="b076" id="_view_matrix"><span class="src" lang="en">View Matrix</span><span class="tgt" lang="zh-CN">视图矩阵</span></h3>
+<p class="bi" data-id="b077"><span class="src" lang="en">The view matrix transforms world coordinates into view coordinates (camera space):</span><span class="tgt" lang="zh-CN">视图矩阵把世界坐标变换成视图坐标（相机空间）：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">glm::mat4 Camera::getViewMatrix() const {
+    return glm::lookAt(position, position + front, up);
+}</code></pre></div>
+<h3 class="bi" data-id="b079" id="_projection_matrix"><span class="src" lang="en">Projection Matrix</span><span class="tgt" lang="zh-CN">投影矩阵</span></h3>
+<p class="bi" data-id="b080"><span class="src" lang="en">The projection matrix transforms view coordinates into clip coordinates:</span><span class="tgt" lang="zh-CN">投影矩阵把视图坐标变换成裁剪坐标：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">glm::mat4 Camera::getProjectionMatrix(float aspectRatio, float nearPlane, float farPlane) const {
+    return glm::perspective(glm::radians(zoom), aspectRatio, nearPlane, farPlane);
+}</code></pre></div>
+<h3 class="bi" data-id="b082" id="_advanced_topics_third_person_camera_implementation"><span class="src" lang="en">Advanced Topics: Third-Person Camera Implementation</span><span class="tgt" lang="zh-CN">进阶主题：第三人称相机的实现</span></h3>
+<p class="bi" data-id="b083"><span class="src" lang="en">In this section, we’ll explore advanced techniques for implementing a third-person camera that follows a character while avoiding occlusion and maintaining focus on the character.</span><span class="tgt" lang="zh-CN">在这一节中，我们将探讨实现第三人称相机的进阶技术：让相机跟随角色，同时避免被遮挡（occlusion），并保持聚焦在角色上。</span></p>
+<h4 class="bi" data-id="b084" id="_third_person_camera_design"><span class="src" lang="en">Third-Person Camera Design</span><span class="tgt" lang="zh-CN">第三人称相机的设计</span></h4>
+<p class="bi" data-id="b085"><span class="src" lang="en">A third-person camera typically needs to:</span><span class="tgt" lang="zh-CN">第三人称相机通常需要做到以下几点：</span></p>
+<ol>
+<li class="bi" data-id="b086"><span class="src" lang="en">Follow the character at a specified distance</span><span class="tgt" lang="zh-CN">以指定的距离跟随角色</span>
+</li>
+<li class="bi" data-id="b087"><span class="src" lang="en">Maintain a consistent view of the character</span><span class="tgt" lang="zh-CN">保持对角色的一致视角</span>
+</li>
+<li class="bi" data-id="b088"><span class="src" lang="en">Avoid being occluded by objects in the environment</span><span class="tgt" lang="zh-CN">避免被环境中的物体遮挡</span>
+</li>
+<li class="bi" data-id="b089"><span class="src" lang="en">Provide smooth transitions during movement and rotation</span><span class="tgt" lang="zh-CN">在移动和旋转过程中提供平滑过渡</span>
+</li>
+</ol>
+<p class="bi" data-id="b090"><span class="src" lang="en">Let’s extend our camera class to support these features by building a specialized ThirdPersonCamera that addresses the unique challenges of the character-following camera systems.</span><span class="tgt" lang="zh-CN">我们来扩展相机类以支持这些功能：构建一个专门的 ThirdPersonCamera，来解决跟随角色的相机系统所面临的独特挑战。</span></p>
+<h3 class="bi" data-id="b091" id="_third_person_camera_architecture_target_tracking_and_spatial_relationship_management"><span class="src" lang="en">Third-Person Camera Architecture: Target Tracking and Spatial Relationship Management</span><span class="tgt" lang="zh-CN">第三人称相机架构：目标跟踪与空间关系管理</span></h3>
+<p class="bi" data-id="b092"><span class="src" lang="en">What good is a camera if we can’t use it to target looking at things? Maybe we also want characters to look at each other or to have them look at the camera. Let’s start work on this by figuring out how a &#x27;lookat&#x27; system would work and how a camera would track a target.</span><span class="tgt" lang="zh-CN">如果我们不能拿相机去瞄准、注视物体，那相机还有什么用？也许我们还希望角色互相注视，或者让角色看向相机。让我们从弄清楚“lookat”系统如何工作、相机如何跟踪一个目标开始。</span></p>
+<p class="bi" data-id="b093"><span class="src" lang="en">The getter methods provide controlled access to internal state, allowing external systems (like audio systems that need listener position, or culling systems that need a view direction) to query the camera without tightly coupling to the implementation. This keeps the camera easy to maintain and extend as features are added.</span><span class="tgt" lang="zh-CN">getter 方法提供了对内部状态受控的访问，让外部系统（比如需要监听者位置的音频系统，或需要视线方向的剔除系统）可以查询相机，而不与实现紧耦合。这样，随着功能的增加，相机仍然易于维护和扩展。</span></p>
+<h4 class="bi" data-id="b094" id="_look_at_basics_pointing_the_camera_at_something"><span class="src" lang="en">Look-At Basics: Pointing the Camera at Something</span><span class="tgt" lang="zh-CN">Look-At 基础：让相机指向某个物体</span></h4>
+<p class="bi" data-id="b095"><span class="src" lang="en">Before we automate camera behaviors, let’s build an intuition for “look-at.” The idea is simple: given we know where the camera is: &quot;the eye,&quot; we also know what point it should face: &quot;the target,&quot; and we also know which way is &quot;up.&quot; We want to use that information to construct an orientation that makes the camera face the target while keeping the horizon stable.</span><span class="tgt" lang="zh-CN">在把相机行为自动化之前，我们先建立对“look-at”的直观理解。这个想法很简单：已知相机在哪里——“眼睛”（eye），也知道它应该朝向哪个点——“目标”（target），还知道哪个方向是“上方”（up）。我们要用这些信息构造出一个朝向，让相机面向目标，同时保持地平线稳定。</span></p>
+<p class="bi" data-id="b096"><span class="src" lang="en">Think of it like lining up a real camera:</span><span class="tgt" lang="zh-CN">可以把它想象成架设一台真实的相机：</span></p>
+<ul>
+<li class="bi" data-id="b097"><span class="src" lang="en">Eye: “Where am I standing?”</span><span class="tgt" lang="zh-CN">眼睛：“我站在哪里？”</span>
+</li>
+<li class="bi" data-id="b098"><span class="src" lang="en">Target: “What am I framing in the center of the viewfinder?”</span><span class="tgt" lang="zh-CN">目标：“取景器中央框住的是什么？”</span>
+</li>
+<li class="bi" data-id="b099"><span class="src" lang="en">Up: “Which direction should the top of the frame point (so the picture isn’t tilted)?”</span><span class="tgt" lang="zh-CN">上方：“画幅的顶部应该指向哪个方向（这样照片才不会倾斜）？”</span>
+</li>
+</ul>
+<p class="bi" data-id="b100"><span class="src" lang="en">Thus, when we get to the output of &quot;look at,&quot; we will have a view orientation. We usually for convenience will use an affine matrix, but it is only an orientation. After all, rotating to &quot;look at&quot; something shouldn’t involve translating to a new position; so the eye will maintain the position throughout our look-at code.</span><span class="tgt" lang="zh-CN">因此，当我们得到“look at”的输出时，手里会有一个视图朝向。为了方便，我们通常会用一个仿射矩阵（affine matrix）来表示它，但它仅仅是一个朝向。毕竟，旋转以“看向”某个物体不应该涉及平移到新的位置；所以眼睛在我们的 look-at 代码中会始终保持其位置。</span></p>
+<p class="bi" data-id="b101"><span class="src" lang="en">Key takeaways:</span><span class="tgt" lang="zh-CN">要点：</span></p>
+<ul>
+<li class="bi" data-id="b102"><span class="src" lang="en">“Look-at” defines an orientation, not a position. The position comes from the eye; look-at figures out the directions (forward/right/up) from eye→target and the chosen up.</span><span class="tgt" lang="zh-CN">“look-at”定义的是一个朝向，而不是一个位置。位置来自眼睛；look-at 根据“眼睛→目标”的方向和选定的上方，计算出各个方向（前/右/上）。</span>
+</li>
+<li class="bi" data-id="b103"><span class="src" lang="en">The up direction should not be parallel to the eye→target direction. If they’re nearly aligned, the camera won’t know how to keep the horizon level (it can “roll unpredictably.”)</span><span class="tgt" lang="zh-CN">上方方向不应与“眼睛→目标”方向平行。如果两者几乎重合，相机就不知道该如何保持地平线水平（它可能“不可预测地滚转”。）</span>
+</li>
+<li class="bi" data-id="b104"><span class="src" lang="en">You can use look-at for both cameras and objects. Characters can face each other, or you can point a spotlight or turret at a target with the same concept.</span><span class="tgt" lang="zh-CN">look-at 既可用于相机，也可用于物体。角色可以互相面对，你也可以用同样的概念把聚光灯或炮塔指向一个目标。</span>
+</li>
+</ul>
+<p class="bi" data-id="b105"><span class="src" lang="en">In the next section, we’ll take this one-off “point at a target” idea and turn it into a behavior: smooth, continuous camera target tracking that follows moving subjects without jitter or sudden snaps.</span><span class="tgt" lang="zh-CN">在下一节中，我们会把这个一次性的“指向目标”想法变成一种行为：平滑、连续的相机目标跟踪，跟随移动的主体，不产生抖动或突然的跳变。</span></p>
+<h3 class="bi" data-id="b106" id="_implementation_for_camera_target_relationship"><span class="src" lang="en">Implementation for camera target relationship</span><span class="tgt" lang="zh-CN">相机与目标关系的实现</span></h3>
+<p class="bi" data-id="b107"><span class="src" lang="en">First, establish the fundamental relationship between the camera and its target, managing the spatial tracking information that drives all third-person camera behaviors.</span><span class="tgt" lang="zh-CN">首先，建立相机与其目标之间的基本关系，管理驱动所有第三人称相机行为的空间跟踪信息。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">class ThirdPersonCamera : public Camera {
+private:
+    // Target entity tracking and spatial relationship data
+    // These properties define the relationship between camera and the character being followed
+    glm::vec3 targetPosition;      // Current world position of the target character
+    glm::vec3 targetForward;       // Target&#x27;s forward direction vector for contextual camera positioning</code></pre></div>
+<p class="bi" data-id="b109"><span class="src" lang="en">The target tracking system forms the foundation of third-person camera behavior by maintaining a continuous connection between the camera and the character being followed. The <code>targetPosition</code> provides the spatial anchor that the camera revolves around, while <code>targetForward</code> enables context-aware camera positioning that can anticipate where the character is moving or looking.</span><span class="tgt" lang="zh-CN">目标跟踪系统是第三人称相机行为的基础，它在相机和被跟随的角色之间维持持续的连接。<code>targetPosition</code> 提供相机所环绕的空间锚点，而 <code>targetForward</code> 让相机能够结合上下文进行定位，预判角色正移向何处或看向何处。</span></p>
+<p class="bi" data-id="b110"><span class="src" lang="en">This approach allows the camera to make intelligent positioning decisions based on the character’s state and orientation, creating more dynamic and responsive camera behavior than simple fixed-offset following.</span><span class="tgt" lang="zh-CN">这种方式让相机能够根据角色的状态和朝向做出智能的定位决策，比简单的固定偏移跟随更动态、响应更灵敏。</span></p>
+<h3 class="bi" data-id="b111" id="_third_person_camera_architecture_behavioral_configuration_and_control_parameters"><span class="src" lang="en">Third-Person Camera Architecture: Behavioral Configuration and Control Parameters</span><span class="tgt" lang="zh-CN">第三人称相机架构：行为配置与控制参数</span></h3>
+<p class="bi" data-id="b112"><span class="src" lang="en">Now let’s work on the parameters that control how the camera behaves in relation to its target, providing artistic and gameplay control over the camera’s characteristics.</span><span class="tgt" lang="zh-CN">现在我们来处理控制相机相对目标如何行为的参数，为相机的特性提供美术层面和玩法层面的控制。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Camera behavior configuration parameters
+    // These values control the aesthetic and functional characteristics of camera following
+    float followDistance;          // Desired distance from target (affects intimacy and field of view)
+    float followHeight;            // Height offset above target (provides better scene visibility)
+    float followSmoothness;        // Interpolation factor for smooth camera transitions (0 = instant, 1 = never)</code></pre></div>
+<p class="bi" data-id="b114"><span class="src" lang="en">The behavioral parameters provide artistic control over the camera’s personality and functional characteristics. Follow distance affects both the visual intimacy with the character and the amount of surrounding environment visible in the frame. Height offset ensures the camera provides good visibility of both the character and the surrounding terrain or obstacles.</span><span class="tgt" lang="zh-CN">这些行为参数为相机的“个性”和功能特性提供了美术层面的控制。跟随距离既影响与角色在视觉上的贴近程度，也影响画面中能看到多少周围环境。高度偏移保证相机对角色以及周围的地形或障碍物都有良好的可见性。</span></p>
+<p class="bi" data-id="b115"><span class="src" lang="en">The smoothness parameter controls the camera’s responsiveness to target movement, allowing designers to balance between immediate response, (which can feel jerky,) and smooth motion (which can feel laggy). This parameter is crucial for creating camera behavior that feels natural and responsive to different gameplay situations.</span><span class="tgt" lang="zh-CN">平滑度（smoothness）参数控制相机对目标移动的响应速度，让设计师可以在即时响应（可能显得生硬）和平滑运动（可能显得迟滞）之间取得平衡。要创建在不同玩法情境下都感觉自然、响应灵敏的相机行为，这个参数至关重要。</span></p>
+<h3 class="bi" data-id="b116" id="_third_person_camera_architecture_collision_detection_and_occlusion_management"><span class="src" lang="en">Third-Person Camera Architecture: Collision Detection and Occlusion Management</span><span class="tgt" lang="zh-CN">第三人称相机架构：碰撞检测与遮挡管理</span></h3>
+<p class="bi" data-id="b117"><span class="src" lang="en">Now, we have a camera system that will work in basic situations. However, let’s briefly talk about the complex problem of environmental occlusion, ensuring the camera maintains visibility of the target even when obstacles interfere with the desired positioning.</span><span class="tgt" lang="zh-CN">现在我们有了一个在基本情况下可用的相机系统。不过，让我们简单谈谈环境遮挡这个复杂的问题：即使障碍物干扰了理想的定位，也要确保相机保持对目标的可见性。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Occlusion avoidance and collision management
+    // These parameters control how the camera responds to environmental obstacles
+    float minDistance;             // Minimum allowed distance from target (prevents camera from getting too close)
+    float raycastDistance;         // Maximum distance for occlusion detection rays</code></pre></div>
+<p class="bi" data-id="b119"><span class="src" lang="en">The occlusion management system addresses one of the most challenging aspects of third-person camera implementation: maintaining visibility when environmental geometry interferes with the desired camera position. The minimum distance prevents the camera from getting uncomfortably close to the character during collision situations, while the raycast distance defines how far the camera looks ahead for potential occlusion issues.</span><span class="tgt" lang="zh-CN">遮挡管理系统解决的是第三人称相机实现中最具挑战性的问题之一：当环境几何体干扰理想的相机位置时，如何保持可见性。最小距离防止相机在发生碰撞时贴角色太近而让人不适，而射线投射距离（raycast distance）定义了相机向前探测潜在遮挡问题的距离。</span></p>
+<p class="bi" data-id="b120"><span class="src" lang="en">This system enables the camera to proactively respond to environmental constraints, smoothly adjusting its position to maintain optimal visibility without jarring transitions or sudden position changes that can be disorienting to players.</span><span class="tgt" lang="zh-CN">这套系统让相机能够主动响应环境约束，平滑地调整自己的位置以保持最佳可见性，不会出现突兀的过渡或让玩家迷失方向的突然位置变化。</span></p>
+<h3 class="bi" data-id="b121" id="_third_person_camera_architecture_internal_state_management_and_motion_control"><span class="src" lang="en">Third-Person Camera Architecture: Internal State Management and Motion Control</span><span class="tgt" lang="zh-CN">第三人称相机架构：内部状态管理与运动控制</span></h3>
+<p class="bi" data-id="b122"><span class="src" lang="en">To get smooth camera motion, we need to be able to understand the FSM (Finite State Machine) design of the Camera architecture. We manage the internal computational state required for intelligent positioning decisions and to help solve smooth camera motion.</span><span class="tgt" lang="zh-CN">为了获得平滑的相机运动，我们需要能够理解 Camera 架构的有限状态机（Finite State Machine，FSM）设计。我们管理内部计算状态，它既是在定位上做出智能决策所需要的，也有助于实现平滑的相机运动。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Internal computational state for smooth motion control
+    // These variables manage the mathematical aspects of camera positioning and movement
+    glm::vec3 desiredPosition;     // Target position the camera wants to reach (before collision adjustments)
+    glm::vec3 smoothDampVelocity;  // Velocity state for smooth damping interpolation algorithms
+
+public:</code></pre></div>
+<p class="bi" data-id="b124"><span class="src" lang="en">The internal state management separates the desired camera behavior from the actual camera position, allowing the system to handle complex scenarios where multiple forces influence camera positioning. The desired position represents where the camera would ideally be placed based on the follow parameters, while the smooth damp velocity enables sophisticated interpolation algorithms that create natural, physics-inspired camera motion.</span><span class="tgt" lang="zh-CN">内部状态管理把相机期望的行为与相机实际的位置分开，使系统能够处理多种因素共同影响相机定位的复杂场景。期望位置表示按照跟随参数相机理想上应该所处的位置，而平滑阻尼速度（smooth damp velocity）则支撑起复杂的插值算法，创造出自然的、有物理感的相机运动。</span></p>
+<p class="bi" data-id="b125"><span class="src" lang="en">This separation of concerns allows the camera system to handle conflicts between desired positioning and environmental constraints gracefully, maintaining smooth motion even when the camera must deviate significantly from its preferred location.</span><span class="tgt" lang="zh-CN">这种关注点分离让相机系统能够从容处理期望定位与环境约束之间的冲突，即使相机必须明显偏离其理想位置，也能保持平滑运动。</span></p>
+<h3 class="bi" data-id="b126" id="_third_person_camera_architecture_public_interface_and_configuration_control"><span class="src" lang="en">Third-Person Camera Architecture: Public Interface and Configuration Control</span><span class="tgt" lang="zh-CN">第三人称相机架构：公开接口与配置控制</span></h3>
+<p class="bi" data-id="b127"><span class="src" lang="en">Now, let’s examine the external interface that allows game code to interact with and configure the third-person camera system in a manner that can avoid tight coupling and can keep the camera as its&#x27; own module.</span><span class="tgt" lang="zh-CN">现在，我们来看外部接口：它让游戏代码能够与第三人称相机系统交互并对其进行配置，同时避免紧耦合，让相机保持为一个独立的模块。</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">    // Constructor with gameplay-tuned defaults
+    // Default values chosen for common third-person game scenarios
+    ThirdPersonCamera(
+        float followDistance = 5.0f,        // Medium distance providing good character visibility and environment context
+        float followHeight = 2.0f,          // Height above target for clear sightlines over low obstacles
+        float followSmoothness = 0.1f,      // Moderate smoothing for responsive but stable camera motion
+        float minDistance = 1.0f            // Minimum distance to prevent uncomfortable close-ups
+    );
+
+    // Core functionality methods for camera behavior control
+    void updatePosition(const glm::vec3&amp; targetPos, const glm::vec3&amp; targetFwd, float deltaTime);
+    void handleOcclusion(const Scene&amp; scene);
+    void orbit(float horizontalAngle, float verticalAngle);
+
+    // Runtime configuration methods for dynamic camera adjustment
+    void setFollowDistance(float distance) { followDistance = distance; }
+    void setFollowHeight(float height) { followHeight = height; }
+    void setFollowSmoothness(float smoothness) { followSmoothness = smoothness; }
+};</code></pre></div>
+<p class="bi" data-id="b129"><span class="src" lang="en">The public interface design balances ease of use with powerful functionality, providing sensible defaults that work well for common third-person scenarios while allowing full customization when needed. The default values are chosen based on common third-person game requirements: medium distance for good character visibility, moderate height for environmental awareness, and balanced smoothing for responsive yet stable motion.</span><span class="tgt" lang="zh-CN">公开接口的设计兼顾易用性与强大的功能：为常见的第三人称场景提供了表现良好的合理默认值，同时在需要时允许完全自定义。默认值是根据常见的第三人称游戏需求选择的：中等距离以获得良好的角色可见性，适中的高度以兼顾环境感知，均衡的平滑度以获得既灵敏又稳定的运动。</span></p>
+<p class="bi" data-id="b130"><span class="src" lang="en">The method organization separates the core update functionality (which typically runs every frame) from configuration methods (which are called less frequently) and specialized behaviors like orbiting (which might be triggered by specific user input). This design makes it easy to integrate the camera into different game loop architectures while maintaining a clear separation of concerns.</span><span class="tgt" lang="zh-CN">方法的组织方式把核心更新功能（通常每帧运行）与配置方法（调用频率较低）以及环绕（orbiting）这类特殊行为（可能由特定的用户输入触发）分离开来。这一设计让相机可以方便地集成到不同的游戏循环架构中，同时保持清晰的关注点分离。</span></p>
+<h4 class="bi" data-id="b131" id="_character_following_algorithm"><span class="src" lang="en">Character Following Algorithm</span><span class="tgt" lang="zh-CN">角色跟随算法</span></h4>
+<p class="bi" data-id="b132"><span class="src" lang="en">The core of a third-person camera is the algorithm that positions the camera relative to the character. Here’s an implementation of the <code>updatePosition</code> method:</span><span class="tgt" lang="zh-CN">第三人称相机的核心是让相机相对角色定位的算法。下面是 <code>updatePosition</code> 方法的一个实现：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void ThirdPersonCamera::updatePosition(
+    const glm::vec3&amp; targetPos,
+    const glm::vec3&amp; targetFwd,
+    float deltaTime
+) {
+    // Update target properties
+    targetPosition = targetPos;
+    targetForward = glm::normalize(targetFwd);
+
+    // Calculate the desired camera position
+    // Position the camera behind and above the character
+    glm::vec3 offset = -targetForward * followDistance;
+    offset.y = followHeight;
+
+    desiredPosition = targetPosition + offset;
+
+    // Smooth camera movement using exponential smoothing
+    position = glm::mix(position, desiredPosition, 1.0f - pow(followSmoothness, deltaTime * 60.0f));
+
+    // Update the camera to look at the target
+    front = glm::normalize(targetPosition - position);
+
+    // Recalculate right and up vectors
+    right = glm::normalize(glm::cross(front, worldUp));
+    up = glm::normalize(glm::cross(right, front));
+}</code></pre></div>
+<p class="bi" data-id="b134"><span class="src" lang="en">This implementation:</span><span class="tgt" lang="zh-CN">这个实现：</span></p>
+<ol>
+<li class="bi" data-id="b135"><span class="src" lang="en">Positions the camera behind the character based on the character’s forward direction</span><span class="tgt" lang="zh-CN">根据角色的前进方向，把相机放在角色身后</span>
+</li>
+<li class="bi" data-id="b136"><span class="src" lang="en">Adds height to give a better view of the character and surroundings</span><span class="tgt" lang="zh-CN">增加高度，以更好地观察角色和周围环境</span>
+</li>
+<li class="bi" data-id="b137"><span class="src" lang="en">Uses exponential smoothing to create natural camera movement</span><span class="tgt" lang="zh-CN">使用指数平滑（exponential smoothing）来创造自然的相机运动</span>
+</li>
+<li class="bi" data-id="b138"><span class="src" lang="en">Always keeps the camera focused on the character</span><span class="tgt" lang="zh-CN">始终让相机聚焦在角色上</span>
+</li>
+</ol>
+<h4 class="bi" data-id="b139" id="_occlusion_avoidance"><span class="src" lang="en">Occlusion Avoidance</span><span class="tgt" lang="zh-CN">遮挡规避</span></h4>
+<p class="bi" data-id="b140"><span class="src" lang="en">One of the most challenging aspects of a third-person camera is handling occlusion - when objects in the environment block the view of the character. Here’s an implementation of occlusion avoidance:</span><span class="tgt" lang="zh-CN">第三人称相机最具挑战性的方面之一是处理遮挡——也就是环境中的物体挡住观察角色的视线。下面是遮挡规避的一个实现：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void ThirdPersonCamera::handleOcclusion(const Scene&amp; scene) {
+    // Cast a ray from the target to the desired camera position
+    Ray ray;
+    ray.origin = targetPosition;
+    ray.direction = glm::normalize(desiredPosition - targetPosition);
+
+    // Check for intersections with scene objects
+    RaycastHit hit;
+    if (scene.raycast(ray, hit, glm::length(desiredPosition - targetPosition))) {
+        // If there&#x27;s an intersection, move the camera to the hit point
+        // minus a small offset to avoid clipping
+        float offsetDistance = 0.2f;
+        position = hit.point - (ray.direction * offsetDistance);
+
+        // Ensure we don&#x27;t get too close to the target
+        float currentDistance = glm::length(position - targetPosition);
+        if (currentDistance &lt; minDistance) {
+            position = targetPosition + ray.direction * minDistance;
+        }
+
+        // Update the camera to look at the target
+        front = glm::normalize(targetPosition - position);
+        right = glm::normalize(glm::cross(front, worldUp));
+        up = glm::normalize(glm::cross(right, front));
+    }
+}</code></pre></div>
+<p class="bi" data-id="b142"><span class="src" lang="en">This implementation:</span><span class="tgt" lang="zh-CN">这个实现：</span></p>
+<ol>
+<li class="bi" data-id="b143"><span class="src" lang="en">Casts a ray from the character to the desired camera position</span><span class="tgt" lang="zh-CN">从角色向期望的相机位置投射一条射线</span>
+</li>
+<li class="bi" data-id="b144"><span class="src" lang="en">If the ray hits an object, moves the camera to the hit point (with a small offset)</span><span class="tgt" lang="zh-CN">如果射线击中了物体，就把相机移动到命中点（带一个小的偏移）</span>
+</li>
+<li class="bi" data-id="b145"><span class="src" lang="en">Ensures the camera doesn’t get too close to the character</span><span class="tgt" lang="zh-CN">确保相机不会离角色太近</span>
+</li>
+<li class="bi" data-id="b146"><span class="src" lang="en">Updates the camera orientation to maintain focus on the character</span><span class="tgt" lang="zh-CN">更新相机朝向，保持对角色的聚焦</span>
+</li>
+</ol>
+<h5 class="bi" data-id="b147" id="_performance_considerations_for_occlusion_avoidance"><span class="src" lang="en">Performance Considerations for Occlusion Avoidance</span><span class="tgt" lang="zh-CN">遮挡规避的性能考量</span></h5>
+<p class="bi" data-id="b148"><span class="src" lang="en">When implementing occlusion avoidance, be mindful of performance:</span><span class="tgt" lang="zh-CN">实现遮挡规避时，要注意性能：</span></p>
+<ul>
+<li class="bi" data-id="b149"><span class="src" lang="en"><strong>Use simplified collision geometry</strong>: For raycasting, use simpler collision shapes than your rendering geometry</span><span class="tgt" lang="zh-CN"><strong>使用简化的碰撞几何体</strong>：进行射线投射时，使用比渲染几何体更简单的碰撞形状</span>
+</li>
+<li class="bi" data-id="b150"><span class="src" lang="en"><strong>Limit the frequency of occlusion checks</strong>: You may not need to check every frame on slower devices</span><span class="tgt" lang="zh-CN"><strong>限制遮挡检测的频率</strong>：在较慢的设备上，你可能不需要每帧都检测</span>
+</li>
+<li class="bi" data-id="b151"><span class="src" lang="en"><strong>Consider spatial partitioning</strong>: Use structures like octrees to accelerate raycasts by quickly eliminating objects that can’t possibly intersect with the ray</span><span class="tgt" lang="zh-CN"><strong>考虑空间划分</strong>：使用八叉树（octree）这类结构来加速射线投射，快速排除不可能与射线相交的物体</span>
+</li>
+<li class="bi" data-id="b152"><span class="src" lang="en"><strong>Optimize for mobile platforms</strong>: For performance-constrained devices, consider simplifying the occlusion algorithm or reducing its precision</span><span class="tgt" lang="zh-CN"><strong>针对移动平台优化</strong>：对于性能受限的设备，考虑简化遮挡算法或降低其精度</span>
+</li>
+</ul>
+<h4 class="bi" data-id="b153" id="_implementing_orbit_controls"><span class="src" lang="en">Implementing Orbit Controls</span><span class="tgt" lang="zh-CN">实现轨道控制</span></h4>
+<p class="bi" data-id="b154"><span class="src" lang="en">Many third-person games allow the player to orbit the camera around the character. Here’s how to implement this functionality:</span><span class="tgt" lang="zh-CN">很多第三人称游戏允许玩家让相机绕着角色环绕。下面是实现这个功能的方法：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void ThirdPersonCamera::orbit(float horizontalAngle, float verticalAngle) {
+    // Update yaw and pitch based on input
+    yaw += horizontalAngle;
+    pitch += verticalAngle;
+
+    // Constrain pitch to avoid flipping
+    pitch = std::clamp(pitch, -89.0f, 89.0f);
+
+    // Calculate the new camera position based on spherical coordinates
+    float radius = followDistance;
+    float yawRad = glm::radians(yaw);
+    float pitchRad = glm::radians(pitch);
+
+    // Convert spherical coordinates to Cartesian
+    glm::vec3 offset;
+    offset.x = radius * cos(yawRad) * cos(pitchRad);
+    offset.y = radius * sin(pitchRad);
+    offset.z = radius * sin(yawRad) * cos(pitchRad);
+
+    // Set the desired position
+    desiredPosition = targetPosition + offset;
+
+    // Update camera vectors
+    front = glm::normalize(targetPosition - desiredPosition);
+    right = glm::normalize(glm::cross(front, worldUp));
+    up = glm::normalize(glm::cross(right, front));
+}</code></pre></div>
+<p class="bi" data-id="b156"><span class="src" lang="en">This implementation:</span><span class="tgt" lang="zh-CN">这个实现：</span></p>
+<ol>
+<li class="bi" data-id="b157"><span class="src" lang="en">Updates the camera’s yaw and pitch based on user input</span><span class="tgt" lang="zh-CN">根据用户输入更新相机的偏航角和俯仰角</span>
+</li>
+<li class="bi" data-id="b158"><span class="src" lang="en">Constrains the pitch to prevent the camera from flipping</span><span class="tgt" lang="zh-CN">限制俯仰角，防止相机翻转</span>
+</li>
+<li class="bi" data-id="b159"><span class="src" lang="en">Calculates a new camera position using spherical coordinates</span><span class="tgt" lang="zh-CN">使用球坐标计算新的相机位置</span>
+</li>
+<li class="bi" data-id="b160"><span class="src" lang="en">Keeps the camera focused on the character</span><span class="tgt" lang="zh-CN">让相机保持聚焦在角色上</span>
+</li>
+</ol>
+<h4 class="bi" data-id="b161" id="_integrating_with_character_movement"><span class="src" lang="en">Integrating with Character Movement</span><span class="tgt" lang="zh-CN">与角色移动集成</span></h4>
+<p class="bi" data-id="b162"><span class="src" lang="en">To create a complete third-person camera system, we need to integrate it with character movement. Here’s an example of how to use the third-person camera in a game loop:</span><span class="tgt" lang="zh-CN">要创建完整的第三人称相机系统，我们需要把它与角色移动集成。下面是一个在游戏循环中使用第三人称相机的示例：</span></p>
+<div class="code"><div class="code-bar"><span class="code-lang">cpp</span><button type="button" class="copy-btn"><span class="src" lang="en">Copy</span><span class="tgt" lang="zh-CN">复制</span></button></div><pre><code class="language-cpp">void gameLoop(float deltaTime) {
+    // Update character position and orientation based on input
+    character.update(deltaTime);
+
+    // Update camera position to follow the character
+    thirdPersonCamera.updatePosition(
+        character.getPosition(),
+        character.getForward(),
+        deltaTime
+    );
+
+    // Handle camera occlusion
+    thirdPersonCamera.handleOcclusion(scene);
+
+    // Process camera orbit input (if any)
+    if (mouseInputDetected) {
+        thirdPersonCamera.orbit(mouseDeltaX, mouseDeltaY);
+    }
+
+    // Get the view and projection matrices for rendering
+    glm::mat4 viewMatrix = thirdPersonCamera.getViewMatrix();
+    glm::mat4 projMatrix = thirdPersonCamera.getProjectionMatrix(aspectRatio);
+
+    // Use these matrices for rendering the scene
+    renderer.render(scene, viewMatrix, projMatrix);
+}</code></pre></div>
+<aside class="admon admon-note" data-label-src="Note" data-label-tgt="注意">
+<p class="bi" data-id="b164"><span class="src" lang="en">For more advanced camera techniques, refer to the Advanced Camera Techniques section in the <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Appendix/appendix.html" target="_blank" rel="noopener">Appendix</a>.</span><span class="tgt" lang="zh-CN">想了解更多进阶的相机技术，请参阅<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Appendix/appendix.html" target="_blank" rel="noopener">附录</a>中的“高级相机技术（Advanced Camera Techniques）”一节。</span></p>
+</aside>
+<p class="bi" data-id="b165"><span class="src" lang="en">In the next section, we’ll integrate our camera system with Vulkan to render 3D scenes.</span><span class="tgt" lang="zh-CN">在下一节中，我们将把相机系统与 Vulkan 集成，渲染 3D 场景。</span></p>
+<p class="bi" data-id="b166"><span class="src" lang="en"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/03_transformation_matrices.html" target="_blank" rel="noopener">Previous: Transformation Matrices</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/05_vulkan_integration.html" target="_blank" rel="noopener">Next: Vulkan Integration</a></span><span class="tgt" lang="zh-CN"><a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/03_transformation_matrices.html" target="_blank" rel="noopener">上一页：变换矩阵</a> | <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/05_vulkan_integration.html" target="_blank" rel="noopener">下一页：Vulkan 集成</a></span></p>
+<section><h2 class="bi" id="glossary"><span class="src" lang="en">Glossary</span><span class="tgt" lang="zh-CN">术语表</span></h2>
+<table class="glossary"><thead><tr><th lang="en">English</th><th lang="zh-CN">中文</th></tr></thead><tbody>
+<tr><td lang="en">affine matrix</td><td lang="zh-CN">仿射矩阵</td></tr>
+<tr><td lang="en">camera space</td><td lang="zh-CN">相机空间</td></tr>
+<tr><td lang="en">clip coordinate</td><td lang="zh-CN">裁剪坐标</td></tr>
+<tr><td lang="en">clip space</td><td lang="zh-CN">裁剪空间</td></tr>
+<tr><td lang="en">collision detection</td><td lang="zh-CN">碰撞检测</td></tr>
+<tr><td lang="en">collision geometry</td><td lang="zh-CN">碰撞几何体</td></tr>
+<tr><td lang="en">collision shape</td><td lang="zh-CN">碰撞形状</td></tr>
+<tr><td lang="en">coordinate system</td><td lang="zh-CN">坐标系</td></tr>
+<tr><td lang="en">culling</td><td lang="zh-CN">剔除</td></tr>
+<tr><td lang="en">delegate</td><td lang="zh-CN">委托</td></tr>
+<tr><td lang="en">Euler angles</td><td lang="zh-CN">欧拉角</td></tr>
+<tr><td lang="en">exponential smoothing</td><td lang="zh-CN">指数平滑</td></tr>
+<tr><td lang="en">finite state machine</td><td lang="zh-CN">有限状态机（FSM）</td></tr>
+<tr><td lang="en">first-person camera</td><td lang="zh-CN">第一人称相机</td></tr>
+<tr><td lang="en">frame-rate independence</td><td lang="zh-CN">帧率无关性</td></tr>
+<tr><td lang="en">free camera</td><td lang="zh-CN">自由相机</td></tr>
+<tr><td lang="en">game engine</td><td lang="zh-CN">游戏引擎</td></tr>
+<tr><td lang="en">game loop</td><td lang="zh-CN">游戏循环</td></tr>
+<tr><td lang="en">GLFW</td><td lang="zh-CN">保留英文（用于创建窗口的库）</td></tr>
+<tr><td lang="en">graphics pipeline</td><td lang="zh-CN">图形管线</td></tr>
+<tr><td lang="en">hit point</td><td lang="zh-CN">命中点</td></tr>
+<tr><td lang="en">input callback</td><td lang="zh-CN">输入回调</td></tr>
+<tr><td lang="en">interpolation</td><td lang="zh-CN">插值</td></tr>
+<tr><td lang="en">invocation</td><td lang="zh-CN">调用</td></tr>
+<tr><td lang="en">jitter</td><td lang="zh-CN">抖动</td></tr>
+<tr><td lang="en">key takeaway</td><td lang="zh-CN">要点</td></tr>
+<tr><td lang="en">key takeaways</td><td lang="zh-CN">要点</td></tr>
+<tr><td lang="en">mouse callback</td><td lang="zh-CN">鼠标回调</td></tr>
+<tr><td lang="en">octree</td><td lang="zh-CN">八叉树</td></tr>
+<tr><td lang="en">orbit camera</td><td lang="zh-CN">轨道相机</td></tr>
+<tr><td lang="en">orbit controls</td><td lang="zh-CN">轨道控制</td></tr>
+<tr><td lang="en">orthonormal basis</td><td lang="zh-CN">标准正交基</td></tr>
+<tr><td lang="en">projection matrix</td><td lang="zh-CN">投影矩阵</td></tr>
+<tr><td lang="en">rasterization</td><td lang="zh-CN">光栅化</td></tr>
+<tr><td lang="en">raycast</td><td lang="zh-CN">射线投射</td></tr>
+<tr><td lang="en">raycasting</td><td lang="zh-CN">射线投射</td></tr>
+<tr><td lang="en">right-handed coordinate system</td><td lang="zh-CN">右手坐标系</td></tr>
+<tr><td lang="en">screen space</td><td lang="zh-CN">屏幕空间</td></tr>
+<tr><td lang="en">separation of concerns</td><td lang="zh-CN">关注点分离</td></tr>
+<tr><td lang="en">smooth damp</td><td lang="zh-CN">平滑阻尼</td></tr>
+<tr><td lang="en">spatial partitioning</td><td lang="zh-CN">空间划分</td></tr>
+<tr><td lang="en">state machine</td><td lang="zh-CN">状态机</td></tr>
+<tr><td lang="en">third-person camera</td><td lang="zh-CN">第三人称相机</td></tr>
+<tr><td lang="en">tight coupling</td><td lang="zh-CN">紧耦合</td></tr>
+<tr><td lang="en">view direction</td><td lang="zh-CN">视线方向</td></tr>
+<tr><td lang="en">view matrix</td><td lang="zh-CN">视图矩阵</td></tr>
+<tr><td lang="en">windowing library</td><td lang="zh-CN">窗口库</td></tr>
+<tr><td lang="en">windowing system</td><td lang="zh-CN">窗口系统</td></tr>
+<tr><td lang="en">world space</td><td lang="zh-CN">世界空间</td></tr>
+</tbody></table></section>
+    </article>
+<footer class="footer"><p lang="en">Original © Holochip Corporation, licensed under <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a>. Source: <a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html</a>. The Chinese translation is a derivative work published under the same license; translator’s notes are marked as such and are not part of the original. Generated on 2026-12-06. Source revision: latest.</p><p lang="zh-CN">原文 © Holochip Corporation，遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；原文地址：<a href="https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html" target="_blank" rel="noopener">https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/04_camera_implementation.html</a>。中文译文为原作的衍生作品，同样遵循 <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache-2.0</a> 许可；标注“译注”的内容为译者补充，不属于原文。生成日期 2026-12-06。来源版本：latest。</p></footer>
+  </main>
+</div>
+<button type="button" id="top-btn" title="Back to top / 回到顶部" aria-label="Back to top"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg></button>
+
+<button type="button" id="speak-btn" aria-pressed="false" title="Read the selected text aloud / 朗读选中内容"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z"/><path class="wave" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><span class="idle"><span class="src" lang="en">Listen</span><span class="tgt" lang="zh-CN">朗读</span></span><span class="busy"><span class="src" lang="en">Stop</span><span class="tgt" lang="zh-CN">停止</span></span><span class="miss" role="status"></span>
+</button>
+
+<script>
+/*
+Behaviour of the bilingual page. Filled into template.html by build.py.
+SPDX-License-Identifier: MIT
+
+State: <html data-lang="src|tgt|both"> decides what is visible (see style.css). On top of that a block
+(a `.bi` element) shows its other language while it is "pinned" (clicked) or "revealed" (touched by the
+text selection). The three placeholders are filled by build.py before the script is inlined.
+*/
+(function () {
+  'use strict';
+
+  const LANGS = {"src": "en", "tgt": "zh-CN"};            // { src: 'en', tgt: 'zh-CN' }: language tags of the two sides
+  const UI = {"src": {"no_voice": "No {lang} voice", "install_voice": "Install a voice for that language in the system settings, then restart the browser (Windows: Settings → Time & language → Speech → Add voices)", "names": {"en": "English", "zh": "Chinese"}}, "tgt": {"no_voice": "没有可用的{lang}语音", "install_voice": "请在系统设置中安装该语言的语音，然后重启浏览器（Windows：设置 → 时间和语言 → 语音 → 添加语音）", "names": {"en": "英文", "zh": "中文"}}};                  // strings that depend on the language being read
+  const KEYS = { lang: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'lang', theme: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'theme', hint: "docs-vulkan-org-tutorial-latest-building-a-simpl." + 'hint' };
+  const root = document.documentElement;
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const read = (key) => { try { return localStorage.getItem(key); } catch (e) { return null; } };
+  const write = (key, value) => {
+    try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* storage blocked: the choice just does not persist */ }
+  };
+
+  /* ---------- click / selection -> counterpart ---------- */
+  let lang = root.getAttribute('data-lang');
+  const article = document.getElementById('article');
+  const blocks = Array.from(article.querySelectorAll('.bi'));
+  const pinned = new Set();   // opened by clicking the paragraph; stays until clicked again
+  let revealed = [];          // touched by the current text selection; goes away with it
+
+  // The spans of one language inside a block: direct children for paragraphs and
+  // list items, one per cell for table rows, the caption for figures.
+  const partsOf = (el, cls) => {
+    const own = el.querySelectorAll(':scope > ' + cls);
+    return own.length ? own : el.querySelectorAll(cls);
+  };
+  const other = () => '.' + (lang === 'src' ? 'tgt' : 'src');
+
+  // The language being read comes first in each block, so a revealed
+  // counterpart always shows up below the text it belongs to.
+  let tgtFirst = false;
+  function orderBlocks(tgtWanted) {
+    if (tgtWanted === tgtFirst) return;
+    tgtFirst = tgtWanted;
+    for (const el of blocks) {
+      for (const src of partsOf(el, '.src')) {
+        const box = src.parentElement;
+        if (tgtWanted) box.appendChild(src); else box.insertBefore(src, box.firstChild);
+      }
+    }
+  }
+
+  // A block shows its counterpart while it is pinned or touched by the selection.
+  function render() {
+    const shown = new Set(pinned);
+    for (const el of revealed) shown.add(el);
+    for (const el of blocks) {
+      if (shown.has(el)) { el.classList.add('reveal'); el.dataset.reveal = lang === 'src' ? 'tgt' : 'src'; }
+      else if (el.classList.contains('reveal')) { el.classList.remove('reveal'); el.removeAttribute('data-reveal'); }
+    }
+  }
+
+  const scrollIntoView = (el) => {
+    if (el) el.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  };
+
+  /* Clicking a paragraph toggles its translation. */
+  let lastPin = null;  // the paragraph the latest click opened, so a double-click can take it back
+  function onArticleClick(e) {
+    if (lang === 'both') return;
+    const el = e.target.closest('.bi');
+    if (!el || el.classList.contains('byline')) return;
+    if (e.target.closest('a, button')) return;                  // links and buttons keep their own behaviour
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;                        // that was a drag-select, not a click
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) return;
+    if (Array.from(partsOf(el, other())).some((part) => part.contains(e.target))) return;  // never close it from inside itself
+    lastPin = null;
+    if (pinned.has(el) || revealed.includes(el)) {
+      pinned.delete(el);
+      revealed = revealed.filter((x) => x !== el);
+      render();
+    } else {
+      pinned.add(el);
+      lastPin = el;
+      render();
+      scrollIntoView(el);
+    }
+  }
+  article.addEventListener('click', onArticleClick);
+
+  // A double-click is the user selecting a word, not opening a paragraph: take
+  // back what its first click opened and leave the paragraph to the selection.
+  article.addEventListener('dblclick', (e) => {
+    if (lastPin && e.target.closest('.bi') === lastPin) {
+      pinned.delete(lastPin);
+      lastPin = null;
+      updateReveal();
+    }
+  });
+
+  /* Selecting text reveals every paragraph the selection touches. */
+  function updateReveal() {
+    if (lang === 'both') return;
+    const sel = window.getSelection();
+    const keep = '.' + lang;  // the language being read; the other one is revealed
+    // True when the caret / selection starts inside an already shown translation
+    // (not in the paragraph that was read): that translation must stay visible.
+    const startsInTranslation = (el) => el.contains(sel.anchorNode) && !Array.from(partsOf(el, keep)).some((part) => part.contains(sel.anchorNode));
+    const next = [];
+    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      for (const el of blocks) {
+        const touched = Array.from(partsOf(el, keep)).some((part) => range.intersectsNode(part));
+        if (touched || (revealed.includes(el) && startsInTranslation(el))) next.push(el);
+      }
+    } else if (sel) {
+      for (const el of revealed) if (startsInTranslation(el)) next.push(el);
+    }
+    const before = new Set(revealed);
+    revealed = next;
+    render();
+    scrollIntoView(next.find((el) => !before.has(el) && !pinned.has(el)));
+  }
+
+  // While a pointer is held down the user may still be dragging out a selection;
+  // inserting paragraphs then would move the text under the cursor. The press
+  // position tells a click apart from such a drag.
+  let dragging = false, timer = 0, press = null;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(() => { updateReveal(); updateSpeakButton(); }, 140); };
+  document.addEventListener('selectionchange', () => { if (!dragging) schedule(); });
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) { dragging = true; press = { x: e.clientX, y: e.clientY }; }
+  }, true);
+  for (const type of ['pointerup', 'pointercancel']) {
+    document.addEventListener(type, () => {
+      if (!dragging) return;
+      dragging = false;
+      schedule();
+      setTimeout(() => { press = null; }, 0);  // the click event has fired by now
+    }, true);
+  }
+  window.addEventListener('blur', () => { if (dragging) { dragging = false; schedule(); } });
+
+  /* ---------- read the selected text aloud ---------- */
+  // Uses the speech engine built into the browser (Web Speech API): nothing is
+  // sent anywhere and it works offline with the voices installed on the system.
+  const synth = window.speechSynthesis;
+  const speakBtn = document.getElementById('speak-btn');
+  const canSpeak = !!(synth && window.SpeechSynthesisUtterance && speakBtn);
+  let speaking = false, speechSession = 0, spokenText = '';
+  if (canSpeak) synth.getVoices();  // makes the browser load its voice list
+  const selectionInArticle = () => {
+    const sel = window.getSelection();
+    return !!sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(article);
+  };
+
+  // Selection.toString() also returns the hidden counterpart of every paragraph,
+  // so collect the rendered text node by node instead, one entry per language: a
+  // selection can span both in bilingual mode, and each is read with its own voice.
+  function selectedSegments() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return [];
+    const range = sel.getRangeAt(0);
+    const rendered = (el) => (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.getClientRects().length > 0);
+    const top = range.commonAncestorContainer;
+    const walker = document.createTreeWalker(top.nodeType === 1 ? top : top.parentNode, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (range.intersectsNode(node) && rendered(node.parentElement) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
+    });
+    const segments = [];
+    let current = null;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const piece = node.nodeValue.slice(node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.nodeValue.length);
+      if (!piece) continue;
+      const el = node.parentElement;
+      const group = el.closest('[lang]') || el.closest('p, li, h1, h2, h3, h4, h5, h6, pre, td, th, figcaption');
+      if (!current || group !== current.el) {
+        current = { el: group, lang: el.closest('pre') ? LANGS.src : (group && group.lang) || root.lang || LANGS.src, text: '' };
+        segments.push(current);
+      }
+      current.text += piece;
+    }
+    return segments.map((s) => ({ lang: s.lang, text: s.text.replace(/\s+/g, ' ').trim() })).filter((s) => s.text);
+  }
+
+  // Browsers can cut off one long utterance, so the text goes in sentence by sentence.
+  function sentences(text) {
+    const out = [];
+    let buf = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i], next = text[i + 1];
+      buf += ch;
+      const end = '。！？!?'.includes(ch) || ((ch === '.' || ch === ';' || ch === '；') && (next === undefined || /\s/.test(next)));
+      if (end || buf.length >= 200) { buf = buf.trim(); if (buf) out.push(buf); buf = ''; }
+    }
+    buf = buf.trim();
+    if (buf) out.push(buf);
+    return out;
+  }
+
+  // Offline voices first: they keep working without a network. Then the system
+  // default, Microsoft's online "natural" voices (Edge), and US English.
+  function pickVoice(langCode) {
+    const norm = (l) => String(l || '').toLowerCase().replace('_', '-');
+    const want = norm(langCode), base = want.split('-')[0];
+    const voices = synth.getVoices();
+    const exact = voices.filter((v) => norm(v.lang) === want);
+    const pool = exact.length ? exact : voices.filter((v) => norm(v.lang).split('-')[0] === base);
+    const score = (v) => (v.localService ? 0 : 4) + (v.default ? 0 : 1) + (/natural/i.test(v.name) ? 0 : 2) + (base === 'en' && norm(v.lang) !== 'en-us' ? 1 : 0);
+    return pool.sort((a, b) => score(a) - score(b))[0] || null;
+  }
+
+  // A system often lacks a voice for one of the two languages (a Chinese Windows
+  // usually has no English voice). Reading it with the wrong voice sounds wrong,
+  // so the button says what is missing instead.
+  const SPEAK_TITLE = speakBtn ? speakBtn.title : '';
+  let missTimer = 0;
+  function missingVoice(langCode) {
+    const strings = UI[lang === 'tgt' ? 'tgt' : 'src'];
+    const name = strings.names[langCode.toLowerCase().split('-')[0]] || langCode;
+    speakBtn.querySelector('.miss').textContent = strings.no_voice.replace('{lang}', name);
+    speakBtn.title = strings.install_voice;
+    speakBtn.classList.add('missing');
+    clearTimeout(missTimer);
+    missTimer = setTimeout(() => { speakBtn.classList.remove('missing'); speakBtn.title = SPEAK_TITLE; }, 3200);
+  }
+
+  function speak(segments) {
+    if (!canSpeak) return;
+    const voices = synth.getVoices();
+    const queue = [], reading = [];
+    let missing = '';
+    for (const seg of segments) {
+      const voice = pickVoice(seg.lang);
+      // an empty voice list may still fill in later: let the engine pick by language then
+      if (!voice && voices.length) { missing = seg.lang; continue; }
+      reading.push(seg);
+      for (const text of sentences(seg.text)) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = seg.lang;
+        if (voice) u.voice = voice;
+        queue.push(u);
+      }
+    }
+    if (!queue.length) { if (missing) missingVoice(missing); return; }
+    const session = ++speechSession;   // whatever was queued before belongs to an earlier run now
+    synth.cancel();
+    let started = false;
+    const idle = () => { if (session === speechSession && !synth.speaking && !synth.pending) stopSpeaking(); };
+    queue[0].onstart = () => { started = true; };
+    for (const u of queue) u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') setTimeout(idle, 0); };
+    queue[queue.length - 1].onend = () => { if (session === speechSession) stopSpeaking(); };
+    spokenText = reading.map((s) => s.text).join('\n');
+    speaking = true;
+    speakBtn.classList.add('speaking');
+    speakBtn.setAttribute('aria-pressed', 'true');
+    if (missing) missingVoice(missing);
+    // Chrome drops a speak() that follows cancel() too closely
+    setTimeout(() => {
+      if (session !== speechSession) return;
+      for (const u of queue) synth.speak(u);
+      // an engine that cannot use the voice reports nothing at all: do not stay "speaking" forever
+      setTimeout(() => {
+        if (session !== speechSession || started || synth.speaking || synth.pending) return;
+        stopSpeaking();
+        missingVoice(reading[0].lang);
+      }, 4000);
+    }, 60);
+  }
+
+  function stopSpeaking() {
+    if (!canSpeak) return;
+    speechSession++;
+    synth.cancel();
+    speaking = false;
+    spokenText = '';
+    speakBtn.classList.remove('speaking');
+    speakBtn.setAttribute('aria-pressed', 'false');
+    updateSpeakButton();
+  }
+
+  // The button sits by the end of the selection while there is one (it follows
+  // on scroll and comes back when the selection is scrolled into view again),
+  // and stays within reach while something is being read.
+  function updateSpeakButton() {
+    if (!canSpeak) return;
+    const has = selectionInArticle();
+    if (speaking && has && selectedSegments().map((s) => s.text).join('\n') !== spokenText) stopSpeaking();  // the user moved on to another selection
+    if (!has && !speaking) { speakBtn.classList.remove('show'); return; }
+    speakBtn.classList.add('show');
+    if (has) placeSpeakButton();
+  }
+
+  function placeSpeakButton() {
+    if (!canSpeak) return;
+    const rects = Array.from(window.getSelection().getRangeAt(0).getClientRects()).filter((r) => r.width > 1 && r.height > 1);
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const visible = rects.filter((r) => r.bottom > 60 && r.top < vh);
+    if (!visible.length) { if (!speaking) speakBtn.classList.remove('show'); return; }   // scrolled away from the selection
+    speakBtn.classList.add('show');                      // and back in view again
+    const end = visible[visible.length - 1], start = visible[0];
+    const bw = speakBtn.offsetWidth, bh = speakBtn.offsetHeight;
+    // the translation of the selected paragraph (if shown) sits right below it: keep off it
+    const anchor = window.getSelection().anchorNode;
+    const boxBelow = !!(anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement).closest('.bi.reveal'));
+    let left, top;
+    if (end.right + 8 + bw <= vw - 8) {                 // beside the end of the selection
+      left = end.right + 8; top = end.top + end.height / 2 - bh / 2;
+    } else if (end.bottom + 8 + bh <= vh - 8 && !(boxBelow && start.top - 8 - bh >= 66)) {   // below it
+      left = end.right - bw; top = end.bottom + 8;
+    } else {                                            // above where it starts
+      left = start.left; top = start.top - 8 - bh;
+    }
+    left = Math.max(8, Math.min(left, vw - bw - 8));
+    top = Math.max(66, Math.min(top, vh - bh - 8));     // clear of the top bar
+    speakBtn.style.left = Math.round(left) + 'px';
+    speakBtn.style.top = Math.round(top) + 'px';
+  }
+
+  if (canSpeak) {
+    // Pressing the button must not replace the selection with a caret
+    speakBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    speakBtn.addEventListener('click', () => {
+      if (speaking) { stopSpeaking(); return; }
+      const segments = selectedSegments();
+      if (segments.length) speak(segments);
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && speaking) stopSpeaking(); });
+  }
+
+  /* ---------- language ---------- */
+  const langButtons = Array.from(document.querySelectorAll('[data-set-lang]'));
+  const hint = document.getElementById('hint');
+
+  function updateHint() {
+    if (hint) hint.classList.toggle('show', lang !== 'both' && read(KEYS.hint) !== '1');
+  }
+
+  function applyLang(next, persist) {
+    lang = next;
+    root.setAttribute('data-lang', next);
+    root.setAttribute('lang', next === 'tgt' ? LANGS.tgt : LANGS.src);
+    for (const b of langButtons) {
+      const on = b.getAttribute('data-set-lang') === next;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    orderBlocks(next === 'tgt');
+    revealed = [];   // the selection is gone after the switch; clicked-open paragraphs stay open
+    stopSpeaking();
+    render();
+    updateHint();
+    if (persist) write(KEYS.lang, next === 'src' ? null : next);
+  }
+
+  for (const b of langButtons) b.addEventListener('click', () => applyLang(b.getAttribute('data-set-lang'), true));
+  document.getElementById('hint-close').addEventListener('click', () => { write(KEYS.hint, '1'); updateHint(); });
+
+  /* ---------- theme ---------- */
+  const themeBtn = document.getElementById('theme-btn');
+  const NEXT_THEME = { auto: 'light', light: 'dark', dark: 'auto' };
+  function applyTheme(mode, persist) {
+    if (mode === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', mode);
+    themeBtn.dataset.mode = mode;
+    if (persist) write(KEYS.theme, mode === 'auto' ? null : mode);
+  }
+  themeBtn.addEventListener('click', () => applyTheme(NEXT_THEME[themeBtn.dataset.mode] || 'light', true));
+
+  /* ---------- table of contents ---------- */
+  const toc = document.getElementById('toc');
+  const tocToggle = document.getElementById('toc-toggle');
+  const hasToc = !!(toc && tocToggle);      // a short page has no table of contents
+  function setToc(open) {
+    document.body.classList.toggle('toc-open', open);
+    tocToggle.setAttribute('aria-expanded', String(open));
+  }
+  if (hasToc) {
+    tocToggle.addEventListener('click', () => setToc(!document.body.classList.contains('toc-open')));
+    toc.addEventListener('click', (e) => { if (e.target.closest('a')) setToc(false); });
+  }
+
+  const headings = Array.from(article.querySelectorAll('h2[id], h3[id], h4[id]'));
+  const tocLinks = Array.from(toc ? toc.querySelectorAll('.toc-link') : []);
+  const topBtn = document.getElementById('top-btn');
+  let spyQueued = false;
+  function onScroll() {
+    spyQueued = false;
+    let current = '';
+    for (const h of headings) {
+      if (h.getBoundingClientRect().top - 110 > 0) break;
+      current = h.id;
+    }
+    for (const a of tocLinks) a.classList.toggle('on', a.getAttribute('href') === '#' + current);
+    topBtn.classList.toggle('show', window.scrollY > 700);
+    if (!dragging && selectionInArticle()) placeSpeakButton();
+  }
+  const queueScroll = () => { if (!spyQueued) { spyQueued = true; requestAnimationFrame(onScroll); } };
+  window.addEventListener('scroll', queueScroll, { passive: true });
+  window.addEventListener('resize', queueScroll);
+  new MutationObserver(queueScroll).observe(article, { attributes: true, attributeFilter: ['data-reveal'], subtree: true });
+  topBtn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' }));
+
+  /* ---------- copy buttons ---------- */
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  for (const btn of document.querySelectorAll('.copy-btn')) {
+    btn.addEventListener('click', async () => {
+      const text = btn.closest('.code').querySelector('code').textContent;
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = fallbackCopy(text); }
+      btn.classList.remove('ok', 'fail');
+      btn.classList.add(ok ? 'ok' : 'fail');
+      setTimeout(() => btn.classList.remove('ok', 'fail'), ok ? 1300 : 2500);
+    });
+  }
+
+  /* ---------- syntax highlighting ----------
+     A small tokenizer, enough to make listings readable: comments, strings,
+     numbers, keywords, types, function calls. Unknown languages get the C-style rules. */
+  const KEYWORDS = {
+    c: 'auto bool break case char class const constexpr continue default delete do double else enum extern false float for if inline int long namespace new nullptr private protected public return short signed sizeof static struct switch template this true typedef typename typeof unsigned using virtual void while',
+    js: 'async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield',
+    py: 'and as assert break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield',
+    rust: 'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return Self self static struct super trait true type unsafe use where while',
+    go: 'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var',
+    sh: 'alias bg break case cd command continue do done echo elif else esac exit export fi for function if in local read return select set shift then trap unset until while',
+    sql: 'alter and as by create default delete distinct drop from group having in index inner insert into join key left limit not null on or order primary references select set table update values where',
+  };
+  const FAMILY = {
+    c: ['c', 'cpp', 'h', 'hlsl', 'glsl', 'slang', 'java', 'kotlin', 'csharp', 'objc', 'php', 'swift', 'scala', 'dart'],
+    js: ['js', 'javascript', 'ts', 'typescript', 'jsx', 'tsx', 'mjs', 'cjs'],
+    py: ['py', 'python'], rust: ['rs', 'rust'], go: ['go'],
+    sh: ['sh', 'bash', 'shell', 'console', 'powershell', 'batch', 'cmd', 'dockerfile'],
+    sql: ['sql', 'mysql', 'postgres', 'sqlite'],
+  };
+  const ALIAS = {   // other spellings seen in the wild -> the names above
+    python2: 'python', python3: 'python', pycon: 'python', pycon3: 'python', ipython: 'python', ipython2: 'python', ipython3: 'python',
+    node: 'javascript', golang: 'go', 'c++': 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp', kt: 'kotlin', cs: 'csharp',
+    zsh: 'bash', con: 'bash', 'shell-session': 'bash', ps1: 'powershell', postgresql: 'sql',
+  };
+  const PLAIN = new Set(['text', 'plain', 'txt', 'default', 'none', 'output', 'log', 'nohighlight']);   // never highlighted
+  const HASH_COMMENT = new Set(['py', 'python', 'sh', 'bash', 'shell', 'console', 'powershell', 'ps1', 'yaml', 'yml', 'toml', 'rb', 'ruby', 'elixir', 'ex', 'exs',
+    'make', 'makefile', 'cmake', 'r', 'perl', 'pl', 'nim', 'properties', 'ini', 'dockerfile', 'gitignore', 'editorconfig']);
+  const DASH_COMMENT = new Set(['sql', 'lua', 'hs', 'haskell', 'elm', 'ada', 'vhdl']);
+  const HTML_COMMENT = new Set(['html', 'xml', 'svg', 'vue', 'xhtml']);
+  const TYPES = new Set('uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t int float double char bool void string str bytes list dict tuple set object self this'.split(' '));
+  const familyOf = (lang) => Object.keys(FAMILY).find((name) => FAMILY[name].includes(lang)) || 'c';
+
+  function tokenRegExp(lang) {
+    const family = familyOf(lang);
+    const markup = HTML_COMMENT.has(lang);          // in markup "//" is not a comment (think of URLs): tags are coloured instead
+    const comments = ['\\/\\*[\\s\\S]*?\\*\\/'];
+    if (markup) comments.push('<!--[\\s\\S]*?-->');
+    if (family === 'py') comments.push('"""[\\s\\S]*?"""', "'''[\\s\\S]*?'''");
+    const line = markup ? null : HASH_COMMENT.has(lang) ? '#' : DASH_COMMENT.has(lang) ? '--' : '//';
+    if (line) comments.push(line + '[^\\n]*');
+    const template = family === 'js' ? '|`[^`]*`' : '';
+    const tag = markup ? '(<\\/?[A-Za-z][\\w:-]*|\\/?>)' : '((?!))';  // the group always exists, so the numbering below holds
+    return new RegExp('(' + comments.join('|') + ')|("(?:[^"\\\\\\n]|\\\\.)*"|\'(?:[^\'\\\\\\n]|\\\\.)*\'' + template + ')|' + tag
+      + '|(\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)(?:[uUlLfF]+)?\\b)|([A-Za-z_]\\w*)|([^\\S\\n]+|\\n|[^\\s\\w"\'`]+|[^\\s\\w])', 'g');
+  }
+  const tokenCache = {};
+  const keywordsFor = (lang) => {
+    const family = familyOf(lang);
+    return tokenCache['kw:' + family] || (tokenCache['kw:' + family] = new Set(KEYWORDS[family].split(' ')));
+  };
+
+  function classify(tokens, i, keywords) {
+    const name = tokens[i].v;
+    if (keywords.has(name)) return 'kw';
+    if (TYPES.has(name)) return 'ty';
+    let j = i + 1, k = i - 1;
+    while (j < tokens.length && tokens[j].space) j++;
+    while (k >= 0 && tokens[k].space) k--;
+    const next = tokens[j], prev = tokens[k];
+    const call = !!next && next.v === '(';
+    if (next && next.v === '::') return 'ns';
+    if (prev && prev.v === '::') return call ? 'fn' : 'ty';
+    if (prev && prev.v === '.') return 'mem';           // .member / designated initializers
+    if (/^[A-Z][A-Z0-9_]+$/.test(name)) return 'const'; // ALL_CAPS constants; SV_POSITION-like semantics
+    if (call) return 'fn';
+    if (/^[A-Z]/.test(name) && /[a-z]/.test(name)) return 'ty'; // CamelCase types (Vertex, VkInstance, ...)
+    return '';
+  }
+
+  function highlight(code, lang) {
+    lang = ALIAS[lang] || lang;
+    if (PLAIN.has(lang)) return;                     // shown as it is
+    const tokens = [];
+    for (const m of code.textContent.matchAll(tokenRegExp(lang))) {
+      const space = /^\s/.test(m[0]);
+      const kind = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'kw' : m[4] ? 'n' : m[5] ? 'id' : space ? 'ws' : 'p';
+      tokens.push({ kind, v: m[0], space });
+    }
+    const keywords = keywordsFor(lang);
+    const frag = document.createDocumentFragment();
+    let plain = '';
+    const flush = () => { if (plain) { frag.appendChild(document.createTextNode(plain)); plain = ''; } };
+    const span = (cls, text) => { flush(); const s = document.createElement('span'); s.className = 'tok-' + cls; s.textContent = text; frag.appendChild(s); };
+    tokens.forEach((tok, i) => {
+      if (tok.kind === 'id') {
+        const cls = classify(tokens, i, keywords);
+        if (cls) span(cls, tok.v); else plain += tok.v;
+      } else if (tok.kind === 'ws' || tok.kind === 'p') {
+        plain += tok.v;
+      } else {
+        span(tok.kind, tok.v);
+      }
+    });
+    flush();
+    code.textContent = '';
+    code.appendChild(frag);
+  }
+
+  /* ---------- go ---------- */
+  applyLang(lang === 'tgt' || lang === 'both' ? lang : 'src', false);
+  applyTheme(root.getAttribute('data-theme') || 'auto', false);
+  for (const code of document.querySelectorAll('pre > code')) highlight(code, (code.className.match(/language-([\w+#.-]+)/) || [])[1] || '');
+  onScroll();
+})();
+
+</script>
+<div class="snav-backdrop" id="snav-backdrop"></div>
+<script src="../../../_shared/site-nav-data.js"></script>
+<script src="../../../_shared/site-nav.js"></script>
+</body>
+</html>

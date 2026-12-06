@@ -1,0 +1,86 @@
+@@ b001
+分析指令吞吐量：计算受限与内存受限
+
+@@ b002
+每个 GPU 内核都有一个“心跳”——它处理指令、访问内存的速率。理解这个心跳是高效优化的关键。要做到这一点，我们需要区分两类主要的瓶颈：**计算受限**（compute-bound）和**内存受限**（memory-bound）。
+
+@@ b003
+屋顶线模型
+
+@@ b004
+**屋顶线模型**（roofline model）是把这件事可视化的一种有力方式。想象一张图：x 轴是**算术强度**（arithmetic intensity，数学运算数与所访问内存字节数之比），y 轴是**性能**（GFLOPS）。
+
+@@ b005
+这个模型的“屋顶”由硬件的理论峰值性能决定。
+
+@@ b006
+如果你的内核算术强度低（内存访问多、数学计算少），它就被困在屋顶的“斜坡”上——它是**内存受限**的。
+
+@@ b007
+如果你的内核算术强度高，它就会撞上屋顶平坦的部分——它是**计算受限**的。
+
+@@ b008
+找出瓶颈
+
+@@ b009
+要找出这些瓶颈，你需要用性能分析工具（如 NVIDIA Nsight、AMD Radeon GPU Profiler（RGP）或 Intel VTune）来查看**硬件指标**。在移动和嵌入式目标上，你用的是另一套类似但不同的工具——Arm Performance Studio（Streamline）、Qualcomm Snapdragon Profiler、Imagination PVRTune，或者不依赖厂商的 Android GPU Inspector——而且必须在**真机**上运行它们，因为桌面 GPU 会误导你对手机行为的判断。[针对移动 GPU 的优化](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization.html)详细讲解了移动端的性能分析工作流。
+
+@@ b010
+计算受限的内核
+
+@@ b011
+**计算受限**的内核是指硬件的算术单元（**ALU**）满负荷运转的内核。这类内核的特征是：
+
+@@ b012
+**ALU 利用率高**：ALU 在很大一部分时间里都处于活跃状态。
+
+@@ b013
+**内存吞吐量低**：内存总线相对空闲。
+
+@@ b014
+**对策**：简化你的数学运算、使用**混合精度**，或者利用**协作矩阵**这样的专门化单元。
+
+@@ b015
+内存受限的内核
+
+@@ b016
+**内存受限**的内核是指 ALU 经常闲置、等待显存数据的内核。这类内核表现为：
+
+@@ b017
+**ALU 利用率低**：算术单元“停顿”着等内存。
+
+@@ b018
+**显存吞吐量高**：你已经撞上了硬件的带宽上限。
+
+@@ b019
+**对策**：改进**内存合并**（memory coalescing）、用**共享内存（LDS）**复用数据，或者用**子组操作**在不碰显存的情况下共享数据。
+
+@@ b020
+理解停顿原因
+
+@@ b021
+现代的性能分析器能告诉你 wavefront **为什么**停顿。常见原因包括：
+
+@@ b022
+**指令获取停顿**（instruction fetch stall）：硬件取下一条指令的速度不够快（在计算负载里很少见）。
+
+@@ b023
+**执行停顿**（execution stall）：ALU 正忙于一条耗时很长的指令（比如复杂的超越函数）。
+
+@@ b024
+**内存依赖停顿**（memory dependency stall）：最常见的停顿——wavefront 正在等一个来自显存的 `load` 完成。
+
+@@ b025
+延迟隐藏与占用率
+
+@@ b026
+正如我们在第 2 章讨论过的，GPU 通过在活跃的 wavefront 之间切换来隐藏内存延迟。这正是**占用率**（occupancy）如此重要的原因。如果占用率低，GPU 在等内存时可能就没有“活”可干，导致 ALU 闲置、性能低下。
+
+@@ b027
+不过要小心！占用率并非越高越好。占用率太高，可能加剧**缓存争用**（cache contention）——不同的 wavefront 不断把彼此的数据从 L1 或 L2 缓存里挤出去。找到占用率的“最佳点”是调优过程中的关键一环。
+
+@@ b028
+优化是一个迭代的过程：性能分析、找出瓶颈、对症下药，然后再分析一遍。正是这样一步步走来，你才能最终得到真正优化过的方案，把 GPU 的海量并行潜力用足。
+
+@@ b029
+[上一页：简介](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/10_Performance_Optimization/01_introduction.html) \| [下一页：分歧审计](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/10_Performance_Optimization/03_divergence_audit.html)

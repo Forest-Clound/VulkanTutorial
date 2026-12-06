@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Choosing the Right ML Compiler :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Choosing the Right ML Compiler</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_start_with_the_nonnegotiables">Start with the non‑negotiables</a></li><li data-level="1"><a href="#_a_simple_decision_flow">A Simple Decision Flow</a></li><li data-level="1"><a href="#_scenario_guidance">Scenario guidance</a></li><li data-level="1"><a href="#_nnef_considerations">NNEF considerations</a></li><li data-level="1"><a href="#_proofofconcept_checklist">Proof‑of‑Concept Checklist</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There isn’t a single “best” ML compiler—there’s a best fit for your constraints. Optimize for inputs (ONNX, StableHLO, TFLite, NNEF), target platforms (desktop, mobile, embedded), required backends (Vulkan, Metal, CUDA), developer workflow, runtime footprint, and how much effort you’ll invest in tuning.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_start_with_the_nonnegotiables"><a class="anchor" href="#_start_with_the_nonnegotiables"></a>Start with the non‑negotiables</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Decide what you absolutely must have. If Vulkan is required across your platforms, your first candidates are <a href="12_iree.html" class="xref page">IREE</a> and <a href="13_apache_tvm.html" class="xref page">TVM</a>. If a tiny runtime and ahead‑of‑time packaging are essential, favor IREE or TVM’s AOT/CRT path. When you need device‑specific auto‑tuning for a particular phone or iGPU, TVM shines. If your training pipeline already speaks StableHLO/XLA, prefer exporting StableHLO and compiling with IREE for Vulkan; for non‑Vulkan targets, XLA stays in its lane. And if your team is standardized on Modular’s tools and their backends cover your hardware, MAX/Mojo can be the most comfortable fit.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_a_simple_decision_flow"><a class="anchor" href="#_a_simple_decision_flow"></a>A Simple Decision Flow</h2>
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">Inputs: ONNX / StableHLO / TFLite / NNEF
+Targets: Vulkan / Metal / CUDA / CPU
+
+          ┌───────────────────────────────────────────────────────┐
+          │ Need Vulkan and small runtime?                        │
+          └───────────────┬───────────────────────────────────────┘
+                          Yes                         No
+                           │                           │
+                           ▼                           ▼
+                     Use IREE first              Prefer XLA/MAX/CPU
+                     (StableHLO→SPIR‑V)          backends as needed
+                           │
+                           │ Need device‑specific tuning? (mobile/iGPU)
+                           ├──────────► Yes: Consider TVM (Vulkan/OpenCL)
+                           │               with auto‑scheduler
+                           │
+                           └──────────► No: Ship IREE AOT</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This flow gets you to an initial choice quickly. From there, build a proof‑of‑concept to validate.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_scenario_guidance"><a class="anchor" href="#_scenario_guidance"></a>Scenario guidance</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you’re shipping Vulkan on desktop and Android and want a small, simple runtime, start with IREE. If your world is one phone or one iGPU where every millisecond matters, use TVM on Vulkan and tune. If your organization already exports StableHLO from TensorFlow/JAX, keep that export and compile with IREE for Vulkan. If you’re happily inside Modular’s ecosystem and your devices are supported, MAX/Mojo may be the least friction.</p>
+</div>
+<div class="paragraph">
+<p>Two concrete pictures to anchor the thinking:</p>
+</div>
+<div class="paragraph">
+<p>1) Embedded camera app (battery/thermals matter): You want predictable latency under thermal throttling and a tiny footprint. Export a fixed‑shape model, compile with IREE for Vulkan, validate numerics vs a CPU golden reference, and ship. If p95 latency is still too high on your device, try TVM and auto‑tune on‑device; keep the same validation harness. Pick the one that meets your latency/variance target with the smallest integration cost.</p>
+</div>
+<div class="paragraph">
+<p>2) Desktop batch tool (throughput dominates): You process folders of images or short videos. Both IREE and TVM work; the simpler path wins. Start with TVM if you anticipate per‑GPU tuning across a fleet of diverse hardware. Start with IREE if you want one portable artifact with minimal runtime baggage. In either case, measure throughput per watt and per dollar if you pay for machines.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_nnef_considerations"><a class="anchor" href="#_nnef_considerations"></a>NNEF considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If your source of truth is NNEF, convert to ONNX or StableHLO first. From StableHLO, use IREE to reach Vulkan; from ONNX, import into TVM (Relay) and target Vulkan. For non‑Vulkan targets, follow the native downstream (MAX/Metal, XLA/CUDA). Script the conversion and test on a tiny sample so surprises show up early.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_proofofconcept_checklist"><a class="anchor" href="#_proofofconcept_checklist"></a>Proof‑of‑Concept Checklist</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Use your real model on your real device. Keep it narrative, not a shopping list:</p>
+</div>
+<div class="paragraph">
+<p>First, lock a fixed input tensor and save a CPU golden output (ONNX Runtime). Next, compile the model with IREE and TVM for Vulkan using their default, conservative options. Run both on your target for a few minutes: do N warmups, then measure p50/p95 latency and memory while clocks/thermals settle. Only after both paths are correct and stable should you try fp16 or INT8. If you need the last 20% on a specific phone/iGPU, run TVM’s auto‑scheduler and re‑measure; otherwise prefer the simpler integration. Make the decision with numbers in hand and artifact/runtime sizes on the table.</p>
+</div>
+<div class="paragraph">
+<p>Common traps to avoid:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Picking based on someone else’s benchmark instead of your model and device.</p>
+</li>
+<li>
+<p>Skipping the golden‑reference comparison and “tolerating” silent numeric drift.</p>
+</li>
+<li>
+<p>Mixing layouts between preprocessing and the compiled graph; decide once and stick to it.</p>
+</li>
+<li>
+<p>Tuning before you’re correct, or optimizing copies when kernel time dominates (or vice versa).</p>
+</li>
+<li>
+<p>Reporting only mean latency; p95 (and p99 on interactive apps) is what users feel.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><a href="15_openxla.html" class="xref page">Previous: OpenXLA</a> | <a href="../Vulkan_Compute_for_ML/01_introduction.html" class="xref page">Next: Vulkan Compute for ML</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

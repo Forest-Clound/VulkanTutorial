@@ -1,0 +1,103 @@
+b001 h1       L10    | Synchronization
+b002 h2       L12    | Introduction
+b003 p        L14    | Neural networks are sequences of dependent operations. Layer 2 can’t start until layer 1 completes. Layer 5 can’t read from a buffer that layer 4 is still writing to. This creates a fundamental challenge: how do you enforce these dependencies while still allowing parallelism where possible?
+b004 p        L16    | Vulkan gives you explicit control over synchronization, which is both powerful and dangerous. Too little synchronization leads to race conditions—operations reading data before it’s written, producing incorrect results. Too much synchronization serializes execution, wasting the GPU’s parallel processing power and hurting performance.
+b005 p        L18    | This chapter explores how to synchronize ML operations correctly and efficiently. We’ll cover Vulkan’s synchronization primitives, patterns for sequential and parallel operations, and practical techniques for managing dependencies in neural network inference.
+b006 h2       L20    | Understanding the Problem
+b007 p        L22    | Before diving into Vulkan’s synchronization mechanisms, let’s understand what we’re trying to solve.
+b008 h3       L24    | Dependencies in Neural Networks
+b009 p        L26    | Consider a simple three-layer network:
+b010 code none     L29    (1 lines, kept as is)
+b011 p        L32    | The dependencies are clear:
+b012 li       L34    | Layer 2 depends on Layer 1’s output
+b013 li       L35    | Layer 3 depends on Layer 2’s output
+b014 li       L36    | Each layer must complete before the next begins
+b015 p        L38    | This is a **sequential dependency chain**. Without proper synchronization, Layer 2 might start reading Layer 1’s output buffer before Layer 1 finishes writing to it. The result? Garbage data, incorrect predictions, and hours of debugging.
+b016 h3       L40    | Parallel Branches
+b017 p        L42    | Modern networks aren’t always sequential. Consider a residual network (ResNet) block:
+b018 code none     L45    (3 lines, kept as is)
+b019 p        L50    | The input flows through two paths: one through Conv1 and Conv2, another directly to the Add operation (the skip connection). These paths are independent—Conv1 and the skip connection can execute in parallel. But the Add operation depends on both paths completing.
+b020 p        L52    | This creates **parallel branches with a synchronization point**. You want Conv1 and the skip connection to run concurrently (maximizing GPU utilization), but you need to ensure both complete before Add starts.
+b021 h3       L54    | Memory Reuse
+b022 p        L56    | To minimize memory usage, you reuse buffers. Layer 1’s output buffer might be reused for Layer 3’s output (since Layer 2 doesn’t need Layer 1’s output anymore after it completes).
+b023 p        L58    | This creates **write-after-read dependencies**. Layer 3 can’t start writing to the buffer until Layer 2 finishes reading from it. Without synchronization, Layer 3 might overwrite data that Layer 2 is still using.
+b024 h2       L60    | Vulkan Synchronization Primitives
+b025 p        L62    | Vulkan provides several synchronization mechanisms. Understanding each one and when to use it is essential.
+b026 h3       L64    | Pipeline Barriers: The Workhorse
+b027 p        L66    | Pipeline barriers are the primary synchronization mechanism for compute workloads. A pipeline barrier says: "All operations before this point must complete before any operations after this point begin."
+b028 p        L68    | More precisely, a pipeline barrier specifies:
+b029 p        L70    | **Source Stage**: Which pipeline stage must complete before the barrier **Destination Stage**: Which pipeline stage must wait for the barrier **Memory Barriers**: What memory accesses must be made visible
+b030 p        L72    | For ML inference, we typically use:
+b031 code cpp      L75    (13 lines, kept as is)
+b032 p        L90    | This ensures that shader writes from the previous layer are visible to shader reads in the next layer.
+b033 h3       L92    | Buffer Memory Barriers: Fine-Grained Control
+b034 p        L94    | For more control, use buffer memory barriers that specify exactly which buffer is involved:
+b035 code cpp      L97    (18 lines, kept as is)
+b036 p        L117   | This is more explicit: "This specific buffer was written by the previous shader and will be read by the next shader."
+b037 h3       L119   | Execution vs Memory Dependencies
+b038 p        L121   | Vulkan distinguishes between two types of dependencies:
+b039 p        L123   | **Execution Dependency**: Operation A must finish before operation B starts. This is about ordering.
+b040 p        L125   | **Memory Dependency**: Writes from operation A must be visible to reads in operation B. This is about visibility.
+b041 p        L127   | You need both. An execution dependency without a memory dependency means operation B waits for operation A to finish, but might not see A’s writes (due to caching). A memory dependency without an execution dependency is meaningless—you can’t make writes visible if the write hasn’t happened yet.
+b042 p        L129   | Pipeline barriers provide both: the stage masks create the execution dependency, and the access masks create the memory dependency.
+b043 h2       L131   | Synchronization Patterns for ML Operations
+b044 p        L133   | Let’s explore common synchronization patterns you’ll use in ML inference.
+b045 h3       L135   | Pattern 1: Sequential Layers
+b046 p        L137   | The simplest pattern: a chain of dependent layers.
+b047 code cpp      L140   (34 lines, kept as is)
+b048 p        L176   | This pattern is straightforward: dispatch, barrier, dispatch, barrier, dispatch. Each barrier ensures the previous layer’s writes are visible to the next layer’s reads.
+b049 h3       L178   | Pattern 2: Parallel Branches
+b050 p        L180   | For networks with parallel paths (like ResNet), you want branches to execute concurrently but synchronize at merge points.
+b051 code cpp      L183   (27 lines, kept as is)
+b052 p        L212   | The key insight: no barrier between the two branches. They can execute in parallel. The barrier comes before the merge, ensuring both branches complete before the merge reads their outputs.
+b053 h3       L214   | Pattern 3: Memory Reuse
+b054 p        L216   | When reusing buffers, you need write-after-read synchronization:
+b055 code cpp      L219   (27 lines, kept as is)
+b056 p        L248   | The second barrier is crucial: it ensures Layer 2 finishes reading from buffer A before Layer 3 starts writing to it. Without this, Layer 3 might overwrite data Layer 2 is still using.
+b057 h2       L250   | Optimizing Synchronization
+b058 p        L252   | Synchronization has cost. Every barrier potentially stalls the GPU. Let’s explore how to minimize this cost.
+b059 h3       L254   | Barrier Granularity
+b060 p        L256   | You could insert a barrier after every single operation:
+b061 code cpp      L259   (7 lines, kept as is)
+b062 p        L268   | This is correct but inefficient. Each barrier forces the GPU to wait, even if the next operation doesn’t actually depend on the previous one.
+b063 p        L270   | Better: only insert barriers where dependencies exist:
+b064 code cpp      L273   (4 lines, kept as is)
+b065 p        L279   | Operations 1 and 2 can overlap. The barrier comes only when necessary—before operation 3 that depends on both.
+b066 h3       L281   | Batching Barriers
+b067 p        L283   | If multiple buffers need synchronization at the same point, use a single barrier with multiple buffer memory barriers:
+b068 code cpp      L286   (10 lines, kept as is)
+b069 p        L298   | This is more efficient than three separate pipeline barrier calls.
+b070 h3       L300   | Avoiding Unnecessary Barriers
+b071 p        L302   | Some operations don’t need barriers:
+b072 p        L304   | **Read-only operations**: If two operations both read from the same buffer without writing, no barrier is needed between them. Reads don’t conflict.
+b073 p        L306   | **Independent buffers**: If operation A writes to buffer X and operation B writes to buffer Y, and neither reads the other’s buffer, no barrier is needed.
+b074 p        L308   | **Same shader invocation**: Within a single shader dispatch, work groups are implicitly synchronized at the end. You don’t need barriers within a single dispatch.
+b075 h2       L310   | Debugging Synchronization Issues
+b076 p        L312   | Synchronization bugs are notoriously difficult to debug. The symptoms—incorrect results, occasional crashes, non-deterministic behavior—can be subtle.
+b077 h3       L314   | Validation Layers
+b078 p        L316   | Enable Vulkan validation layers during development:
+b079 code cpp      L319   (8 lines, kept as is)
+b080 p        L329   | Validation layers catch many synchronization errors: missing barriers, incorrect access masks, write-after-write hazards.
+b081 h3       L331   | Systematic Testing
+b082 p        L333   | Test with different input sizes and batch sizes. Synchronization bugs often appear only with specific data sizes or when the GPU is under heavy load.
+b083 p        L335   | Run the same inference multiple times and verify results are identical. Non-deterministic results suggest a race condition.
+b084 h3       L337   | Overly Conservative Synchronization
+b085 p        L339   | When debugging, try adding barriers everywhere:
+b086 code cpp      L342   (6 lines, kept as is)
+b087 p        L350   | If this fixes the problem, you know it’s a synchronization issue. Then remove barriers one by one to find the minimum necessary set.
+b088 h3       L352   | RenderDoc and GPU Debuggers
+b089 p        L354   | Tools like RenderDoc can capture and visualize command buffer execution. You can see the order of dispatches and barriers, helping identify where synchronization is missing or incorrect.
+b090 h2       L356   | Complete Example: Three-Layer Network
+b091 p        L358   | Let’s put it all together with a complete example: a three-layer network with proper synchronization.
+b092 code cpp      L361   (89 lines, kept as is)
+b093 p        L452   | This example demonstrates:
+b094 li       L454   | Sequential layer execution with barriers between layers
+b095 li       L455   | Proper access masks (SHADER_WRITE → SHADER_READ)
+b096 li       L456   | Final barrier before reading results (SHADER_WRITE → TRANSFER_READ)
+b097 li       L457   | Work group calculation for different layer dimensions
+b098 h2       L459   | Summary
+b099 p        L461   | Synchronization is essential for correct ML inference with Vulkan compute. Pipeline barriers enforce execution and memory dependencies, ensuring operations complete in the correct order and writes are visible to subsequent reads.
+b100 p        L463   | Key patterns include sequential layers (barrier between each layer), parallel branches (no barrier between branches, barrier before merge), and memory reuse (write-after-read barriers). Optimization involves minimizing barrier count, batching barriers, and avoiding unnecessary synchronization.
+b101 p        L465   | Debugging synchronization issues requires validation layers, systematic testing, and tools like RenderDoc. When in doubt, start with conservative synchronization and optimize once correctness is established.
+b102 p        L467   | With proper synchronization in place, you can build correct and efficient ML inference pipelines that leverage the GPU’s parallel processing power while maintaining the sequential dependencies inherent in neural networks.
+b103 p        L469   | [Previous: Data Management](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/05_data_management.html) \| [Next: Vector Addition Example](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/07_vector_addition_example.html)

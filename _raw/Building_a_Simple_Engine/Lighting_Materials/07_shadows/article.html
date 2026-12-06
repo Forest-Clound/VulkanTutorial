@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shadows: Ray Query Integration :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Shadows: Ray Query Integration</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_understanding_shadows">Understanding Shadows</a><ul><li data-level="2"><a href="#_the_anatomy_of_a_shadow">The Anatomy of a Shadow</a></li><li data-level="2"><a href="#_shadow_mapping_vs_ray_traced_shadows">Shadow Mapping vs. Ray Traced Shadows</a></li></ul></li><li data-level="1"><a href="#_ray_tracing_fundamentals">Ray Tracing Fundamentals</a><ul><li data-level="2"><a href="#_requirements_and_setup">Requirements and Setup</a></li><li data-level="2"><a href="#_building_acceleration_structures">Building Acceleration Structures</a></li></ul></li><li data-level="1"><a href="#_implementing_ray_query_in_shaders">Implementing Ray Query in Shaders</a><ul><li data-level="2"><a href="#_the_visibility_test">The Visibility Test</a></li><li data-level="2"><a href="#_integrating_with_pbr_lighting">Integrating with PBR Lighting</a></li></ul></li><li data-level="1"><a href="#_from_hard_to_soft_shadows">From Hard to Soft Shadows</a><ul><li data-level="2"><a href="#_area_light_approximation">Area Light Approximation</a></li><li data-level="2"><a href="#_averaging_multiple_samples">Averaging Multiple Samples</a></li></ul></li><li data-level="1"><a href="#_challenges_and_best_practices">Challenges and Best Practices</a></li><li data-level="1"><a href="#_summary_and_comparison">Summary and Comparison</a></li><li data-level="1"><a href="#_next_steps_further_reading">Next Steps &amp; Further Reading</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Shadows are more than just dark patches on the ground; they are fundamental to how we perceive 3D space. They provide critical visual cues about the position, shape, and scale of objects, as well as the nature of the light sources illuminating them. In this section, we’ll move from simple "flat" lighting to a more realistic model by implementing hardware-accelerated shadows using <strong>Vulkan Ray Query</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_shadows"><a class="anchor" href="#_understanding_shadows"></a>Understanding Shadows</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the physical world, shadows occur when an opaque object obstructs the path of light from a source to a surface. To simulate this in computer graphics, we must solve the <strong>visibility problem</strong>: for any given point on a surface, is there an unobstructed line of sight to the light source?</p>
+</div>
+<div class="sect2">
+<h3 id="_the_anatomy_of_a_shadow"><a class="anchor" href="#_the_anatomy_of_a_shadow"></a>The Anatomy of a Shadow</h3>
+<div class="paragraph">
+<p>Real-world light sources are rarely infinitesimal points. Because lights have physical size (area lights), shadows often consist of two distinct regions:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Umbra</strong>: The darkest part of the shadow where the light source is completely occluded.</p>
+</li>
+<li>
+<p><strong>Penumbra</strong>: The "soft" edge of the shadow where the light source is only partially occluded.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>While our initial implementation focuses on "hard" shadows (where a point is either 100% in shadow or 100% lit), the techniques we use here support advanced <strong>soft shadowing</strong> by sampling the light as an area rather than a point.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_shadow_mapping_vs_ray_traced_shadows"><a class="anchor" href="#_shadow_mapping_vs_ray_traced_shadows"></a>Shadow Mapping vs. Ray Traced Shadows</h3>
+<div class="paragraph">
+<p>For decades, <strong>Shadow Mapping</strong> has been the industry standard. It involves rendering the scene’s depth from the light’s perspective into a texture, then comparing distances during the main render pass. However, shadow mapping comes with significant challenges:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Resolution &amp; Aliasing</strong>: Shadows can look "blocky" if the shadow map resolution is too low.</p>
+</li>
+<li>
+<p><strong>Biasing Issues</strong>: Finding the right "bias" to prevent <strong>shadow acne</strong> (self-shadowing) and <strong>peter-panning</strong> (shadows detaching from objects) is a constant struggle.</p>
+</li>
+<li>
+<p><strong>Memory Overhead</strong>: Each light source requires its own depth texture.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Ray Tracing (Ray Query)</strong> solves these issues by performing precise geometric intersections. Instead of checking a low-resolution texture, we ask the GPU: "Does this ray hit any triangle between point A and point B?" This results in pixel-perfect accuracy and simplifies the handling of multiple light types (point, spot, directional) without managing dozens of depth maps.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ray_tracing_fundamentals"><a class="anchor" href="#_ray_tracing_fundamentals"></a>Ray Tracing Fundamentals</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To perform ray tracing efficiently, we can’t just loop through every triangle in the scene for every pixel. Instead, we use <strong>Acceleration Structures</strong>.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Bottom-Level Acceleration Structure (BLAS)</strong>: This stores the raw geometry (vertices and indices) for a single mesh. Think of it as a spatial index for a single object.</p>
+</li>
+<li>
+<p><strong>Top-Level Acceleration Structure (TLAS)</strong>: This contains <strong>instances</strong> of BLASs. Each instance has its own transformation matrix, allowing us to place the same mesh multiple times in the world with minimal memory overhead.</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_requirements_and_setup"><a class="anchor" href="#_requirements_and_setup"></a>Requirements and Setup</h3>
+<div class="paragraph">
+<p>Ray Query requires hardware support and specific Vulkan extensions. In our engine, we ensure these are enabled during device creation:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>VK_KHR_acceleration_structure</code></p>
+</li>
+<li>
+<p><code>VK_KHR_ray_query</code></p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_building_acceleration_structures"><a class="anchor" href="#_building_acceleration_structures"></a>Building Acceleration Structures</h3>
+<div class="paragraph">
+<p>In our engine, the <code>Renderer::buildAccelerationStructures</code> method in <code>renderer_ray_query.cpp</code> handles the creation. We build one BLAS for each unique mesh and then a TLAS that references them.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::buildAccelerationStructures</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Entity *&gt; &amp;entities)</span>
+</span>{
+    <span class="hljs-comment">// 1. Create BLAS for each unique mesh</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> &amp;mesh : uniqueMeshes) {
+        buildBlas(mesh); <span class="hljs-comment">// Compiles mesh data into a GPU-optimized format</span>
+    }
+
+    <span class="hljs-comment">// 2. Create TLAS by instancing BLASs</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::AccelerationStructureInstanceKHR&gt; instances;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> &amp;entity : entities) {
+        <span class="hljs-keyword">auto</span> mesh = entity-&gt;getComponent&lt;MeshComponent&gt;();
+        <span class="hljs-keyword">auto</span> transform = entity-&gt;getComponent&lt;TransformComponent&gt;();
+
+        vk::AccelerationStructureInstanceKHR instance{};
+        instance.transform = toVkTransform(transform-&gt;getMatrix());
+        instance.accelerationStructureReference = getBufferDeviceAddress(mesh-&gt;blas.buffer);
+        instance.mask = <span class="hljs-number">0xFF</span>; <span class="hljs-comment">// Allows filtering objects during ray tests</span>
+        instances.push_back(instance);
+    }
+    buildTlas(instances);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_ray_query_in_shaders"><a class="anchor" href="#_implementing_ray_query_in_shaders"></a>Implementing Ray Query in Shaders</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>With the TLAS built and bound to a descriptor set, we can perform visibility tests directly in our PBR fragment shader (<code>pbr.slang</code>).</p>
+</div>
+<div class="sect2">
+<h3 id="_the_visibility_test"><a class="anchor" href="#_the_visibility_test"></a>The Visibility Test</h3>
+<div class="paragraph">
+<p>We implement a helper function <code>traceShadowOccluded</code>. It initializes a <code>RayQuery</code> object, traces a ray, and checks if it hits any geometry before reaching the light.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-meta">[[vk::binding(11, 0)]</span>] RaytracingAccelerationStructure tlas;
+
+<span class="hljs-keyword">static</span> <span class="hljs-keyword">const</span> <span class="hljs-type">float</span> RASTER_SHADOW_EPS = <span class="hljs-number">0.002</span>;
+
+<span class="hljs-type">bool</span> traceShadowOccluded(<span class="hljs-type">float3</span> origin, <span class="hljs-type">float3</span> direction, <span class="hljs-type">float</span> tMin, <span class="hljs-type">float</span> tMax)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = tMin;
+    ray.TMax = tMax;
+
+    RayQuery&lt;RAY_FLAG_NONE&gt; q;
+    q.TraceRayInline(
+        tlas,
+        RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, <span class="hljs-comment">// Optimization: any hit is enough to shadow</span>
+        <span class="hljs-number">0xFF</span>,
+        ray
+    );
+
+    <span class="hljs-keyword">while</span> (q.Proceed()) {
+        <span class="hljs-comment">// q.Proceed() steps through potential hits.</span>
+        <span class="hljs-comment">// For simple opaque shadows, we don't need logic here.</span>
+    }
+
+    <span class="hljs-keyword">return</span> (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integrating_with_pbr_lighting"><a class="anchor" href="#_integrating_with_pbr_lighting"></a>Integrating with PBR Lighting</h3>
+<div class="paragraph">
+<p>In the main lighting loop, we determine the occlusion status before adding a light’s contribution.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Inside the fragment shader lighting loop</span>
+<span class="hljs-type">float3</span> L = <span class="hljs-built_in">normalize</span>(light.position.xyz - input.WorldPos);
+<span class="hljs-type">float</span> distToLight = <span class="hljs-built_in">length</span>(light.position.xyz - input.WorldPos);
+
+<span class="hljs-comment">// Important: Move the origin slightly along the normal to prevent the ray</span>
+<span class="hljs-comment">// from immediately hitting the surface it started from.</span>
+<span class="hljs-type">float3</span> shadowOrigin = input.WorldPos + N * RASTER_SHADOW_EPS;
+
+<span class="hljs-type">bool</span> occluded = traceShadowOccluded(shadowOrigin, L, RASTER_SHADOW_EPS, distToLight);
+
+<span class="hljs-keyword">if</span> (!occluded) {
+    <span class="hljs-comment">// Add diffuse and specular contributions if not in shadow</span>
+    directLighting += calculatePBR(L, V, N, ...);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_from_hard_to_soft_shadows"><a class="anchor" href="#_from_hard_to_soft_shadows"></a>From Hard to Soft Shadows</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our engine’s Ray Query implementation in <code>ray_query.slang</code> goes beyond simple hard shadows by implementing <strong>stochastic soft shadows</strong>. Instead of treating the light as a single point, we treat it as an area light with a defined radius.</p>
+</div>
+<div class="sect2">
+<h3 id="_area_light_approximation"><a class="anchor" href="#_area_light_approximation"></a>Area Light Approximation</h3>
+<div class="paragraph">
+<p>We simulate an area light by jittering the light position for each shadow ray. Using a stable random number generator and disk sampling, we pick a random point within the "radius" of the light source.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Generate a random sample on a disk to simulate light area</span>
+<span class="hljs-type">float2</span> diskSample = rqSampleDisk(rngState);
+<span class="hljs-type">float3</span> samplePos = lightPos + (T * diskSample.x + B * diskSample.y) * lightRadius;
+
+<span class="hljs-type">float3</span> L = <span class="hljs-built_in">normalize</span>(samplePos - worldPos);
+<span class="hljs-type">float</span> distToLight = <span class="hljs-built_in">length</span>(samplePos - worldPos);
+
+<span class="hljs-comment">// Trace a ray toward the sampled point on the light</span>
+<span class="hljs-type">bool</span> occluded = traceShadowOccluded(shadowOrigin, L, RASTER_SHADOW_EPS, distToLight);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_averaging_multiple_samples"><a class="anchor" href="#_averaging_multiple_samples"></a>Averaging Multiple Samples</h3>
+<div class="paragraph">
+<p>By tracing multiple rays (<code>shadowSampleCount</code>) toward different points on the area light and averaging the results, we produce a smooth transition between lit and shadowed regions (the penumbra).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-type">float</span> visibilityAcc = <span class="hljs-number">0.0</span>;
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; shadowSampleCount; ++i) {
+    <span class="hljs-comment">// ... calculate jittered L ...</span>
+    visibilityAcc += traceShadowOccluded(...) ? <span class="hljs-number">0.0</span> : <span class="hljs-number">1.0</span>;
+}
+<span class="hljs-type">float</span> finalVisibility = visibilityAcc / <span class="hljs-type">float</span>(shadowSampleCount);
+
+<span class="hljs-comment">// Use visibility to scale the light's contribution</span>
+directLighting += calculatePBR(...) * finalVisibility;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_challenges_and_best_practices"><a class="anchor" href="#_challenges_and_best_practices"></a>Challenges and Best Practices</h2>
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Self-Shadowing (Acne)</strong>: Even with ray tracing, floating-point precision can cause a ray to hit its own starting triangle. Always use a small <code>EPSILON</code> offset or a <code>TMin</code> value.</p>
+</li>
+<li>
+<p><strong>Alpha Masking &amp; Transmissivity</strong>: For foliage or glass, a simple binary hit test isn’t enough. Our engine handles this by:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Manual Alpha Testing</strong>: In the <code>while(q.Proceed())</code> loop, we fetch the material’s texture and discard hits that are transparent.</p>
+</li>
+<li>
+<p><strong>Transmissive Bypass</strong>: We can flag certain materials (like glass) as non-occluding for shadow rays so they don’t cast pitch-black shadows.</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Performance</strong>: Ray tracing is expensive. While Ray Query is faster than a full ray tracing pipeline for simple visibility, it still adds cost. For high-performance scenarios, consider:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Denoising</strong>: If you use multiple rays for soft shadows, you’ll need a denoiser to clean up the grain.</p>
+</li>
+<li>
+<p><strong>Culling</strong>: Don’t trace rays for lights that are too far away or behind the surface.</p>
+</li>
+</ul>
+</div>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary_and_comparison"><a class="anchor" href="#_summary_and_comparison"></a>Summary and Comparison</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Ray Query provides a powerful and flexible way to implement shadows in a modern engine. While it requires hardware support, it offers significant advantages over traditional shadow mapping:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Feature</th>
+<th class="tableblock halign-left valign-top">Shadow Mapping</th>
+<th class="tableblock halign-left valign-top">Ray Query</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Precision</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Limited by texture resolution (aliasing)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pixel-perfect (geometric intersection)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Complexity</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">High (biasing, multi-light management)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Low (direct visibility test)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Memory</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">High (depth maps per light)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Low (acceleration structures)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><strong>Soft Shadows</strong></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Complex (PCSS, blurring)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Native (area light sampling)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_next_steps_further_reading"><a class="anchor" href="#_next_steps_further_reading"></a>Next Steps &amp; Further Reading</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Shadows are a deep topic. Now that you understand how to implement basic and soft shadows using Ray Query, you can explore more advanced areas:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>PCSS (Percentage Closer Soft Shadows)</strong>: A raster-based technique for variable-penumbra shadows (where shadows get softer as the distance from the occluder increases).</p>
+</li>
+<li>
+<p><strong>Ambient Occlusion (RTAO)</strong>: Use ray tracing to calculate how much ambient light reaches a point by tracing rays in a hemisphere around the normal.</p>
+</li>
+<li>
+<p><strong>Vulkan Ray Tracing Tutorial</strong>: The <a href="https://nvpro-samples.github.io/vk_raytracing_tutorial_KHR/">NVIDIA Vulkan Ray Tracing Tutorial</a> is an excellent resource for deep-diving into these extensions.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In the next chapter, we’ll look at how to add a Graphical User Interface (GUI) to control these lighting and shadow parameters in real-time.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_vulkan_integration.html" class="xref page">Previous: Vulkan Integration</a> | <a href="06_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,133 @@
+# Building_a_Simple_Engine/Advanced_Topics/Synchronization_2_Frame_Pacing 译文 1/1（b001–b044）
+
+@@ b001
+本引擎中的 同步 2（Synchronization 2） 与帧节奏
+
+@@ b002
+Vulkan 的 同步 2（Synchronization 2） 让屏障（barrier）和提交更易读。这个示例用它来让上传和渲染步调一致、没有停顿。
+
+@@ b003
+这里的目标不是“最大限度地耍聪明”，而是可预测的顺序：
+
+@@ b004
+传输队列把数据搬到 GPU 上
+
+@@ b005
+图形队列用已经就绪的资源进行绘制
+
+@@ b006
+CPU 只在确知 GPU 已经用完这些资源时，才修改逐帧资源
+
+@@ b007
+各个活动部件
+
+@@ b008
+传输队列上的时间线信号量——每批纹理上传都会触发一个递增的值。
+
+@@ b009
+图形提交等待最新的上传值——等到我们绘制时，纹理已经可以采样。
+
+@@ b010
+帧栅栏——每个在途帧都有一个栅栏，我们在下一帧的 CPU 工作开始时等待它。
+
+@@ b011
+我们依赖的屏障
+
+@@ b012
+上传路径：
+
+@@ b013
+`UNDEFINED → TRANSFER_DST_OPTIMAL`（dstStage: TRANSFER，dstAccess: TRANSFER_WRITE）
+
+@@ b014
+拷贝之后：`TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL`（srcStage: TRANSFER，dstStage: FRAGMENT_SHADER）
+
+@@ b015
+渲染路径：
+
+@@ b016
+附件图像的转换在动态渲染块的活动范围之外进行，使用 `vkCmdPipelineBarrier2`。
+
+@@ b017
+交换链转换：在合成/透明通道之前转到 `COLOR_ATTACHMENT_OPTIMAL`，在结束最后一个渲染通道之后转到 `PRESENT_SRC_KHR`。
+
+@@ b018
+在安全点更新描述符
+
+@@ b019
+在一帧开始时，等待帧栅栏之后，我们只刷新这一帧的描述符集。这避免了“绑定后更新”的陷阱，也避免了流送过程中的帧间闪烁。
+
+@@ b020
+要点
+
+@@ b021
+把布局转换放在活动的 `beginRendering`/`endRendering` 作用域之外。
+
+@@ b022
+使用清晰的阶段/访问对；为了可读性优先选用 同步 2（Synchronization 2）。
+
+@@ b023
+把时间线信号量和栅栏搭配使用：时间线负责协调队列；栅栏限定 CPU 的轮次。
+
+@@ b024
+代码中的相关位置
+
+@@ b025
+上传提交和时间线信号量的触发：
+
+@@ b026
+`renderer_resources.cpp`
+
+@@ b027
+`renderer_utils.cpp`
+
+@@ b028
+图形提交的等待（包括“最新上传值”）：
+
+@@ b029
+`renderer_rendering.cpp`
+
+@@ b030
+渲染路径的图像屏障（附件 + 交换链）：
+
+@@ b031
+`renderer_rendering.cpp`
+
+@@ b032
+交换链与呈现的整合：
+
+@@ b033
+`swap_chain.h`
+
+@@ b034
+`renderer_rendering.cpp`
+
+@@ b035
+后续工作设想
+
+@@ b036
+如果你想试验帧节奏和延迟：
+
+@@ b037
+添加一个 UI 开关来控制在途帧数量，并测量输入延迟与吞吐量之间的取舍。
+
+@@ b038
+添加一个“固定相机路径”模式（仅开发时使用），以产生可复现的 GPU 计时对比。
+
+@@ b039
+在几个大通道前后添加 GPU 时间戳查询，把时间的去向可视化出来。
+
+@@ b040
+添加异步计算实验（如果你的设备支持的话），例如构建 Forward+ 光源列表。
+
+@@ b041
+接下来阅读的内容
+
+@@ b042
+[同步与流送](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Synchronization_and_Streaming.html)
+
+@@ b043
+[描述符索引与绑定后更新](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Descriptor_Indexing_UpdateAfterBind.html)
+
+@@ b044
+[渲染管线概述](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Rendering_Pipeline_Overview.html)

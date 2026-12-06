@@ -1,0 +1,181 @@
+b001 h1       L10    | Migrating to Modern Asset Formats: glTF and KTX2
+b002 h2       L12    | Introduction
+b003 p        L14    | In previous chapters, we’ve been using tinyobjloader to load 3D models in the Wavefront OBJ format and stb_image to load textures in common image formats like PNG and JPEG. While these libraries and formats are simple and widely supported, modern graphics applications often benefit from more advanced asset formats.
+b004 p        L16    | In this chapter, we’ll explore how to migrate from:
+b005 li       L18    | Wavefront OBJ (loaded with tinyobjloader) to glTF (loaded with tinygltf)
+b006 li       L19    | Common image formats like PNG (loaded with stb_image) to KTX2 (loaded with the KTX library)
+b007 p        L21    | This migration offers several advantages:
+b008 li       L23    | **More comprehensive model data**: glTF supports animations, skeletal rigs, PBR materials, and more
+b009 li       L24    | **GPU-optimized textures**: KTX2 supports compressed texture formats, mipmaps, and other GPU-friendly features
+b010 li       L25    | **Industry standard**: Both glTF and KTX2 are Khronos standards designed specifically for modern graphics APIs
+b011 p        L27    | Let’s dive into the migration process and see how to adapt our Vulkan application to use these modern formats.
+b012 h2       L29    | Understanding glTF
+b013 h3       L31    | What is glTF?
+b014 p        L33    | [glTF](https://www.khronos.org/gltf/) (GL Transmission Format) is a royalty-free specification for the efficient transmission and loading of 3D scenes and models. Developed by the Khronos Group, glTF is designed to be a "JPEG for 3D" - a common publishing format for 3D content.
+b015 p        L35    | Key features of glTF include:
+b016 li       L37    | **Compact file size**: Binary data is stored efficiently
+b017 li       L38    | **Fast loading**: Minimizes processing needed at load time
+b018 li       L39    | **Complete 3D scene representation**: Includes meshes, materials, textures, animations, and more
+b019 li       L40    | **Runtime-ready**: Data is stored in formats that can be directly used by the GPU
+b020 li       L41    | **Extensible**: The format can be extended with new capabilities
+b021 h3       L43    | Comparing OBJ and glTF
+b022 p        L45    | Let’s compare the OBJ format with glTF:
+b023 row      L47    | Feature | OBJ | glTF
+b024 row      L49    | File format | Text-based | JSON + binary data (GLB option for single file)
+b025 row      L50    | Supported data | Geometry, basic materials, texture coordinates | Geometry, PBR materials, animations, skeletons, scenes, cameras, etc.
+b026 row      L51    | Material system | Basic (MTL files) | Physically-Based Rendering (PBR)
+b027 row      L52    | Animation support | None | Keyframe and skeletal animations
+b028 row      L53    | Coordinate system | Right-handed | Right-handed, Y-up
+b029 row      L54    | Industry adoption | Legacy standard | Modern standard for real-time 3D
+b030 h2       L56    | Understanding KTX2
+b031 h3       L58    | What is KTX2?
+b032 p        L60    | [KTX2](https://www.khronos.org/ktx/) (Khronos Texture 2.0) is a container file format for storing texture data optimized for GPU usage. It’s designed to work efficiently with modern graphics APIs like Vulkan, OpenGL, and DirectX.
+b033 p        L62    | Key features of KTX2 include:
+b034 li       L64    | **GPU-ready formats**: Supports all GPU texture formats including compressed formats
+b035 li       L65    | **Mipmap storage**: Efficiently stores complete mipmap chains
+b036 li       L66    | **Metadata**: Includes information about the texture’s properties
+b037 li       L67    | **Supercompression**: Supports additional compression like Basis Universal
+b038 li       L68    | **Direct uploads**: Data can often be uploaded directly to the GPU without processing
+b039 h3       L70    | Comparing PNG/JPEG and KTX2
+b040 p        L72    | Let’s compare traditional image formats with KTX2:
+b041 row      L74    | Feature | PNG/JPEG | KTX2
+b042 row      L76    | File format | General-purpose image format | GPU-optimized texture container
+b043 row      L77    | Compression | General-purpose (PNG) or lossy (JPEG) | GPU texture compression (BC, ETC, ASTC) + supercompression
+b044 row      L78    | Mipmaps | Not supported | Built-in mipmap chain support
+b045 row      L79    | GPU upload | Requires conversion | Can be directly uploaded to GPU
+b046 row      L80    | Metadata | Limited | Comprehensive texture metadata
+b047 row      L81    | Supported features | Basic 2D images | All GPU texture types (2D, 3D, cubemaps, arrays)
+b048 h2       L83    | Migrating from tinyobjloader to tinygltf
+b049 p        L85    | For loading glTF models (instead of obj) we’ll be using the open source [headery only C++ tiny glTF library](https://github.com/syoyo/tinygltf).
+b050 h3       L87    | Setting Up tinygltf
+b051 p        L89    | First, we need to include the tinygltf library instead of tinyobjloader:
+b052 code cpp      L92    (8 lines, kept as is)
+b053 p        L102   | Note that tinygltf uses stb_image internally for image loading, but we’ll be replacing the texture loading code with KTX2 later.
+b054 h3       L104   | Loading a glTF Model
+b055 p        L106   | Now, let’s modify our `loadModel()` function to use tinygltf instead of tinyobjloader:
+b056 code cpp      L109   (131 lines, kept as is)
+b057 p        L242   | The key differences in this implementation compared to the tinyobjloader version are:
+b058 li       L244   | **Data structure**: glTF uses a more complex data structure with accessors, buffer views, and buffers
+b059 li       L245   | **Attribute access**: We need to navigate through these structures to access vertex data
+b060 li       L246   | **Multiple meshes and primitives**: glTF models can contain multiple meshes, each with multiple primitives
+b061 li       L247   | **Component types**: We need to handle different index component types (8-bit, 16-bit, 32-bit)
+b062 h3       L249   | Advanced glTF Features
+b063 p        L251   | While our basic implementation only extracts geometry and texture coordinates, glTF supports many more features that you might want to use:
+b064 li       L253   | **Materials**: Access PBR material properties through `primitive.material`
+b065 li       L254   | **Animations**: Process animation data in `model.animations`
+b066 li       L255   | **Skeletons**: Handle skeletal data in `model.skins`
+b067 li       L256   | **Scenes and nodes**: Process scene hierarchy through `model.scenes` and `model.nodes`
+b068 p        L258   | For a complete application, you would typically process these additional features to take full advantage of glTF.
+b069 h2       L260   | Migrating from stb_image to KTX
+b070 p        L262   | For loading KTX files (instead of formats like png or jpeg) we’ll be using the open source [KTX (Khronos Texture) Library and Tools](https://github.com/KhronosGroup/KTX-Software).
+b071 h3       L264   | Setting Up KTX
+b072 p        L266   | First, we need to include the KTX library:
+b073 code cpp      L269   (6 lines, kept as is)
+b074 h3       L277   | Loading a KTX2 Texture
+b075 p        L279   | Now, let’s modify our `createTextureImage()` function to use KTX instead of stb_image:
+b076 code cpp      L282   (44 lines, kept as is)
+b077 p        L328   | The key differences in this implementation compared to the stb_image version are:
+b078 li       L330   | **Loading API**: We use the KTX API to load the texture
+b079 li       L331   | **Texture metadata**: KTX provides metadata about the texture’s properties
+b080 li       L332   | **Resource cleanup**: We need to explicitly destroy the KTX texture object
+b081 h3       L334   | Advanced KTX Features
+b082 p        L336   | This basic implementation only handles simple 2D textures, but KTX2 supports many more features:
+b083 h4       L338   | Handling Mipmaps
+b084 p        L340   | KTX2 files can contain pre-generated mipmaps. Here’s how to use them:
+b085 code cpp      L343   (17 lines, kept as is)
+b086 h4       L362   | Using Compressed Texture Formats
+b087 p        L364   | KTX2 supports GPU texture compression formats. Here’s how to handle them:
+b088 code cpp      L367   (14 lines, kept as is)
+b089 h4       L383   | Handling Cubemaps and Texture Arrays
+b090 p        L385   | KTX2 can store cubemaps and texture arrays:
+b091 code cpp      L388   (14 lines, kept as is)
+b092 h2       L404   | Converting Assets to glTF and KTX2
+b093 h3       L406   | Converting OBJ to glTF
+b094 p        L408   | To convert existing OBJ files to glTF, you can use various tools:
+b095 li       L410   | **Blender**: Open the OBJ file and export as glTF
+b096 li       L411   | **obj2gltf**: A command-line tool for converting OBJ to glTF
+b097 li       L412   | **assimp**: A library that can convert between various 3D formats
+b098 p        L414   | Example using obj2gltf:
+b099 code bash     L417   (1 lines, kept as is)
+b100 h2       L420   | Working with KTX2 Files
+b101 h3       L422   | Creating KTX2 Files
+b102 p        L424   | There are several ways to create KTX2 files:
+b103 h4       L426   | Using the KTX-Software Tools
+b104 p        L428   | The KTX-Software package provides command-line tools for creating KTX2 files:
+b105 li       L430   | **ktx create**: The primary tool for creating KTX2 files from existing images
+b106 p*       L433   | The standalone `toktx` executable has been superseded by the unified `ktx` CLI’s `create` subcommand. Besides the command name, two things changed: the input file(s) now come **before** the output file (not after), and `--format` is required and takes a `VkFormat` name (minus the `VK_FORMAT_` prefix) rather than a short compression codec name.
+b107 p        L436   | Basic usage:
+b108 code bash     L439   (14 lines, kept as is)
+b109 h4       L455   | Using the KTX Library API
+b110 p        L457   | You can also create KTX2 files programmatically using the KTX library API:
+b111 code cpp      L460   (30 lines, kept as is)
+b112 h4       L492   | Using Image Editing Software
+b113 p        L494   | Some image editing and 3D modeling software can export directly to KTX2:
+b114 li       L496   | **Substance Designer**: Can export textures directly to KTX2 format
+b115 li       L497   | **Blender**: With plugins, can export textures to KTX2
+b116 li       L498   | **GIMP**: With the KTX plugin, can save images as KTX2
+b117 h3       L500   | Converting from Other Formats to KTX2
+b118 p        L502   | KTX2 files can be created from various popular image formats:
+b119 h4       L504   | From PNG/JPEG/TIFF
+b120 p        L506   | The simplest conversion is from standard image formats using `ktx create`:
+b121 code bash     L509   (8 lines, kept as is)
+b122 h4       L519   | From DDS (DirectX Texture Format)
+b123 p        L521   | DDS is another GPU-optimized texture format commonly used with DirectX:
+b124 code bash     L524   (5 lines, kept as is)
+b125 p        L531   | Alternatively, you can convert an existing KTX1 file directly:
+b126 code bash     L534   (1 lines, kept as is)
+b127 h4       L537   | From HDR/EXR (High Dynamic Range Formats)
+b128 p        L539   | For HDR textures, use a floating-point format instead of an 8-bit UNORM/SRGB one:
+b129 code bash     L542   (5 lines, kept as is)
+b130 h4       L549   | From PSD (Photoshop)
+b131 p        L551   | For Photoshop files:
+b132 code bash     L554   (3 lines, kept as is)
+b133 h3       L559   | Optimizing KTX2 Files
+b134 p        L561   | To get the most out of KTX2 files, consider these optimization techniques:
+b135 h4       L563   | Compression Options
+b136 p        L565   | KTX2 supports various compression methods:
+b137 code bash     L568   (11 lines, kept as is)
+b138 h4       L581   | Mipmap Generation
+b139 p        L583   | Mipmaps improve rendering performance and quality:
+b140 code bash     L586   (5 lines, kept as is)
+b141 h4       L593   | Metadata
+b142 p        L595   | You can inspect the key-value metadata already embedded in a KTX2 file with `ktx info`; adding custom key-value pairs at creation time is handled by a separate step in the `ktx` toolset rather than a flag on `create` — see `ktx help create` for the version of KTX-Software you have installed, since this has changed between releases.
+b143 h3       L597   | Tools for Working with KTX2 Files
+b144 p        L599   | Several tools are available for working with KTX2 files:
+b145 h4       L601   | Command-line Tools
+b146 li       L603   | **KTX-Software Suite** (the `ktx` CLI, which superseded the standalone `toktx`/`ktx2ktx2`/`ktxinfo`/`ktxsc`/`ktxunpack` executables):
+b147 li       L604   | `ktx create`: Create KTX2 files
+b148 li       L605   | `ktx convert`: Convert between KTX versions
+b149 li       L606   | `ktx info`: Display information about KTX files
+b150 li       L607   | `ktx deflate`: Apply supercompression to KTX2 files
+b151 li       L608   | `ktx extract`: Unpack a KTX file to individual images
+b152 h4       L610   | Libraries and SDKs
+b153 li       L612   | **KTX-Software Library**: C/C++ library for reading, writing, and processing KTX files
+b154 li       L613   | **libktx**: The core library used by KTX-Software
+b155 li       L614   | **Basis Universal**: Compression technology used in KTX2
+b156 li       L615   | **Vulkan SDK**: Includes KTX tools and libraries
+b157 li       L616   | **glTF-Transform**: JavaScript library that can process KTX2 textures in glTF files
+b158 h4       L618   | Viewers and Debuggers
+b159 li       L620   | **KTX Load Test**: Part of KTX-Software, for viewing KTX files
+b160 li       L621   | **RenderDoc**: Graphics debugger that can inspect KTX2 textures
+b161 li       L622   | **Khronos Texture Tools**: Includes viewers for KTX files
+b162 li       L623   | **glTF Viewer**: Many glTF viewers support KTX2 textures
+b163 h4       L625   | Integration with Game Engines
+b164 li       L627   | **Unity**: Supports KTX2 through plugins
+b165 li       L628   | **Unreal Engine**: Supports KTX2 through plugins
+b166 li       L629   | **Godot**: Has KTX2 support in development
+b167 li       L630   | **Three.js**: Supports KTX2 textures
+b168 li       L631   | **Babylon.js**: Supports KTX2 textures
+b169 h3       L633   | Converting Images to KTX2
+b170 p        L635   | To convert existing image files to KTX2, you can use:
+b171 li       L637   | **ktx create**: A command-line tool included with the KTX-Software package
+b172 li       L638   | **KTX-Software**: A library with tools for creating and manipulating KTX files
+b173 p        L640   | Example using `ktx create` to create a KTX2 file with Basis Universal compression:
+b174 code bash     L643   (1 lines, kept as is)
+b175 h2       L646   | Conclusion
+b176 p        L648   | Migrating from OBJ/PNG to glTF/KTX2 brings significant benefits for modern graphics applications:
+b177 li       L650   | **Better performance**: Optimized formats for GPU usage
+b178 li       L651   | **More features**: Support for advanced 3D features and texture formats
+b179 li       L652   | **Industry standards**: Formats designed specifically for modern graphics APIs
+b180 p        L654   | While the migration requires some code changes, the benefits in terms of performance, features, and future-proofing make it worthwhile for serious graphics applications.
+b181 p        L656   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/35_gltf_ktx.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

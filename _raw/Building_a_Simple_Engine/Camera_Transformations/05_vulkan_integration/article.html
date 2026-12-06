@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Camera & Transformations: Vulkan Integration :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Camera &amp; Transformations: Vulkan Integration</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_integrating_camera_with_vulkan">Integrating Camera with Vulkan</a><ul><li data-level="2"><a href="#_libraries_used_in_this_tutorial">Libraries Used in This Tutorial</a></li><li data-level="2"><a href="#_uniform_buffer_setup">Uniform Buffer Setup</a></li><li data-level="2"><a href="#_descriptor_set_layout">Descriptor Set Layout</a></li><li data-level="2"><a href="#_descriptor_sets">Descriptor Sets</a></li><li data-level="2"><a href="#_updating_uniform_buffers">Updating Uniform Buffers</a></li><li data-level="2"><a href="#_handling_input_for_camera_movement">Handling Input for Camera Movement</a></li><li data-level="2"><a href="#_mouse_callback_for_camera_rotation">Mouse Callback for Camera Rotation</a></li><li data-level="2"><a href="#_setting_up_input_callbacks">Setting Up Input Callbacks</a></li><li data-level="2"><a href="#_main_loop_integration">Main Loop Integration</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_integrating_camera_with_vulkan"><a class="anchor" href="#_integrating_camera_with_vulkan"></a>Integrating Camera with Vulkan</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_libraries_used_in_this_tutorial"><a class="anchor" href="#_libraries_used_in_this_tutorial"></a>Libraries Used in This Tutorial</h3>
+<div class="paragraph">
+<p>Before we dive into the integration, let’s briefly introduce the key libraries we’ll be using:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>GLFW</strong> (Graphics Library Framework): A lightweight, multi-platform library for creating windows, contexts, and surfaces, handling input, and events. We use it for window management and input handling. [<a href="https://www.glfw.org/" class="bare">https://www.glfw.org/</a>]</p>
+</li>
+<li>
+<p><strong>GLM</strong> (OpenGL Mathematics): A mathematics library for graphics programming that provides vector and matrix operations similar to GLSL. We use it for all our 3D math operations. [<a href="https://github.com/g-truc/glm" class="bare">https://github.com/g-truc/glm</a>]</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Now that we have a camera system and understand transformation matrices, let’s integrate them with our Vulkan application. We’ll focus on how to set up uniform buffers for our matrices and update them each frame based on camera movement.</p>
+</div>
+<div class="paragraph">
+<p>To keep the integration digestible, think of it in five small steps:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Define the UBO layout (model/view/proj) and create per-frame buffers</p>
+</li>
+<li>
+<p>Create a descriptor set layout and allocate descriptor sets for the UBO</p>
+</li>
+<li>
+<p>Write descriptor sets and persistently map the buffers for fast updates</p>
+</li>
+<li>
+<p>Update the UBO each frame from the camera (view/proj) and model transform</p>
+</li>
+<li>
+<p>Bind the descriptor set and draw using the updated matrices</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>See <a href="03_transformation_matrices.html" class="xref page">Transformation matrices</a> and <a href="04_camera_implementation.html" class="xref page">Camera implementation</a> for a refresher on matrix math.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_uniform_buffer_setup"><a class="anchor" href="#_uniform_buffer_setup"></a>Uniform Buffer Setup</h3>
+<div class="paragraph">
+<p>First, we need to define our uniform buffer structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span> {</span>
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, we’ll create the uniform buffer and its descriptor set:</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>Uniform buffers should be allocated per frame-in-flight (maxConcurrentFrames), not per swapchain image. This matches how you submit work and synchronize frames, avoids unnecessary allocations, and simplifies your logic.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Use a fixed number of frames-in-flight, not the number of swapchain images</span>
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">uint32_t</span> maxConcurrentFrames = <span class="hljs-number">2</span>; <span class="hljs-comment">// Adjust to your renderer</span>
+
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UniformBufferObject</span> {</span>
+    glm::mat4 model;
+    glm::mat4 view;
+    glm::mat4 proj;
+};
+
+<span class="hljs-comment">// Keep the mapped pointer alongside the buffer for clarity and safety</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">UboBuffer</span> {</span>
+    vk::raii::Buffer buffer{<span class="hljs-literal">nullptr</span>};
+    vk::raii::DeviceMemory memory{<span class="hljs-literal">nullptr</span>};
+    <span class="hljs-keyword">void</span>* mapped = <span class="hljs-literal">nullptr</span>;
+};
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;UboBuffer, maxConcurrentFrames&gt; uniformBuffers;
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createUniformBuffers</span><span class="hljs-params">()</span> </span>{
+    vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(UniformBufferObject);
+    <span class="hljs-comment">// Create the buffer</span>
+    vk::BufferCreateInfo bufferInfo{
+        .size = bufferSize,
+        .usage = vk::BufferUsageFlagBits::eUniformBuffer,
+        .sharingMode = vk::SharingMode::eExclusive
+    };
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; maxConcurrentFrames; i++) {
+        uniformBuffers[i].buffer = vk::raii::Buffer(device, bufferInfo);
+
+        <span class="hljs-comment">// Allocate and bind memory</span>
+        vk::MemoryRequirements memRequirements = uniformBuffers[i].buffer.getMemoryRequirements();
+
+        vk::MemoryAllocateInfo allocInfo{
+            .allocationSize = memRequirements.size,
+            .memoryTypeIndex = findMemoryType(
+                memRequirements.memoryTypeBits,
+                vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent
+            )
+        };
+
+        uniformBuffers[i].memory = vk::raii::DeviceMemory(device, allocInfo);
+        uniformBuffers[i].buffer.bindMemory(*uniformBuffers[i].memory, <span class="hljs-number">0</span>);
+
+        <span class="hljs-comment">// Persistently map the buffer memory</span>
+        uniformBuffers[i].mapped = uniformBuffers[i].memory.mapMemory(<span class="hljs-number">0</span>, bufferSize);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_descriptor_set_layout"><a class="anchor" href="#_descriptor_set_layout"></a>Descriptor Set Layout</h3>
+<div class="paragraph">
+<p>We need to create a descriptor set layout that describes our uniform buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSetLayout</span><span class="hljs-params">()</span> </span>{
+    vk::DescriptorSetLayoutBinding uboLayoutBinding{
+        .binding = <span class="hljs-number">0</span>,
+        .descriptorType = vk::DescriptorType::eUniformBuffer,
+        .descriptorCount = <span class="hljs-number">1</span>,
+        .stageFlags = vk::ShaderStageFlagBits::eVertex,
+        .pImmutableSamplers = <span class="hljs-literal">nullptr</span>
+    };
+
+    vk::DescriptorSetLayoutCreateInfo layoutInfo{
+        .bindingCount = <span class="hljs-number">1</span>,
+        .pBindings = &amp;uboLayoutBinding
+    };
+
+    descriptorSetLayout = device.createDescriptorSetLayout(layoutInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_descriptor_sets"><a class="anchor" href="#_descriptor_sets"></a>Descriptor Sets</h3>
+<div class="paragraph">
+<p>Now we’ll create descriptor sets that point to our uniform buffers:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSets</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorSetLayout, maxConcurrentFrames&gt; layouts{};
+    layouts.fill(*descriptorSetLayout);
+
+    vk::DescriptorSetAllocateInfo allocInfo{
+        .descriptorPool = *descriptorPool,
+        .descriptorSetCount = maxConcurrentFrames,
+        .pSetLayouts = layouts.data()
+    };
+
+    descriptorSets = device.allocateDescriptorSets(allocInfo);
+
+    vk::DescriptorBufferInfo bufferInfo{
+        .offset = <span class="hljs-number">0</span>,
+        .range = <span class="hljs-keyword">sizeof</span>(UniformBufferObject)
+    };
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; maxConcurrentFrames; i++) {
+        bufferInfo.buffer = *uniformBuffers[i].buffer;
+
+        vk::WriteDescriptorSet descriptorWrite{
+            .dstSet = descriptorSets[i],
+            .dstBinding = <span class="hljs-number">0</span>,
+            .dstArrayElement = <span class="hljs-number">0</span>,
+            .descriptorCount = <span class="hljs-number">1</span>,
+            .descriptorType = vk::DescriptorType::eUniformBuffer,
+            .pBufferInfo = &amp;bufferInfo
+        };
+
+        device.updateDescriptorSets(<span class="hljs-number">1</span>, &amp;descriptorWrite, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_updating_uniform_buffers"><a class="anchor" href="#_updating_uniform_buffers"></a>Updating Uniform Buffers</h3>
+<div class="paragraph">
+<p>In our main loop, we’ll update the uniform buffer with the latest camera data:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateUniformBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> currentFrame)</span> </span>{
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">auto</span> startTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+    <span class="hljs-keyword">auto</span> currentTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+    <span class="hljs-keyword">float</span> time = <span class="hljs-built_in">std</span>::chrono::duration&lt;<span class="hljs-keyword">float</span>, <span class="hljs-built_in">std</span>::chrono::seconds::period&gt;(currentTime - startTime).count();
+
+    UniformBufferObject ubo{};
+
+    <span class="hljs-comment">// Model matrix: rotate the model around the Y axis</span>
+    ubo.model = glm::rotate(glm::mat4(<span class="hljs-number">1.0f</span>), time * glm::radians(<span class="hljs-number">45.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>));
+
+    <span class="hljs-comment">// View matrix: get from our camera</span>
+    ubo.view = camera.getViewMatrix();
+
+    <span class="hljs-comment">// Projection matrix: get from our camera</span>
+    ubo.proj = camera.getProjectionMatrix(swapChainExtent.width / (<span class="hljs-keyword">float</span>)swapChainExtent.height);
+
+    <span class="hljs-comment">// Vulkan's Y coordinate is inverted compared to OpenGL</span>
+    ubo.proj[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] *= <span class="hljs-number">-1</span>;
+
+    <span class="hljs-comment">// Copy the data to the uniform buffer for the current frame-in-flight</span>
+    <span class="hljs-built_in">memcpy</span>(uniformBuffers[currentFrame].mapped, &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_handling_input_for_camera_movement"><a class="anchor" href="#_handling_input_for_camera_movement"></a>Handling Input for Camera Movement</h3>
+<div class="paragraph">
+<p>We need to handle user input to control the camera:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">processInput</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Calculate delta time</span>
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">float</span> lastFrame = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-keyword">float</span> currentFrame = glfwGetTime();
+    <span class="hljs-keyword">float</span> deltaTime = currentFrame - lastFrame;
+    lastFrame = currentFrame;
+
+    <span class="hljs-comment">// Process keyboard input for camera movement</span>
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::FORWARD, deltaTime);
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::BACKWARD, deltaTime);
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::LEFT, deltaTime);
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::RIGHT, deltaTime);
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::UP, deltaTime);
+    <span class="hljs-keyword">if</span> (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS)
+        camera.processKeyboard(CameraMovement::DOWN, deltaTime);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_mouse_callback_for_camera_rotation"><a class="anchor" href="#_mouse_callback_for_camera_rotation"></a>Mouse Callback for Camera Rotation</h3>
+<div class="paragraph">
+<p>We’ll also need to handle mouse movement for camera rotation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Global variables for mouse handling</span>
+<span class="hljs-keyword">float</span> lastX = <span class="hljs-number">0.0f</span>, lastY = <span class="hljs-number">0.0f</span>;
+<span class="hljs-keyword">bool</span> firstMouse = <span class="hljs-literal">true</span>;
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">mouseCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">double</span> xpos, <span class="hljs-keyword">double</span> ypos)</span> </span>{
+    <span class="hljs-keyword">if</span> (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = <span class="hljs-literal">false</span>;
+    }
+
+    <span class="hljs-keyword">float</span> xoffset = xpos - lastX;
+    <span class="hljs-keyword">float</span> yoffset = lastY - ypos; <span class="hljs-comment">// Reversed: y ranges bottom to top</span>
+
+    lastX = xpos;
+    lastY = ypos;
+
+    camera.processMouseMovement(xoffset, yoffset);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">scrollCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">double</span> xoffset, <span class="hljs-keyword">double</span> yoffset)</span> </span>{
+    camera.processMouseScroll(yoffset);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_setting_up_input_callbacks"><a class="anchor" href="#_setting_up_input_callbacks"></a>Setting Up Input Callbacks</h3>
+<div class="paragraph">
+<p>In our initialization code, we need to set up the input callbacks:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initWindow</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... existing GLFW initialization code ...</span>
+
+    <span class="hljs-comment">// Set up input callbacks</span>
+    glfwSetCursorPosCallback(window, mouseCallback);
+    glfwSetScrollCallback(window, scrollCallback);
+
+    <span class="hljs-comment">// Capture the cursor for camera control</span>
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_main_loop_integration"><a class="anchor" href="#_main_loop_integration"></a>Main Loop Integration</h3>
+<div class="paragraph">
+<p>Finally, we integrate everything in our main loop:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">mainLoop</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">while</span> (!glfwWindowShouldClose(window)) {
+        glfwPollEvents();
+        processInput();
+
+        <span class="hljs-comment">// Update uniform buffer with latest camera data</span>
+        updateUniformBuffer(currentFrame);
+
+        <span class="hljs-comment">// Draw frame</span>
+        drawFrame();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With these components in place, we now have a fully functional camera system integrated with our Vulkan application. Users can navigate the 3D scene using keyboard and mouse controls, and the view will update accordingly.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll wrap up with a conclusion and discuss potential improvements to our camera system.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_camera_implementation.html" class="xref page">Previous: Camera Implementation</a> | <a href="06_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

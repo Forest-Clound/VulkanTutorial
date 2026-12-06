@@ -1,0 +1,31 @@
+b001 h1       L10    | Memory Consistency: Slang Barriers and Pipeline Stalls
+b002 p        L12    | In the previous sections, we’ve explored the "what" and "where" of synchronization. Now, we’ll focus on the "how"—specifically, how to balance safety with performance to keep your GPU’s pipeline full.
+b003 h2       L14    | The All-In-One Barrier: GroupMemoryBarrierWithGroupSync
+b004 p        L16    | Most developers start with Slang’s `GroupMemoryBarrierWithGroupSync()`. This is a high-level function that combines two critical operations:
+b005 li       L18    | **Execution Sync**: It forces every thread in the current workgroup to wait at this line. No thread can proceed until its neighbors have also reached the barrier.
+b006 li       L19    | **Memory Barrier**: It ensures that all memory writes performed by the workgroup (to both shared and global memory) are made available and visible.
+b007 p        L21    | This function is essentially the "Safe Mode" of synchronization. Use it when you need to be 100% sure that all data is ready for the next step of an algorithm.
+b008 h3       L23    | GLSL: The Explicit Barriers
+b009 p        L25    | In GLSL, you don’t have a single "magic" function that does everything. Instead, you have to be explicit about what you are synchronizing. This is where many bugs creep in, but it’s also where you can find performance wins.
+b010 p*       L28    | A common idiom calls a `memoryBarrier*()` function immediately before `barrier()`. Under the Vulkan Memory Model this ordering doesn’t synchronize what it looks like it **should** an acquire operation must happen **after** the control barrier, not before it. `barrier()` on its own is already exactly the right tool here — for compute shaders it’s defined as a control barrier that also performs a full acquire-release memory barrier over shared memory, so a preceding `memoryBarrierShared()` call is redundant.
+b011 code glsl     L32    (2 lines, kept as is)
+b012 p        L36    | If you are working with **Global Memory** (SSBOs), `barrier()` alone only covers shared memory. To also synchronize a workgroup’s buffer writes, use `controlBarrier()` from the `GL_KHR_memory_scope_semantics` extension, which performs the release, the barrier, and the acquire together as a single, correctly-ordered operation:
+b013 code glsl     L39    (5 lines, kept as is)
+b014 p        L46    | Vulkan 1.4 further refines this with **Memory Semantics**, allowing you to specify exactly which "domain" (Uniform, Buffer, Image, or Shared) you are synchronizing, avoiding the "sync everything" penalty of a general barrier.
+b015 h2       L48    | The Cost of Syncing
+b016 p        L50    | Synchronization is not free. Every time you call a barrier, you are essentially telling the GPU: "Stop what you are doing and wait."
+b017 li       L52    | **Workgroup Barriers** are expensive because they involve many threads (e.g., 256 or 1024). The hardware must track all these threads and ensure they have all reached the same point.
+b018 li       L53    | **Pipeline Stalls**: If some threads finish their work quickly but others are delayed by slow memory fetches, the fast threads sit idle, wasting potential **TFLOPS** (trillions of floating-point operations per second).
+b019 h3       L55    | Reducing the Impact
+b020 p        L57    | To minimize the performance penalty of synchronization, consider these strategies:
+b021 li       L59    | **Batch Your Work**: Try to do as much work as possible between barriers. One large kernel with two barriers is often faster than two small kernels with one barrier each.
+b022 li       L60    | **Double-Buffering Shared Memory**: Instead of reading and writing to the same shared memory array (which requires a barrier), use two arrays. Write to `A` while reading from `B`, then swap.
+b023 li       L61    | **Atomic Operations**: For simple tasks like incrementing a global counter, use `InterlockedAdd` (which Slang inherits from HLSL). **Atomic operations** handle synchronization at the hardware level, which is often much faster than a manual barrier because they are "uninterruptible" by other threads.
+b024 h2       L63    | Fine-Grained Control in Vulkan 1.4
+b025 p        L65    | Modern Vulkan (1.3+) and Synchronization 2 allow for even more granular control. In your shader, you can use more specific barrier types if your language supports them:
+b026 li       L67    | **`GroupMemoryBarrier()`**: Only synchronizes memory, without forcing an execution sync.
+b027 li       L68    | **Subgroup Barriers**: Synchronizing within a bundle of 32/64 threads (a **subgroup**) is significantly faster than synchronizing an entire workgroup because it doesn’t need to involve the GPU’s global scheduler.
+b028 h2       L70    | What’s Next?
+b029 p        L72    | We’ve covered the fundamentals of how GPUs execute code and how they manage memory. But there is a hidden layer of performance that many developers miss.
+b030 p        L74    | In the next chapter, we’ll dive into **Subgroup Operations**. By learning how to communicate between threads **within** a bundle, we can bypass shared memory altogether and perform high-speed data exchange directly through registers.
+b031 p        L76    | [Previous: Shared Memory (LDS)](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/03_Memory_Models/03_shared_memory_lds.html) \| [Next: Why Subgroups Matter](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/04_Subgroup_Operations/01_introduction.html)

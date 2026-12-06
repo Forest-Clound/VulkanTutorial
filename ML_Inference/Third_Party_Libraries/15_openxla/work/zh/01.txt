@@ -1,0 +1,85 @@
+# ML_Inference/Third_Party_Libraries/15_openxla 译文 1/1（b001–b028）
+
+@@ b001
+OpenXLA：XLA、StableHLO，以及 Vulkan 的用武之地
+
+@@ b002
+概述
+
+@@ b003
+OpenXLA 是 XLA、StableHLO 和相关项目（包括 IREE）的总称，它们共同构成一个现代、开放的机器学习编译器栈。StableHLO 是标准化的 IR，很多框架都能导出到它（JAX 和 TensorFlow 最直接）；XLA 则提供成熟的 lowering，面向 CPU 和 GPU 后端。Vulkan 通常经由 IREE 到达——它消费 StableHLO/MLIR，生成 SPIR-V。
+
+@@ b004
+为什么会有这一页：在 IREE 一章里，我们很早就提到了 StableHLO 和 XLA。这一小章给你心智模型，免得这些词听起来像圈内人才懂的黑话。
+
+@@ b005
+怎么看待它
+
+@@ b006
+把 StableHLO 当作你的模型在导出之后说的语言。从这门公共语言出发，你为你的目标选一个下游编译器。如果你要去 Vulkan，就用 IREE 把 StableHLO lowering 成 SPIR-V，并发布一个录制 Vulkan 分发的小型运行时。如果你的目标是 CUDA/ROCm/CPU，就留在 XLA 的后端（或其他下游）里，完全不碰 Vulkan。
+
+@@ b007
+这种分离很有用：训练团队可以统一以产出 StableHLO 为标准，而部署团队按平台选择合适的下游，不用改动训练导出。
+
+@@ b008
+实用提示：如今，从 JAX 和 TensorFlow 导出 StableHLO 最直接；其他生态可能需要一次转换中转。当你的最终目标是 Vulkan 时，优先选 StableHLO → IREE，这样你能待在本教程里支持良好的路径上。
+
+@@ b009
+一个小小的实用工作流（Vulkan 情形）
+
+@@ b010
+从训练导出成 StableHLO（或转换得到），用 IREE 以 `--iree-hal-target-backends=vulkan` 为 Vulkan 编译，然后在你的应用里经由 IREE 的运行时加载 `.vmfb`。完整的逐步版本在 [IREE](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html)一章里。
+
+@@ b011
+如果你的团队在训练里已经在用 XLA，那么以 Vulkan 为目标时，StableHLO/IREE 这条路径摩擦最小。
+
+@@ b012
+限制与预期
+
+@@ b013
+OpenXLA/XLA 本身并不像“发布一个 Vulkan 二进制”那样直接以 Vulkan 为目标。Vulkan 是 IREE 的一等目标。把心智模型记清楚：在本教程里是 StableHLO → IREE → SPIR-V（Vulkan）。
+
+@@ b014
+把 IREE 的输出接进 Vulkan 应用
+
+@@ b015
+IREE 把你的模型编译成一个产物（通常是 `.vmfb` 字节码或提前编译好的模块），并经由 IREE 运行时执行它。在 Vulkan 应用里，它的样子和手感都和使用其他任何模型运行时（例如 ONNX Runtime 或 TFLite）一样：
+
+@@ b016
+初始化运行时，并选择 Vulkan HAL 后端
+
+@@ b017
+加载编译好的产物
+
+@@ b018
+创建输入/输出缓冲区（通常经由运行时的辅助函数）
+
+@@ b019
+按名字调用函数并读回结果
+
+@@ b020
+换句话说，你把 IREE 的运行时库和你的应用一起嵌入，让它拥有 SPIR-V 模块、描述符集和分发调度。
+
+@@ b021
+“能不能不用 IREE 的运行时就集成编译好的模型？”
+
+@@ b022
+概念上，IREE 会 lowering 成 SPIR-V 内核加主机侧的调度逻辑；然而，产物和运行时共享一套 ABI，这套 ABI 并不会以“拿来即用”的 SPIR-V 加独立主机代码的形式导出。把内核抽出来、在你自己的 Vulkan 引擎里重新实现主机调度，理论上可行，但如今并不是一条受支持/稳定的路径——你将依赖内部细节，还需要复刻运行时的相当一部分（描述符管理、推送常量、同步、管线等）。
+
+@@ b023
+针对本教程的实用建议：
+
+@@ b024
+把 IREE 当作一个你链接并调用的运行时，就像你链接 ONNX Runtime 或 TFLite 那样。[IREE 一章](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/12_iree.html)展示了最小的嵌入方式。
+
+@@ b025
+如果你的应用需要更紧密的互操作（例如共享 VkDevice 或内存），去找运行时受支持的钩子，而不是试图完全绕开它。
+
+@@ b026
+NNEF 互操作
+
+@@ b027
+如果你的源格式是 NNEF，先转换成 ONNX 或 StableHLO。拿到 StableHLO 之后，沿着 IREE 的流程到达 Vulkan。这样管线保持简单、可复现。
+
+@@ b028
+[上一页：Mojo / MAX：Modular 公司的编译器驱动推理](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/14_mojo_max.html) \| [下一页：选择合适的机器学习编译器](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/16_choosing_compiler.html)

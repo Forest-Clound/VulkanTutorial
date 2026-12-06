@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Asymmetric Frustums for Canted Displays :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Asymmetric Frustums for Canted Displays</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_tangent_frustum_mapping_angles_to_pixels">The Tangent Frustum: Mapping Angles to Pixels</a></li><li data-level="1"><a href="#_building_the_matrix">Building the Matrix</a></li><li data-level="1"><a href="#_canted_displays_the_rotation_problem">Canted Displays: The Rotation Problem</a></li><li data-level="1"><a href="#_advanced_perspective_correct_interpolation_and_dynamic_fov">Advanced: Perspective-Correct Interpolation and Dynamic FOV</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you query <code>xrLocateViews</code>, OpenXR returns a <code>pose</code> and a <code>fov</code> for each eye. On headsets with canted (rotated) lenses, these values are unique per eye and require specialized matrix construction.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Correctly calculating projection matrices from runtime-provided FOV tangents is a mandatory step for supporting modern wide-FOV headsets. You must use the runtime’s view metadata to ensure your Vulkan renders align with the physical hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_tangent_frustum_mapping_angles_to_pixels"><a class="anchor" href="#_the_tangent_frustum_mapping_angles_to_pixels"></a>The Tangent Frustum: Mapping Angles to Pixels</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand why OpenXR uses tangents, we must look at how a camera sees the world. GPUs work with <strong>Clip Space</strong>—a box from -1 to 1. To get from a 3D world to a 2D box, we need the tangents of the FOV angles.</p>
+</div>
+<div class="paragraph">
+<p>The <code>fov</code> provided by <code>xrLocateViews</code> is expressed as four tangents: <code>angleLeft</code>, <code>angleRight</code>, <code>angleUp</code>, and <code>angleDown</code>.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Symmetric (Desktop)</strong>: Left = -Right, Up = -Down. The optical center is in the middle.</p>
+</li>
+<li>
+<p><strong>Asymmetric (XR)</strong>: Left != -Right. The optical center is shifted to align with the physical lens.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The runtime calculates these tangents based on the precise factory calibration of the headset, accounting for display panel tilt and lens-eye distance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_building_the_matrix"><a class="anchor" href="#_building_the_matrix"></a>Building the Matrix</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To build a proper 4x4 projection matrix from these tangents, we use the following logic:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Constructing an asymmetric projection matrix from OpenXR FOV tangents</span>
+<span class="hljs-function">glm::mat4 <span class="hljs-title">createProjectionMatrix</span><span class="hljs-params">(<span class="hljs-keyword">const</span> XrFovf&amp; fov, <span class="hljs-keyword">float</span> zNear, <span class="hljs-keyword">float</span> zFar)</span> </span>{
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanLeft = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleLeft);
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanRight = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleRight);
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanUp = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleUp);
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanDown = <span class="hljs-built_in">std</span>::<span class="hljs-built_in">tan</span>(fov.angleDown);
+
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanWidth = tanRight - tanLeft;
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">float</span> tanHeight = tanUp - tanDown;
+
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">projection</span><span class="hljs-params">(<span class="hljs-number">0.0f</span>)</span></span>;
+    projection[<span class="hljs-number">0</span>][<span class="hljs-number">0</span>] = <span class="hljs-number">2.0f</span> / tanWidth;
+    projection[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] = <span class="hljs-number">2.0f</span> / tanHeight;
+
+    <span class="hljs-comment">// The "Shift" components align the frustum with the lens optical center</span>
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">0</span>] = (tanRight + tanLeft) / tanWidth;
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">1</span>] = (tanUp + tanDown) / tanHeight;
+
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">2</span>] = zFar / (zNear - zFar);
+    projection[<span class="hljs-number">2</span>][<span class="hljs-number">3</span>] = <span class="hljs-number">-1.0f</span>;
+    projection[<span class="hljs-number">3</span>][<span class="hljs-number">2</span>] = -(zFar * zNear) / (zFar - zNear);
+    <span class="hljs-keyword">return</span> projection;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_canted_displays_the_rotation_problem"><a class="anchor" href="#_canted_displays_the_rotation_problem"></a>Canted Displays: The Rotation Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>On headsets like the Valve Index, the display panels are rotated outward (canted). This means your <strong>View Matrices</strong> are also different for each eye.</p>
+</div>
+<div class="paragraph">
+<p>When you use <strong>Multiview</strong>, you must push unique projection and view matrices to your shaders. If you try to use a single "stereo" matrix with a fixed offset, the world will appear warped because the GPU is drawing a rectilinear world for a non-rectilinear display.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_perspective_correct_interpolation_and_dynamic_fov"><a class="anchor" href="#_advanced_perspective_correct_interpolation_and_dynamic_fov"></a>Advanced: Perspective-Correct Interpolation and Dynamic FOV</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows for geometric precision that raw OpenXR data does not manage:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Perspective-Correct Interpolation</strong>: Using Vulkan’s <strong>Dynamic State</strong> and <strong>Push Constants</strong>, you can pass eye-specific clip-plane data to your shaders, ensuring lighting and shadow calculations remain stable even on headsets with extreme panel rotation.</p>
+</li>
+<li>
+<p><strong>Viewport Swizzling</strong>: You can use Vulkan’s <strong>Viewport Swizzling</strong> to dynamically adjust the rendered area for each eye based on real-time optical changes, providing a more responsive experience than the fixed OpenXR view configuration.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on asymmetric projections, check out the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#projection-matrices">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_viewport_swizzling.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

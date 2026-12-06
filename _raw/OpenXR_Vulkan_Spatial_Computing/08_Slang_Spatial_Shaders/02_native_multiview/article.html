@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Native Multiview :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Native Multiview</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_cpu_overhead_win_why_we_hate_loops">The CPU Overhead Win: Why We Hate Loops</a></li><li data-level="1"><a href="#_view_masks_and_the_broadcast_mechanism">View Masks and the Broadcast Mechanism</a></li><li data-level="1"><a href="#_the_hardware_implementation_sv_viewid">The Hardware Implementation: SV_ViewID</a></li><li data-level="1"><a href="#_advanced_view_specific_scaling_and_occlusion_culling">Advanced: View-Specific Scaling and Occlusion Culling</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The technology behind <strong>Single-Pass Stereo</strong> is <strong>Native Multiview</strong> (<code>VK_KHR_multiview</code>). This feature allows a single draw call to be broadcast to multiple layers of an image array. For spatial computing, where we almost always have at least two views, this is a massive performance win.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Leveraging Vulkan’s native multiview support is the industry-standard way to implement high-performance stereo rendering in OpenXR. It allows you to satisfy the runtime’s multi-view requirements with minimum CPU overhead.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_cpu_overhead_win_why_we_hate_loops"><a class="anchor" href="#_the_cpu_overhead_win_why_we_hate_loops"></a>The CPU Overhead Win: Why We Hate Loops</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand the value of multiview, look at the alternative: <strong>The Multi-Pass Loop</strong>.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Loop</strong>: For each eye (0 to 1):</p>
+</li>
+<li>
+<p><strong>Bind</strong>: Update the view/projection UBO for that eye.</p>
+</li>
+<li>
+<p><strong>Draw</strong>: Re-issue all draw calls for the scene.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In a complex scene, the CPU does twice the work, often becoming <strong>CPU-Bound</strong>. <strong>Multiview kills the loop.</strong> You issue the draw calls <strong>once</strong>, and the GPU’s fixed-function hardware handles the broadcast. The CPU overhead is cut in half, and the GPU can stay saturated.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Enabling Multiview in Vulkan 1.3 using designated initializers</span>
+vk::RenderingInfo renderingInfo{
+    .renderArea = {{<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {xrWidth, xrHeight}},
+    .layerCount = <span class="hljs-number">1</span>, <span class="hljs-comment">// Must be 1 when using multiview masks</span>
+    .viewMask = <span class="hljs-number">0b11</span>, <span class="hljs-comment">// Broadcast to Layer 0 (Left) and Layer 1 (Right)</span>
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachments = &amp;colorAttachment
+};
+
+commandBuffer.beginRendering(renderingInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_view_masks_and_the_broadcast_mechanism"><a class="anchor" href="#_view_masks_and_the_broadcast_mechanism"></a>View Masks and the Broadcast Mechanism</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a standard Vulkan pipeline, a draw call targets a specific attachment. With multiview enabled, you specify a <strong>View Mask</strong> in your <code>vk::RenderingInfo</code>. A view mask is a bitmask where each set bit represents a layer in the output array.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Mask 0b11 (3)</strong>: Renders to both Layer 0 (Left Eye) and Layer 1 (Right Eye).</p>
+</li>
+<li>
+<p><strong>Mask 0b1111 (15)</strong>: Renders to four layers (used for Quad-Views).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>By using multiview, you are aligning your engine with how the runtime expects to receive data. Most runtimes prefer <strong>Array-Based Swapchains</strong> because they allow for better hardware-level parallelization and coherent caching between eyes.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_hardware_implementation_sv_viewid"><a class="anchor" href="#_the_hardware_implementation_sv_viewid"></a>The Hardware Implementation: SV_ViewID</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When multiview is active, the GPU executes the vertex shader for each bit set in the mask. Within the shader, you access the current view index using the <code>SV_ViewID</code> semantic.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Using the View ID in a Slang Shader</span>
+<span class="hljs-keyword">struct</span> VertexOutput {
+    <span class="hljs-type">float4</span> position : <span class="hljs-built_in">SV_Position</span>;
+    <span class="hljs-type">uint</span> viewID : SV_ViewID;
+};
+
+VertexOutput main(VertexInput input, <span class="hljs-type">uint</span> viewID : SV_ViewID) {
+    VertexOutput output;
+    <span class="hljs-comment">// Load the correct eye matrix using the viewID</span>
+    <span class="hljs-type">float4x4</span> mvp = eyeMatrices<span class="hljs-meta">[viewID]</span>;
+    output.position = <span class="hljs-built_in">mul</span>(mvp, <span class="hljs-type">float4</span>(input.position, <span class="hljs-number">1.0</span>));
+    output.viewID = viewID;
+    <span class="hljs-keyword">return</span> output;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_view_specific_scaling_and_occlusion_culling"><a class="anchor" href="#_advanced_view_specific_scaling_and_occlusion_culling"></a>Advanced: View-Specific Scaling and Occlusion Culling</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows for granular control that goes beyond the standard OpenXR multiview integration:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Per-View Attributes</strong>: Vulkan’s <strong>Multiview Per-View Attributes</strong> allow you to use different resolutions or shader attributes for each view index within a single draw call. This enables optimizations like using lower-resolution geometry for peripheral views.</p>
+</li>
+<li>
+<p><strong>Cross-View Dependencies</strong>: You can use Vulkan’s <strong>Subgroup Operations</strong> to share data between shader invocations across different views. This enables <strong>Inter-View Occlusion Culling</strong>, where the visibility test from one eye can be shared with the second, significantly reducing redundant work.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on multiview, check out the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#VK_KHR_multiview">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_slang_architecture.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

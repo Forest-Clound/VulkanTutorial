@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subsystems: Vulkan for Physics Simulation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subsystems: Vulkan for Physics Simulation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_enhancing_physics_with_vulkan">Enhancing Physics with Vulkan</a><ul><li data-level="2"><a href="#_why_use_vulkan_for_physics">Why Use Vulkan for Physics?</a></li><li data-level="2"><a href="#_common_gpu_physics_applications">Common GPU Physics Applications</a></li><li data-level="2"><a href="#_gpu_accelerated_rigid_body_physics">GPU-Accelerated Rigid Body Physics</a></li><li data-level="2"><a href="#_physics_compute_shaders">Physics Compute Shaders</a></li><li data-level="2"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="2"><a href="#_integration_with_the_engine">Integration with the Engine</a></li><li data-level="2"><a href="#_advantages_of_vulkan_based_physics">Advantages of Vulkan-Based Physics</a></li><li data-level="2"><a href="#_limitations_and_considerations">Limitations and Considerations</a></li><li data-level="2"><a href="#_real_world_applications">Real-World Applications</a></li><li data-level="2"><a href="#_conclusion">Conclusion</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_enhancing_physics_with_vulkan"><a class="anchor" href="#_enhancing_physics_with_vulkan"></a>Enhancing Physics with Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous section, we implemented a basic physics system for our engine. Now, we’ll explore how Vulkan’s compute capabilities can enhance physics simulations, particularly for large-scale scenarios with many interacting objects.</p>
+</div>
+<div class="sect2">
+<h3 id="_why_use_vulkan_for_physics"><a class="anchor" href="#_why_use_vulkan_for_physics"></a>Why Use Vulkan for Physics?</h3>
+<div class="paragraph">
+<p>Traditional physics simulations are performed on the CPU, but there are several compelling reasons to leverage Vulkan compute shaders for physics calculations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Parallelism</strong>: Physics calculations for multiple objects can be performed in parallel, making them well-suited for GPU computation.</p>
+</li>
+<li>
+<p><strong>Scalability</strong>: GPU-based physics can handle thousands or even millions of objects with relatively little performance degradation.</p>
+</li>
+<li>
+<p><strong>Reduced CPU Load</strong>: Offloading physics to the GPU frees up CPU resources for game logic, AI, and other tasks.</p>
+</li>
+<li>
+<p><strong>Unified Memory</strong>: With Vulkan, we can share memory between physics and graphics, reducing data transfer overhead.</p>
+</li>
+<li>
+<p><strong>Specialized Hardware</strong>: Modern GPUs often include hardware features specifically designed to accelerate physics-like calculations.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_common_gpu_physics_applications"><a class="anchor" href="#_common_gpu_physics_applications"></a>Common GPU Physics Applications</h3>
+<div class="paragraph">
+<p>While not all physics calculations are suitable for GPU acceleration, several common physics tasks can benefit significantly:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Particle Systems</strong>: Simulating thousands of particles for effects like smoke, fire, or fluid.</p>
+</li>
+<li>
+<p><strong>Cloth Simulation</strong>: Calculating the behavior of cloth, hair, or other deformable objects.</p>
+</li>
+<li>
+<p><strong>Soft Body Physics</strong>: Simulating objects that can bend, stretch, or compress.</p>
+</li>
+<li>
+<p><strong>Broad-Phase Collision Detection</strong>: Quickly identifying potential collision pairs among many objects.</p>
+</li>
+<li>
+<p><strong>Rigid Body Dynamics</strong>: Simulating the movement of large numbers of rigid bodies.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s focus on implementing GPU-accelerated rigid body dynamics and collision detection using Vulkan compute shaders.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_gpu_accelerated_rigid_body_physics"><a class="anchor" href="#_gpu_accelerated_rigid_body_physics"></a>GPU-Accelerated Rigid Body Physics</h3>
+<div class="paragraph">
+<p>To implement GPU-accelerated physics, we’ll need to:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Store physics data in GPU-accessible buffers</p>
+</li>
+<li>
+<p>Create compute shaders to perform physics calculations</p>
+</li>
+<li>
+<p>Integrate the GPU physics with our existing CPU-based system</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Let’s extend our physics system to include Vulkan-accelerated components. We’ll approach it in four steps:</p>
+</div>
+<div class="paragraph">
+<p>1) Step 1: Data layout (GPUPhysicsData/GPUCollisionData structures)
+2) Step 2: GPU resource setup (descriptor set layout, pipelines, storage buffers, descriptor sets)
+3) Step 3: Simulation dispatch (integrate → broad‑phase → narrow‑phase → resolve with pipeline barriers)
+4) Step 4: Synchronization and readback (update GPU buffers, submit, read back state, integrate in Update)</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>We avoid repeating Vulkan compute fundamentals here; focus stays on physics‑specific wiring. Use earlier chapters (<a href="../Engine_Architecture/04_resource_management.html" class="xref page">Resource Management</a>, <a href="../Engine_Architecture/05_rendering_pipeline.html" class="xref page">Rendering Pipeline</a>) or the Vulkan Guide (<a href="https://docs.vulkan.org/guide/latest/" class="bare">https://docs.vulkan.org/guide/latest/</a>) if you need a refresher on descriptors, buffers, or pipeline creation.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Physics.h (additions)</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vulkan/vulkan_raii.hpp&gt;</span></span>
+
+<span class="hljs-keyword">namespace</span> Engine {
+<span class="hljs-keyword">namespace</span> Physics {
+
+<span class="hljs-comment">// Structure for GPU physics data</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">GPUPhysicsData</span> {</span>
+    glm::vec4 position;        <span class="hljs-comment">// xyz = position, w = inverse mass</span>
+    glm::vec4 rotation;        <span class="hljs-comment">// quaternion</span>
+    glm::vec4 linearVelocity;  <span class="hljs-comment">// xyz = velocity, w = restitution</span>
+    glm::vec4 angularVelocity; <span class="hljs-comment">// xyz = angular velocity, w = friction</span>
+    glm::vec4 force;           <span class="hljs-comment">// xyz = force, w = is kinematic (0 or 1)</span>
+    glm::vec4 torque;          <span class="hljs-comment">// xyz = torque, w = use gravity (0 or 1)</span>
+    glm::vec4 colliderData;    <span class="hljs-comment">// type-specific data (e.g., radius for spheres)</span>
+    glm::vec4 colliderData2;   <span class="hljs-comment">// additional collider data (e.g., box half extents)</span>
+};
+
+<span class="hljs-comment">// Structure for GPU collision data</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">GPUCollisionData</span> {</span>
+    <span class="hljs-keyword">uint32_t</span> bodyA;
+    <span class="hljs-keyword">uint32_t</span> bodyB;
+    glm::vec4 contactNormal;   <span class="hljs-comment">// xyz = normal, w = penetration depth</span>
+    glm::vec4 contactPoint;    <span class="hljs-comment">// xyz = contact point, w = unused</span>
+};
+
+<span class="hljs-comment">// Extended PhysicsSystem with Vulkan acceleration</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PhysicsSystem</span> {</span>
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// ... existing methods ...</span>
+
+    <span class="hljs-comment">// Enable/disable GPU acceleration</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetGPUAccelerationEnabled</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enabled)</span> </span>{ m_GPUAccelerationEnabled = enabled; }
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">IsGPUAccelerationEnabled</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{ <span class="hljs-keyword">return</span> m_GPUAccelerationEnabled; }
+
+    <span class="hljs-comment">// Set the maximum number of objects that can be simulated on the GPU</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SetMaxGPUObjects</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> maxObjects)</span></span>;
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// ... existing members ...</span>
+
+    <span class="hljs-comment">// GPU acceleration</span>
+    <span class="hljs-keyword">bool</span> m_GPUAccelerationEnabled = <span class="hljs-literal">false</span>;
+    <span class="hljs-keyword">uint32_t</span> m_MaxGPUObjects = <span class="hljs-number">1024</span>;
+    <span class="hljs-keyword">uint32_t</span> m_MaxGPUCollisions = <span class="hljs-number">4096</span>;
+
+    <span class="hljs-comment">// Vulkan resources for physics simulation</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">VulkanResources</span> {</span>
+        <span class="hljs-comment">// Shader modules</span>
+        vk::raii::ShaderModule integrateShaderModule = <span class="hljs-literal">nullptr</span>;
+        vk::raii::ShaderModule broadPhaseShaderModule = <span class="hljs-literal">nullptr</span>;
+        vk::raii::ShaderModule narrowPhaseShaderModule = <span class="hljs-literal">nullptr</span>;
+        vk::raii::ShaderModule resolveShaderModule = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Pipeline layouts and compute pipelines</span>
+        vk::raii::DescriptorSetLayout descriptorSetLayout = <span class="hljs-literal">nullptr</span>;
+        vk::raii::PipelineLayout pipelineLayout = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Pipeline integratePipeline = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Pipeline broadPhasePipeline = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Pipeline narrowPhasePipeline = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Pipeline resolvePipeline = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Descriptor pool and sets</span>
+        vk::raii::DescriptorPool descriptorPool = <span class="hljs-literal">nullptr</span>;
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DescriptorSet&gt; descriptorSets;
+
+        <span class="hljs-comment">// Buffers for physics data</span>
+        vk::raii::Buffer physicsBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory physicsBufferMemory = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Buffer collisionBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory collisionBufferMemory = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Buffer pairBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory pairBufferMemory = <span class="hljs-literal">nullptr</span>;
+        vk::raii::Buffer counterBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory counterBufferMemory = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Command buffer for compute operations</span>
+        vk::raii::CommandPool commandPool = <span class="hljs-literal">nullptr</span>;
+        vk::raii::CommandBuffer commandBuffer = <span class="hljs-literal">nullptr</span>;
+    };
+
+    VulkanResources m_VulkanResources;
+
+    <span class="hljs-comment">// Initialize Vulkan resources for physics simulation</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">InitializeVulkanResources</span><span class="hljs-params">()</span></span>;
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">CleanupVulkanResources</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Update physics data on the GPU</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">UpdateGPUPhysicsData</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Read back physics data from the GPU</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ReadbackGPUPhysicsData</span><span class="hljs-params">()</span></span>;
+
+    <span class="hljs-comment">// Perform GPU-accelerated physics simulation</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">SimulatePhysicsOnGPU</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span></span>;
+};
+
+} <span class="hljs-comment">// namespace Physics</span>
+} <span class="hljs-comment">// namespace Engine</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now, let’s implement the Vulkan-based physics simulation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Physics.cpp (implementation)</span>
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::InitializeVulkanResources</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Get Vulkan device from the engine</span>
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+
+    <span class="hljs-comment">// Create compute shader modules</span>
+    <span class="hljs-keyword">auto</span> integrateShaderCode = LoadShaderFile(<span class="hljs-string">"shaders/physics_integrate.comp.spv"</span>);
+    <span class="hljs-function">vk::ShaderModuleCreateInfo <span class="hljs-title">integrateShaderModuleCreateInfo</span><span class="hljs-params">({}, integrateShaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+                                                             <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(integrateShaderCode.data()))</span></span>;
+    m_VulkanResources.integrateShaderModule = vk::raii::ShaderModule(device, integrateShaderModuleCreateInfo);
+
+    <span class="hljs-keyword">auto</span> broadPhaseShaderCode = LoadShaderFile(<span class="hljs-string">"shaders/physics_broad_phase.comp.spv"</span>);
+    <span class="hljs-function">vk::ShaderModuleCreateInfo <span class="hljs-title">broadPhaseShaderModuleCreateInfo</span><span class="hljs-params">({}, broadPhaseShaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+                                                              <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(broadPhaseShaderCode.data()))</span></span>;
+    m_VulkanResources.broadPhaseShaderModule = vk::raii::ShaderModule(device, broadPhaseShaderModuleCreateInfo);
+
+    <span class="hljs-keyword">auto</span> narrowPhaseShaderCode = LoadShaderFile(<span class="hljs-string">"shaders/physics_narrow_phase.comp.spv"</span>);
+    <span class="hljs-function">vk::ShaderModuleCreateInfo <span class="hljs-title">narrowPhaseShaderModuleCreateInfo</span><span class="hljs-params">({}, narrowPhaseShaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+                                                               <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(narrowPhaseShaderCode.data()))</span></span>;
+    m_VulkanResources.narrowPhaseShaderModule = vk::raii::ShaderModule(device, narrowPhaseShaderModuleCreateInfo);
+
+    <span class="hljs-keyword">auto</span> resolveShaderCode = LoadShaderFile(<span class="hljs-string">"shaders/physics_resolve.comp.spv"</span>);
+    <span class="hljs-function">vk::ShaderModuleCreateInfo <span class="hljs-title">resolveShaderModuleCreateInfo</span><span class="hljs-params">({}, resolveShaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+                                                           <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span>*&gt;(resolveShaderCode.data()))</span></span>;
+    m_VulkanResources.resolveShaderModule = vk::raii::ShaderModule(device, resolveShaderModuleCreateInfo);
+
+    <span class="hljs-comment">// Create descriptor set layout</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorSetLayoutBinding, 4&gt; bindings = {
+        <span class="hljs-comment">// Physics data buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">0</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute),
+        <span class="hljs-comment">// Collision data buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">1</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute),
+        <span class="hljs-comment">// Pair buffer (for broad phase)</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">2</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute),
+        <span class="hljs-comment">// Counter buffer</span>
+        vk::DescriptorSetLayoutBinding(<span class="hljs-number">3</span>, vk::DescriptorType::eStorageBuffer, <span class="hljs-number">1</span>,
+                                      vk::ShaderStageFlagBits::eCompute)
+    };
+
+    <span class="hljs-function">vk::DescriptorSetLayoutCreateInfo <span class="hljs-title">descriptorSetLayoutCreateInfo</span><span class="hljs-params">({}, bindings)</span></span>;
+    m_VulkanResources.descriptorSetLayout = vk::raii::DescriptorSetLayout(device, descriptorSetLayoutCreateInfo);
+
+    <span class="hljs-comment">// Create pipeline layout</span>
+    <span class="hljs-function">vk::PipelineLayoutCreateInfo <span class="hljs-title">pipelineLayoutCreateInfo</span><span class="hljs-params">({}, *m_VulkanResources.descriptorSetLayout)</span></span>;
+    m_VulkanResources.pipelineLayout = vk::raii::PipelineLayout(device, pipelineLayoutCreateInfo);
+
+    <span class="hljs-comment">// Create compute pipelines</span>
+    <span class="hljs-function">vk::PipelineShaderStageCreateInfo <span class="hljs-title">integrateShaderStageCreateInfo</span><span class="hljs-params">({}, vk::ShaderStageFlagBits::eCompute,
+                                                                   *m_VulkanResources.integrateShaderModule, <span class="hljs-string">"main"</span>)</span></span>;
+    <span class="hljs-function">vk::ComputePipelineCreateInfo <span class="hljs-title">integrateComputePipelineCreateInfo</span><span class="hljs-params">({}, integrateShaderStageCreateInfo,
+                                                                   *m_VulkanResources.pipelineLayout)</span></span>;
+    m_VulkanResources.integratePipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, integrateComputePipelineCreateInfo);
+
+    <span class="hljs-function">vk::PipelineShaderStageCreateInfo <span class="hljs-title">broadPhaseShaderStageCreateInfo</span><span class="hljs-params">({}, vk::ShaderStageFlagBits::eCompute,
+                                                                    *m_VulkanResources.broadPhaseShaderModule, <span class="hljs-string">"main"</span>)</span></span>;
+    <span class="hljs-function">vk::ComputePipelineCreateInfo <span class="hljs-title">broadPhaseComputePipelineCreateInfo</span><span class="hljs-params">({}, broadPhaseShaderStageCreateInfo,
+                                                                    *m_VulkanResources.pipelineLayout)</span></span>;
+    m_VulkanResources.broadPhasePipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, broadPhaseComputePipelineCreateInfo);
+
+    <span class="hljs-function">vk::PipelineShaderStageCreateInfo <span class="hljs-title">narrowPhaseShaderStageCreateInfo</span><span class="hljs-params">({}, vk::ShaderStageFlagBits::eCompute,
+                                                                     *m_VulkanResources.narrowPhaseShaderModule, <span class="hljs-string">"main"</span>)</span></span>;
+    <span class="hljs-function">vk::ComputePipelineCreateInfo <span class="hljs-title">narrowPhaseComputePipelineCreateInfo</span><span class="hljs-params">({}, narrowPhaseShaderStageCreateInfo,
+                                                                     *m_VulkanResources.pipelineLayout)</span></span>;
+    m_VulkanResources.narrowPhasePipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, narrowPhaseComputePipelineCreateInfo);
+
+    <span class="hljs-function">vk::PipelineShaderStageCreateInfo <span class="hljs-title">resolveShaderStageCreateInfo</span><span class="hljs-params">({}, vk::ShaderStageFlagBits::eCompute,
+                                                                 *m_VulkanResources.resolveShaderModule, <span class="hljs-string">"main"</span>)</span></span>;
+    <span class="hljs-function">vk::ComputePipelineCreateInfo <span class="hljs-title">resolveComputePipelineCreateInfo</span><span class="hljs-params">({}, resolveShaderStageCreateInfo,
+                                                                 *m_VulkanResources.pipelineLayout)</span></span>;
+    m_VulkanResources.resolvePipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, resolveComputePipelineCreateInfo);
+
+    <span class="hljs-comment">// Create descriptor pool</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorPoolSize, 1&gt; poolSizes = {
+        vk::DescriptorPoolSize(vk::DescriptorType::eStorageBuffer, <span class="hljs-number">4</span>)
+    };
+    <span class="hljs-function">vk::DescriptorPoolCreateInfo <span class="hljs-title">descriptorPoolCreateInfo</span><span class="hljs-params">({}, <span class="hljs-number">1</span>, poolSizes)</span></span>;
+    m_VulkanResources.descriptorPool = vk::raii::DescriptorPool(device, descriptorPoolCreateInfo);
+
+    <span class="hljs-comment">// Allocate descriptor sets</span>
+    <span class="hljs-function">vk::DescriptorSetAllocateInfo <span class="hljs-title">descriptorSetAllocateInfo</span><span class="hljs-params">(*m_VulkanResources.descriptorPool,
+                                                           <span class="hljs-number">1</span>, &amp;*m_VulkanResources.descriptorSetLayout)</span></span>;
+    m_VulkanResources.descriptorSets = vk::raii::DescriptorSets(device, descriptorSetAllocateInfo);
+
+    <span class="hljs-comment">// Create buffers for physics data</span>
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(GPUPhysicsData) * m_MaxGPUObjects,
+                vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.physicsBuffer, m_VulkanResources.physicsBufferMemory);
+
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(GPUCollisionData) * m_MaxGPUCollisions,
+                vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.collisionBuffer, m_VulkanResources.collisionBufferMemory);
+
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>) * <span class="hljs-number">2</span> * m_MaxGPUCollisions,
+                vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.pairBuffer, m_VulkanResources.pairBufferMemory);
+
+    CreateBuffer(device, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>) * <span class="hljs-number">2</span>,
+                vk::BufferUsageFlagBits::eStorageBuffer,
+                m_VulkanResources.counterBuffer, m_VulkanResources.counterBufferMemory);
+
+    <span class="hljs-comment">// Update descriptor sets</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorBufferInfo, 4&gt; bufferInfos = {
+        vk::DescriptorBufferInfo(*m_VulkanResources.physicsBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE),
+        vk::DescriptorBufferInfo(*m_VulkanResources.collisionBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE),
+        vk::DescriptorBufferInfo(*m_VulkanResources.pairBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE),
+        vk::DescriptorBufferInfo(*m_VulkanResources.counterBuffer, <span class="hljs-number">0</span>, VK_WHOLE_SIZE)
+    };
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::WriteDescriptorSet, 4&gt; descriptorWrites = {
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">0</span>]),
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">1</span>]),
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">2</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">2</span>]),
+        vk::WriteDescriptorSet(*m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], <span class="hljs-number">3</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                              vk::DescriptorType::eStorageBuffer, <span class="hljs-literal">nullptr</span>, &amp;bufferInfos[<span class="hljs-number">3</span>])
+    };
+
+    device.updateDescriptorSets(descriptorWrites, {});
+
+    <span class="hljs-comment">// Create command pool and command buffer</span>
+    <span class="hljs-function">vk::CommandPoolCreateInfo <span class="hljs-title">commandPoolCreateInfo</span><span class="hljs-params">({}, m_Engine.GetVulkanQueueFamilyIndex())</span></span>;
+    m_VulkanResources.commandPool = vk::raii::CommandPool(device, commandPoolCreateInfo);
+
+    <span class="hljs-function">vk::CommandBufferAllocateInfo <span class="hljs-title">commandBufferAllocateInfo</span><span class="hljs-params">(*m_VulkanResources.commandPool,
+                                                           vk::CommandBufferLevel::ePrimary, <span class="hljs-number">1</span>)</span></span>;
+    <span class="hljs-keyword">auto</span> commandBuffers = vk::raii::CommandBuffers(device, commandBufferAllocateInfo);
+    m_VulkanResources.commandBuffer = <span class="hljs-built_in">std</span>::move(commandBuffers[<span class="hljs-number">0</span>]);
+
+    <span class="hljs-comment">// Initialize counter buffer</span>
+    <span class="hljs-keyword">uint32_t</span> initialCounters[<span class="hljs-number">2</span>] = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }; <span class="hljs-comment">// [0] = pair count, [1] = collision count</span>
+    <span class="hljs-keyword">void</span>* data;
+    vkMapMemory(device, *m_VulkanResources.counterBufferMemory, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(initialCounters), <span class="hljs-number">0</span>, &amp;data);
+    <span class="hljs-built_in">memcpy</span>(data, initialCounters, <span class="hljs-keyword">sizeof</span>(initialCounters));
+    vkUnmapMemory(device, *m_VulkanResources.counterBufferMemory);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::UpdateGPUPhysicsData</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+
+    <span class="hljs-comment">// Map the physics buffer</span>
+    <span class="hljs-keyword">void</span>* data;
+    vkMapMemory(device, *m_VulkanResources.physicsBufferMemory, <span class="hljs-number">0</span>,
+               <span class="hljs-keyword">sizeof</span>(GPUPhysicsData) * m_RigidBodies.size(), <span class="hljs-number">0</span>, &amp;data);
+
+    <span class="hljs-comment">// Copy physics data to the buffer</span>
+    GPUPhysicsData* gpuData = <span class="hljs-keyword">static_cast</span>&lt;GPUPhysicsData*&gt;(data);
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; m_RigidBodies.size(); i++) {
+        <span class="hljs-keyword">auto</span>&amp; body = m_RigidBodies[i];
+
+        gpuData[i].position = glm::vec4(body-&gt;GetPosition(), body-&gt;GetInverseMass());
+        gpuData[i].rotation = glm::vec4(body-&gt;GetRotation().x, body-&gt;GetRotation().y,
+                                       body-&gt;GetRotation().z, body-&gt;GetRotation().w);
+        gpuData[i].linearVelocity = glm::vec4(body-&gt;GetLinearVelocity(), body-&gt;GetRestitution());
+        gpuData[i].angularVelocity = glm::vec4(body-&gt;GetAngularVelocity(), body-&gt;GetFriction());
+        gpuData[i].force = glm::vec4(body-&gt;m_AccumulatedForce, body-&gt;IsKinematic() ? <span class="hljs-number">1.0f</span> : <span class="hljs-number">0.0f</span>);
+        gpuData[i].torque = glm::vec4(body-&gt;m_AccumulatedTorque, body-&gt;IsGravityEnabled() ? <span class="hljs-number">1.0f</span> : <span class="hljs-number">0.0f</span>);
+
+        <span class="hljs-comment">// Set collider data based on collider type</span>
+        <span class="hljs-keyword">auto</span> collider = body-&gt;GetCollider();
+        <span class="hljs-keyword">if</span> (collider) {
+            <span class="hljs-keyword">switch</span> (collider-&gt;GetType()) {
+                <span class="hljs-keyword">case</span> ColliderType::Sphere: {
+                    <span class="hljs-keyword">auto</span> sphereCollider = <span class="hljs-built_in">std</span>::static_pointer_cast&lt;SphereCollider&gt;(collider);
+                    gpuData[i].colliderData = glm::vec4(sphereCollider-&gt;GetRadius(), <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>,
+                                                      <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ColliderType::Sphere));
+                    gpuData[i].colliderData2 = glm::vec4(collider-&gt;GetOffset(), <span class="hljs-number">0.0f</span>);
+                    <span class="hljs-keyword">break</span>;
+                }
+                <span class="hljs-keyword">case</span> ColliderType::Box: {
+                    <span class="hljs-keyword">auto</span> boxCollider = <span class="hljs-built_in">std</span>::static_pointer_cast&lt;BoxCollider&gt;(collider);
+                    gpuData[i].colliderData = glm::vec4(boxCollider-&gt;GetHalfExtents(),
+                                                      <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(ColliderType::Box));
+                    gpuData[i].colliderData2 = glm::vec4(collider-&gt;GetOffset(), <span class="hljs-number">0.0f</span>);
+                    <span class="hljs-keyword">break</span>;
+                }
+                <span class="hljs-keyword">default</span>:
+                    <span class="hljs-comment">// Unsupported collider type</span>
+                    gpuData[i].colliderData = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>);
+                    gpuData[i].colliderData2 = glm::vec4(<span class="hljs-number">0.0f</span>);
+                    <span class="hljs-keyword">break</span>;
+            }
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// No collider</span>
+            gpuData[i].colliderData = glm::vec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>);
+            gpuData[i].colliderData2 = glm::vec4(<span class="hljs-number">0.0f</span>);
+        }
+    }
+
+    vkUnmapMemory(device, *m_VulkanResources.physicsBufferMemory);
+
+    <span class="hljs-comment">// Reset counters</span>
+    <span class="hljs-keyword">uint32_t</span> initialCounters[<span class="hljs-number">2</span>] = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }; <span class="hljs-comment">// [0] = pair count, [1] = collision count</span>
+    vkMapMemory(device, *m_VulkanResources.counterBufferMemory, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(initialCounters), <span class="hljs-number">0</span>, &amp;data);
+    <span class="hljs-built_in">memcpy</span>(data, initialCounters, <span class="hljs-keyword">sizeof</span>(initialCounters));
+    vkUnmapMemory(device, *m_VulkanResources.counterBufferMemory);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::ReadbackGPUPhysicsData</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+
+    <span class="hljs-comment">// Map the physics buffer</span>
+    <span class="hljs-keyword">void</span>* data;
+    vkMapMemory(device, *m_VulkanResources.physicsBufferMemory, <span class="hljs-number">0</span>,
+               <span class="hljs-keyword">sizeof</span>(GPUPhysicsData) * m_RigidBodies.size(), <span class="hljs-number">0</span>, &amp;data);
+
+    <span class="hljs-comment">// Copy physics data from the buffer</span>
+    GPUPhysicsData* gpuData = <span class="hljs-keyword">static_cast</span>&lt;GPUPhysicsData*&gt;(data);
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; m_RigidBodies.size(); i++) {
+        <span class="hljs-keyword">auto</span>&amp; body = m_RigidBodies[i];
+
+        <span class="hljs-comment">// Skip kinematic bodies</span>
+        <span class="hljs-keyword">if</span> (body-&gt;IsKinematic()) {
+            <span class="hljs-keyword">continue</span>;
+        }
+
+        body-&gt;SetPosition(glm::vec3(gpuData[i].position));
+        body-&gt;SetRotation(glm::quat(gpuData[i].rotation.w, gpuData[i].rotation.x,
+                                   gpuData[i].rotation.y, gpuData[i].rotation.z));
+        body-&gt;SetLinearVelocity(glm::vec3(gpuData[i].linearVelocity));
+        body-&gt;SetAngularVelocity(glm::vec3(gpuData[i].angularVelocity));
+    }
+
+    vkUnmapMemory(device, *m_VulkanResources.physicsBufferMemory);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::SimulatePhysicsOnGPU</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-keyword">auto</span>&amp; device = m_Engine.GetVulkanDevice();
+    <span class="hljs-keyword">auto</span>&amp; <span class="hljs-built_in">queue</span> = m_Engine.GetVulkanComputeQueue();
+
+    <span class="hljs-comment">// Update physics data on the GPU</span>
+    UpdateGPUPhysicsData();
+
+    <span class="hljs-comment">// Record command buffer</span>
+    <span class="hljs-function">vk::CommandBufferBeginInfo <span class="hljs-title">beginInfo</span><span class="hljs-params">(vk::CommandBufferUsageFlagBits::eOneTimeSubmit)</span></span>;
+    m_VulkanResources.commandBuffer.begin(beginInfo);
+
+    <span class="hljs-comment">// Bind descriptor set</span>
+    m_VulkanResources.commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                                     *m_VulkanResources.pipelineLayout, <span class="hljs-number">0</span>,
+                                                     *m_VulkanResources.descriptorSets[<span class="hljs-number">0</span>], {});
+
+    <span class="hljs-comment">// Push constants for simulation parameters</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> {</span>
+        <span class="hljs-keyword">float</span> deltaTime;
+        <span class="hljs-keyword">float</span> gravity[<span class="hljs-number">3</span>];
+        <span class="hljs-keyword">uint32_t</span> numBodies;
+    } pushConstants;
+
+    pushConstants.deltaTime = deltaTime;
+    pushConstants.gravity[<span class="hljs-number">0</span>] = m_Gravity.x;
+    pushConstants.gravity[<span class="hljs-number">1</span>] = m_Gravity.y;
+    pushConstants.gravity[<span class="hljs-number">2</span>] = m_Gravity.z;
+    pushConstants.numBodies = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(m_RigidBodies.size());
+
+    m_VulkanResources.commandBuffer.pushConstants(*m_VulkanResources.pipelineLayout,
+                                                vk::ShaderStageFlagBits::eCompute, <span class="hljs-number">0</span>,
+                                                <span class="hljs-keyword">sizeof</span>(pushConstants), &amp;pushConstants);
+
+    <span class="hljs-comment">// Step 1: Integrate forces and velocities</span>
+    m_VulkanResources.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                               *m_VulkanResources.integratePipeline);
+    m_VulkanResources.commandBuffer.dispatch((pushConstants.numBodies + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// Memory barrier to ensure integration is complete before collision detection</span>
+    <span class="hljs-function">vk::MemoryBarrier <span class="hljs-title">memoryBarrier</span><span class="hljs-params">(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead)</span></span>;
+    m_VulkanResources.commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                                                  vk::PipelineStageFlagBits::eComputeShader,
+                                                  {}, memoryBarrier, {}, {});
+
+    <span class="hljs-comment">// Step 2: Broad-phase collision detection</span>
+    m_VulkanResources.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                               *m_VulkanResources.broadPhasePipeline);
+    <span class="hljs-comment">// Each thread checks one pair of objects</span>
+    <span class="hljs-keyword">uint32_t</span> numPairs = (pushConstants.numBodies * (pushConstants.numBodies - <span class="hljs-number">1</span>)) / <span class="hljs-number">2</span>;
+    m_VulkanResources.commandBuffer.dispatch((numPairs + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// Memory barrier to ensure broad phase is complete before narrow phase</span>
+    m_VulkanResources.commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                                                  vk::PipelineStageFlagBits::eComputeShader,
+                                                  {}, memoryBarrier, {}, {});
+
+    <span class="hljs-comment">// Step 3: Narrow-phase collision detection</span>
+    m_VulkanResources.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                               *m_VulkanResources.narrowPhasePipeline);
+    <span class="hljs-comment">// We don't know how many pairs were generated, so we use a conservative estimate</span>
+    m_VulkanResources.commandBuffer.dispatch((m_MaxGPUCollisions + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// Memory barrier to ensure narrow phase is complete before resolution</span>
+    m_VulkanResources.commandBuffer.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader,
+                                                  vk::PipelineStageFlagBits::eComputeShader,
+                                                  {}, memoryBarrier, {}, {});
+
+    <span class="hljs-comment">// Step 4: Collision resolution</span>
+    m_VulkanResources.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute,
+                                               *m_VulkanResources.resolvePipeline);
+    <span class="hljs-comment">// We don't know how many collisions were detected, so we use a conservative estimate</span>
+    m_VulkanResources.commandBuffer.dispatch((m_MaxGPUCollisions + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    m_VulkanResources.commandBuffer.end();
+
+    <span class="hljs-comment">// Submit command buffer</span>
+    <span class="hljs-function">vk::SubmitInfo <span class="hljs-title">submitInfo</span><span class="hljs-params">({}, {}, *m_VulkanResources.commandBuffer)</span></span>;
+    <span class="hljs-built_in">queue</span>.submit(submitInfo, <span class="hljs-literal">nullptr</span>);
+    <span class="hljs-built_in">queue</span>.waitIdle();
+
+    <span class="hljs-comment">// Read back physics data from the GPU</span>
+    ReadbackGPUPhysicsData();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::Update</span><span class="hljs-params">(<span class="hljs-keyword">float</span> deltaTime)</span> </span>{
+    <span class="hljs-keyword">if</span> (m_GPUAccelerationEnabled &amp;&amp; m_RigidBodies.size() &lt;= m_MaxGPUObjects) {
+        <span class="hljs-comment">// Use GPU-accelerated physics</span>
+        SimulatePhysicsOnGPU(deltaTime);
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Fall back to CPU physics</span>
+        <span class="hljs-comment">// ... existing CPU physics code ...</span>
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_physics_compute_shaders"><a class="anchor" href="#_physics_compute_shaders"></a>Physics Compute Shaders</h3>
+<div class="paragraph">
+<p>Now, let’s implement the compute shaders for our GPU-accelerated physics system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// physics_integrate.comp</span>
+<span class="hljs-meta">#version 450</span>
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">64</span>, <span class="hljs-keyword">local_size_y</span> = <span class="hljs-number">1</span>, <span class="hljs-keyword">local_size_z</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span>;
+
+<span class="hljs-comment">// Push constants</span>
+<span class="hljs-keyword">layout</span>(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">float</span> deltaTime;
+    <span class="hljs-type">vec3</span> gravity;
+    <span class="hljs-type">uint</span> numBodies;
+} pushConstants;
+
+<span class="hljs-comment">// Physics data</span>
+struct PhysicsData {
+    <span class="hljs-type">vec4</span> position;        <span class="hljs-comment">// xyz = position, w = inverse mass</span>
+    <span class="hljs-type">vec4</span> rotation;        <span class="hljs-comment">// quaternion</span>
+    <span class="hljs-type">vec4</span> linearVelocity;  <span class="hljs-comment">// xyz = velocity, w = restitution</span>
+    <span class="hljs-type">vec4</span> angularVelocity; <span class="hljs-comment">// xyz = angular velocity, w = friction</span>
+    <span class="hljs-type">vec4</span> force;           <span class="hljs-comment">// xyz = force, w = is kinematic (0 or 1)</span>
+    <span class="hljs-type">vec4</span> torque;          <span class="hljs-comment">// xyz = torque, w = use gravity (0 or 1)</span>
+    <span class="hljs-type">vec4</span> colliderData;    <span class="hljs-comment">// type-specific data (e.g., radius for spheres)</span>
+    <span class="hljs-type">vec4</span> colliderData2;   <span class="hljs-comment">// additional collider data (e.g., box half extents)</span>
+};
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">buffer</span> PhysicsBuffer {
+    PhysicsData bodies[];
+} physicsBuffer;
+
+<span class="hljs-comment">// Quaternion multiplication</span>
+<span class="hljs-type">vec4</span> quatMul(<span class="hljs-type">vec4</span> q1, <span class="hljs-type">vec4</span> q2) {
+    <span class="hljs-keyword">return</span> <span class="hljs-type">vec4</span>(
+        q1.w * q2.x + q1.x * q2.w + q1.y * q2.z - q1.z * q2.y,
+        q1.w * q2.y - q1.x * q2.z + q1.y * q2.w + q1.z * q2.x,
+        q1.w * q2.z + q1.x * q2.y - q1.y * q2.x + q1.z * q2.w,
+        q1.w * q2.w - q1.x * q2.x - q1.y * q2.y - q1.z * q2.z
+    );
+}
+
+<span class="hljs-comment">// Quaternion normalization</span>
+<span class="hljs-type">vec4</span> quatNormalize(<span class="hljs-type">vec4</span> q) {
+    <span class="hljs-type">float</span> len = <span class="hljs-built_in">length</span>(q);
+    <span class="hljs-keyword">if</span> (len &gt; <span class="hljs-number">0.0001</span>) {
+        <span class="hljs-keyword">return</span> q / len;
+    }
+    <span class="hljs-keyword">return</span> <span class="hljs-type">vec4</span>(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>);
+}
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> gID = <span class="hljs-built_in">gl_GlobalInvocationID</span>.x;
+
+    <span class="hljs-comment">// Check if this invocation is within the number of bodies</span>
+    <span class="hljs-keyword">if</span> (gID &gt;= pushConstants.numBodies) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Get physics data for this body</span>
+    PhysicsData body = physicsBuffer.bodies[gID];
+
+    <span class="hljs-comment">// Skip kinematic bodies</span>
+    <span class="hljs-keyword">if</span> (body.force.w &gt; <span class="hljs-number">0.5</span>) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Apply gravity if enabled</span>
+    <span class="hljs-keyword">if</span> (body.torque.w &gt; <span class="hljs-number">0.5</span>) {
+        body.force.xyz += pushConstants.gravity / body.position.w;
+    }
+
+    <span class="hljs-comment">// Integrate forces</span>
+    body.linearVelocity.xyz += body.force.xyz * body.position.w * pushConstants.deltaTime;
+    body.angularVelocity.xyz += body.torque.xyz * pushConstants.deltaTime; <span class="hljs-comment">// Simplified, should use inertia tensor</span>
+
+    <span class="hljs-comment">// Apply damping</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-type">float</span> linearDamping = <span class="hljs-number">0.01</span>;
+    <span class="hljs-keyword">const</span> <span class="hljs-type">float</span> angularDamping = <span class="hljs-number">0.01</span>;
+    body.linearVelocity.xyz *= (<span class="hljs-number">1.0</span> - linearDamping);
+    body.angularVelocity.xyz *= (<span class="hljs-number">1.0</span> - angularDamping);
+
+    <span class="hljs-comment">// Integrate velocities</span>
+    body.position.xyz += body.linearVelocity.xyz * pushConstants.deltaTime;
+
+    <span class="hljs-comment">// Update rotation</span>
+    <span class="hljs-type">vec4</span> angularVelocityQuat = <span class="hljs-type">vec4</span>(body.angularVelocity.xyz * <span class="hljs-number">0.5</span>, <span class="hljs-number">0.0</span>);
+    <span class="hljs-type">vec4</span> rotationDelta = quatMul(angularVelocityQuat, body.rotation);
+    body.rotation = quatNormalize(body.rotation + rotationDelta * pushConstants.deltaTime);
+
+    <span class="hljs-comment">// Write updated data back to buffer</span>
+    physicsBuffer.bodies[gID] = body;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// physics_broad_phase.comp</span>
+<span class="hljs-meta">#version 450</span>
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">64</span>, <span class="hljs-keyword">local_size_y</span> = <span class="hljs-number">1</span>, <span class="hljs-keyword">local_size_z</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span>;
+
+<span class="hljs-comment">// Push constants</span>
+<span class="hljs-keyword">layout</span>(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">float</span> deltaTime;
+    <span class="hljs-type">vec3</span> gravity;
+    <span class="hljs-type">uint</span> numBodies;
+} pushConstants;
+
+<span class="hljs-comment">// Physics data</span>
+struct PhysicsData {
+    <span class="hljs-type">vec4</span> position;        <span class="hljs-comment">// xyz = position, w = inverse mass</span>
+    <span class="hljs-type">vec4</span> rotation;        <span class="hljs-comment">// quaternion</span>
+    <span class="hljs-type">vec4</span> linearVelocity;  <span class="hljs-comment">// xyz = velocity, w = restitution</span>
+    <span class="hljs-type">vec4</span> angularVelocity; <span class="hljs-comment">// xyz = angular velocity, w = friction</span>
+    <span class="hljs-type">vec4</span> force;           <span class="hljs-comment">// xyz = force, w = is kinematic (0 or 1)</span>
+    <span class="hljs-type">vec4</span> torque;          <span class="hljs-comment">// xyz = torque, w = use gravity (0 or 1)</span>
+    <span class="hljs-type">vec4</span> colliderData;    <span class="hljs-comment">// type-specific data (e.g., radius for spheres)</span>
+    <span class="hljs-type">vec4</span> colliderData2;   <span class="hljs-comment">// additional collider data (e.g., box half extents)</span>
+};
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">buffer</span> PhysicsBuffer {
+    PhysicsData bodies[];
+} physicsBuffer;
+
+<span class="hljs-comment">// Pair buffer for potential collisions</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">2</span>) <span class="hljs-keyword">buffer</span> PairBuffer {
+    <span class="hljs-type">uvec2</span> pairs[];
+} pairBuffer;
+
+<span class="hljs-comment">// Counter buffer</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">std430</span>, <span class="hljs-keyword">binding</span> = <span class="hljs-number">3</span>) <span class="hljs-keyword">buffer</span> CounterBuffer {
+    <span class="hljs-type">uint</span> pairCount;
+    <span class="hljs-type">uint</span> collisionCount;
+} counterBuffer;
+
+<span class="hljs-comment">// Compute AABB for a body</span>
+<span class="hljs-type">void</span> computeAABB(PhysicsData body, <span class="hljs-keyword">out</span> <span class="hljs-type">vec3</span> <span class="hljs-built_in">min</span>, <span class="hljs-keyword">out</span> <span class="hljs-type">vec3</span> <span class="hljs-built_in">max</span>) {
+    <span class="hljs-comment">// Default to a small AABB</span>
+    <span class="hljs-built_in">min</span> = body.position.xyz - <span class="hljs-type">vec3</span>(<span class="hljs-number">0.1</span>);
+    <span class="hljs-built_in">max</span> = body.position.xyz + <span class="hljs-type">vec3</span>(<span class="hljs-number">0.1</span>);
+
+    <span class="hljs-comment">// Check collider type</span>
+    <span class="hljs-type">int</span> colliderType = <span class="hljs-type">int</span>(body.colliderData.w);
+
+    <span class="hljs-keyword">if</span> (colliderType == <span class="hljs-number">0</span>) { <span class="hljs-comment">// Sphere</span>
+        <span class="hljs-type">float</span> radius = body.colliderData.x;
+        <span class="hljs-type">vec3</span> center = body.position.xyz + body.colliderData2.xyz;
+        <span class="hljs-built_in">min</span> = center - <span class="hljs-type">vec3</span>(radius);
+        <span class="hljs-built_in">max</span> = center + <span class="hljs-type">vec3</span>(radius);
+    }
+    <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (colliderType == <span class="hljs-number">1</span>) { <span class="hljs-comment">// Box</span>
+        <span class="hljs-type">vec3</span> halfExtents = body.colliderData.xyz;
+        <span class="hljs-type">vec3</span> center = body.position.xyz + body.colliderData2.xyz;
+        <span class="hljs-comment">// This is simplified - should account for rotation</span>
+        <span class="hljs-built_in">min</span> = center - halfExtents;
+        <span class="hljs-built_in">max</span> = center + halfExtents;
+    }
+}
+
+<span class="hljs-type">bool</span> aabbOverlap(<span class="hljs-type">vec3</span> minA, <span class="hljs-type">vec3</span> maxA, <span class="hljs-type">vec3</span> minB, <span class="hljs-type">vec3</span> maxB) {
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">all</span>(<span class="hljs-built_in">lessThan</span>(minA, maxB)) &amp;&amp; <span class="hljs-built_in">all</span>(<span class="hljs-built_in">lessThan</span>(minB, maxA));
+}
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> gID = <span class="hljs-built_in">gl_GlobalInvocationID</span>.x;
+
+    <span class="hljs-comment">// Calculate which pair of bodies this thread should check</span>
+    <span class="hljs-type">uint</span> numBodies = pushConstants.numBodies;
+    <span class="hljs-type">uint</span> numPairs = (numBodies * (numBodies - <span class="hljs-number">1</span>)) / <span class="hljs-number">2</span>;
+
+    <span class="hljs-keyword">if</span> (gID &gt;= numPairs) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Convert linear index to pair indices (i, j) where i &lt; j</span>
+    <span class="hljs-type">uint</span> i = <span class="hljs-number">0</span>;
+    <span class="hljs-type">uint</span> j = <span class="hljs-number">0</span>;
+
+    <span class="hljs-comment">// This is a mathematical formula to convert a linear index to a pair of indices</span>
+    <span class="hljs-type">uint</span> row = <span class="hljs-type">uint</span>(<span class="hljs-built_in">floor</span>(<span class="hljs-built_in">sqrt</span>(<span class="hljs-type">float</span>(<span class="hljs-number">2</span> * gID + <span class="hljs-number">0.25</span>)) - <span class="hljs-number">0.5</span>));
+    i = row;
+    j = gID - (row * (row + <span class="hljs-number">1</span>)) / <span class="hljs-number">2</span>;
+
+    <span class="hljs-comment">// Ensure j &gt; i</span>
+    j += i + <span class="hljs-number">1</span>;
+
+    <span class="hljs-comment">// Get physics data for both bodies</span>
+    PhysicsData bodyA = physicsBuffer.bodies[i];
+    PhysicsData bodyB = physicsBuffer.bodies[j];
+
+    <span class="hljs-comment">// Skip if both bodies are kinematic</span>
+    <span class="hljs-keyword">if</span> (bodyA.force.w &gt; <span class="hljs-number">0.5</span> &amp;&amp; bodyB.force.w &gt; <span class="hljs-number">0.5</span>) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Skip if either body doesn't have a collider</span>
+    <span class="hljs-keyword">if</span> (bodyA.colliderData.w &lt; <span class="hljs-number">0</span> || bodyB.colliderData.w &lt; <span class="hljs-number">0</span>) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Compute AABBs</span>
+    <span class="hljs-type">vec3</span> minA, maxA, minB, maxB;
+    computeAABB(bodyA, minA, maxA);
+    computeAABB(bodyB, minB, maxB);
+
+    <span class="hljs-comment">// Check for AABB overlap</span>
+    <span class="hljs-keyword">if</span> (aabbOverlap(minA, maxA, minB, maxB)) {
+        <span class="hljs-comment">// Add to potential collision pairs</span>
+        <span class="hljs-type">uint</span> pairIndex = <span class="hljs-built_in">atomicAdd</span>(counterBuffer.pairCount, <span class="hljs-number">1</span>);
+        pairBuffer.pairs[pairIndex] = <span class="hljs-type">uvec2</span>(i, j);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The narrow-phase and resolve shaders would follow a similar pattern, implementing the detailed collision detection and resolution algorithms.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h3>
+<div class="paragraph">
+<p>When implementing GPU-accelerated physics with Vulkan, consider these performance optimizations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Batch Processing</strong>: Process multiple physics steps in a single dispatch to amortize the overhead of command submission.</p>
+</li>
+<li>
+<p><strong>Memory Transfers</strong>: Minimize transfers between CPU and GPU memory by keeping physics data on the GPU when possible.</p>
+</li>
+<li>
+<p><strong>Spatial Partitioning</strong>: Implement grid or tree-based spatial partitioning to reduce the number of potential collision pairs.</p>
+</li>
+<li>
+<p><strong>Workgroup Size</strong>: Tune the workgroup size based on your target hardware for optimal performance.</p>
+</li>
+<li>
+<p><strong>Memory Layout</strong>: Organize physics data for optimal cache coherency on the GPU.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_integration_with_the_engine"><a class="anchor" href="#_integration_with_the_engine"></a>Integration with the Engine</h3>
+<div class="paragraph">
+<p>To integrate the GPU-accelerated physics into our engine, we need to modify the <code>PhysicsSystem::Initialize</code> method:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::Initialize</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Initialize basic physics system</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// Initialize Vulkan resources for GPU-accelerated physics</span>
+    <span class="hljs-keyword">if</span> (m_Engine.IsVulkanInitialized()) {
+        InitializeVulkanResources();
+        m_GPUAccelerationEnabled = <span class="hljs-literal">true</span>;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">PhysicsSystem::Shutdown</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Cleanup Vulkan resources</span>
+    <span class="hljs-keyword">if</span> (m_Engine.IsVulkanInitialized()) {
+        CleanupVulkanResources();
+    }
+
+    <span class="hljs-comment">// Shutdown basic physics system</span>
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advantages_of_vulkan_based_physics"><a class="anchor" href="#_advantages_of_vulkan_based_physics"></a>Advantages of Vulkan-Based Physics</h3>
+<div class="paragraph">
+<p>By implementing physics simulation with Vulkan compute shaders, we gain several advantages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Scalability</strong>: The GPU can simulate thousands or even millions of objects in parallel.</p>
+</li>
+<li>
+<p><strong>Performance</strong>: GPU-accelerated physics can be orders of magnitude faster than CPU-based solutions for large-scale simulations.</p>
+</li>
+<li>
+<p><strong>CPU Offloading</strong>: Physics processing no longer competes with game logic for CPU resources.</p>
+</li>
+<li>
+<p><strong>Advanced Simulations</strong>: The GPU’s computational power enables more complex physics simulations like fluid dynamics or cloth.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_limitations_and_considerations"><a class="anchor" href="#_limitations_and_considerations"></a>Limitations and Considerations</h3>
+<div class="paragraph">
+<p>While Vulkan-based physics offers many advantages, there are some limitations to consider:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Complexity</strong>: Implementing and debugging GPU-based physics is more complex than CPU-based solutions.</p>
+</li>
+<li>
+<p><strong>Precision</strong>: GPUs typically use single-precision floating-point, which may lead to numerical stability issues in some simulations.</p>
+</li>
+<li>
+<p><strong>Platform Support</strong>: Not all platforms support Vulkan, so you may need fallback CPU implementations.</p>
+</li>
+<li>
+<p><strong>Synchronization</strong>: Keeping CPU and GPU physics data in sync can be challenging and may introduce latency.</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_real_world_applications"><a class="anchor" href="#_real_world_applications"></a>Real-World Applications</h3>
+<div class="paragraph">
+<p>Several modern game engines and physics middleware solutions leverage GPU acceleration for physics simulations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>NVIDIA PhysX</strong>: Supports GPU acceleration for certain physics calculations.</p>
+</li>
+<li>
+<p><strong>Bullet Physics</strong>: Has experimental GPU acceleration using compute shaders.</p>
+</li>
+<li>
+<p><strong>Flex</strong>: NVIDIA’s particle-based physics solver designed specifically for GPU acceleration.</p>
+</li>
+<li>
+<p><strong>Custom Solutions</strong>: AAA game studios often implement custom GPU-accelerated physics for their titles.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By implementing Vulkan-based physics in our engine, we’re following industry best practices for high-performance physics in modern games.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h3>
+<div class="paragraph">
+<p>In this chapter, we’ve explored how Vulkan compute shaders can be used to accelerate both audio and physics processing in a game engine. By leveraging the GPU’s massive parallel processing capabilities, we can create more immersive and dynamic game worlds with realistic audio and physics simulations.</p>
+</div>
+<div class="paragraph">
+<p>The techniques we’ve covered demonstrate the versatility of Vulkan beyond traditional graphics rendering. As you continue to develop your engine, consider other areas where GPU acceleration might provide benefits, such as AI pathfinding, procedural generation, or particle systems.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_physics_basics.html" class="xref page">Previous: Physics Basics</a> | <a href="06_conclusion.html" class="xref page">Next: Conclusion</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

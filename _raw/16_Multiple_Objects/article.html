@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rendering Multiple Objects :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Rendering Multiple Objects</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_overview">Overview</a></li><li data-level="1"><a href="#_implementation">Implementation</a><ul><li data-level="2"><a href="#_define_a_gameobject_structure">Define a GameObject Structure</a></li><li data-level="2"><a href="#_create_an_array_of_gameobjects">Create an Array of GameObjects</a></li><li data-level="2"><a href="#_initialize_the_gameobjects">Initialize the GameObjects</a></li><li data-level="2"><a href="#_create_uniform_buffers_for_each_object">Create Uniform Buffers for Each Object</a></li><li data-level="2"><a href="#_update_the_descriptor_pool_size">Update the Descriptor Pool Size</a></li><li data-level="2"><a href="#_create_descriptor_sets_for_each_object">Create Descriptor Sets for Each Object</a></li><li data-level="2"><a href="#_update_uniform_buffers_for_all_objects">Update Uniform Buffers for All Objects</a></li><li data-level="2"><a href="#_modify_the_command_buffer_recording">Modify the Command Buffer Recording</a></li><li data-level="2"><a href="#_update_cleanup">Update Cleanup</a></li></ul></li><li data-level="1"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ll extend our Vulkan application to render multiple objects in the scene. So far, we’ve been rendering a single model, but real-world applications typically need to display many objects. This tutorial will show you how to efficiently manage and render multiple objects while reusing as many resources as possible.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_overview"><a class="anchor" href="#_overview"></a>Overview</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When rendering multiple objects, we need to consider which resources should be:
+1. <strong>Shared across all objects</strong> - to minimize memory usage and state changes
+2. <strong>Duplicated for each object</strong> - to allow for independent positioning and appearance</p>
+</div>
+<div class="paragraph">
+<p>Here’s a quick reference for what typically falls into each category:</p>
+</div>
+<div class="paragraph">
+<p><strong>Shared resources:</strong></p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Vertex and index buffers (when objects use the same mesh)</p>
+</li>
+<li>
+<p>Textures and samplers (when objects use the same textures)</p>
+</li>
+<li>
+<p>Pipeline objects and pipeline layouts</p>
+</li>
+<li>
+<p>Render passes</p>
+</li>
+<li>
+<p>Command pools</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Per-object resources:</strong></p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Transformation matrices (position, rotation, scale)</p>
+</li>
+<li>
+<p>Uniform buffers containing those matrices</p>
+</li>
+<li>
+<p>Descriptor sets that reference those uniform buffers</p>
+</li>
+<li>
+<p>Push constants (for small, frequently changing data)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation"><a class="anchor" href="#_implementation"></a>Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s walk through the key changes needed to render multiple objects:</p>
+</div>
+<div class="sect2">
+<h3 id="_define_a_gameobject_structure"><a class="anchor" href="#_define_a_gameobject_structure"></a>Define a GameObject Structure</h3>
+<div class="paragraph">
+<p>First, we’ll create a structure to hold per-object data:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Define a structure to hold per-object data</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">GameObject</span> {</span>
+    <span class="hljs-comment">// Transform properties</span>
+    glm::vec3 position = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    glm::vec3 rotation = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    glm::vec3 scale = {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>};
+
+    <span class="hljs-comment">// Uniform buffer for this object (one per frame in flight)</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Buffer&gt; uniformBuffers;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DeviceMemory&gt; uniformBuffersMemory;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">void</span>*&gt; uniformBuffersMapped;
+
+    <span class="hljs-comment">// Descriptor sets for this object (one per frame in flight)</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DescriptorSet&gt; descriptorSets;
+
+    <span class="hljs-comment">// Calculate model matrix based on position, rotation, and scale</span>
+    <span class="hljs-function">glm::mat4 <span class="hljs-title">getModelMatrix</span><span class="hljs-params">()</span> <span class="hljs-keyword">const</span> </span>{
+        glm::mat4 model = glm::mat4(<span class="hljs-number">1.0f</span>);
+        model = glm::translate(model, position);
+        model = glm::rotate(model, rotation.x, glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>));
+        model = glm::rotate(model, rotation.y, glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>));
+        model = glm::rotate(model, rotation.z, glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+        model = glm::scale(model, scale);
+        <span class="hljs-keyword">return</span> model;
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This structure encapsulates:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The object’s transform (position, rotation, scale)</p>
+</li>
+<li>
+<p>Per-object uniform buffers (one for each frame in flight)</p>
+</li>
+<li>
+<p>Per-object descriptor sets (one for each frame in flight)</p>
+</li>
+<li>
+<p>A helper method to calculate the model matrix</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_create_an_array_of_gameobjects"><a class="anchor" href="#_create_an_array_of_gameobjects"></a>Create an Array of GameObjects</h3>
+<div class="paragraph">
+<p>In our application class, we’ll replace the single set of uniform buffers and descriptor sets with an array of GameObjects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-comment">// Define the number of objects to render</span>
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">int</span> MAX_OBJECTS = <span class="hljs-number">3</span>;
+
+<span class="hljs-comment">// In the VulkanApplication class:</span>
+<span class="hljs-comment">// Array of game objects to render</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;GameObject, MAX_OBJECTS&gt; gameObjects;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_initialize_the_gameobjects"><a class="anchor" href="#_initialize_the_gameobjects"></a>Initialize the GameObjects</h3>
+<div class="paragraph">
+<p>We’ll add a new method to set up our game objects with different positions, rotations, and scales:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Initialize the game objects with different positions, rotations, and scales</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupGameObjects</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Object 1 - Center</span>
+    gameObjects[<span class="hljs-number">0</span>].position = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    gameObjects[<span class="hljs-number">0</span>].rotation = {<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>};
+    gameObjects[<span class="hljs-number">0</span>].scale = {<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>};
+
+    <span class="hljs-comment">// Object 2 - Left</span>
+    gameObjects[<span class="hljs-number">1</span>].position = {<span class="hljs-number">-2.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>};
+    gameObjects[<span class="hljs-number">1</span>].rotation = {<span class="hljs-number">0.0f</span>, glm::radians(<span class="hljs-number">45.0f</span>), <span class="hljs-number">0.0f</span>};
+    gameObjects[<span class="hljs-number">1</span>].scale = {<span class="hljs-number">0.75f</span>, <span class="hljs-number">0.75f</span>, <span class="hljs-number">0.75f</span>};
+
+    <span class="hljs-comment">// Object 3 - Right</span>
+    gameObjects[<span class="hljs-number">2</span>].position = {<span class="hljs-number">2.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>};
+    gameObjects[<span class="hljs-number">2</span>].rotation = {<span class="hljs-number">0.0f</span>, glm::radians(<span class="hljs-number">-45.0f</span>), <span class="hljs-number">0.0f</span>};
+    gameObjects[<span class="hljs-number">2</span>].scale = {<span class="hljs-number">0.75f</span>, <span class="hljs-number">0.75f</span>, <span class="hljs-number">0.75f</span>};
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This method is called from <code>initVulkan()</code> after loading the model but before creating uniform buffers.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_create_uniform_buffers_for_each_object"><a class="anchor" href="#_create_uniform_buffers_for_each_object"></a>Create Uniform Buffers for Each Object</h3>
+<div class="paragraph">
+<p>Instead of creating a single set of uniform buffers, we’ll create them for each object:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Create uniform buffers for each object</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createUniformBuffers</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// For each game object</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; gameObject : gameObjects) {
+        gameObject.uniformBuffers.clear();
+        gameObject.uniformBuffersMemory.clear();
+        gameObject.uniformBuffersMapped.clear();
+
+        <span class="hljs-comment">// Create uniform buffers for each frame in flight</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++) {
+            vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(UniformBufferObject);
+            vk::<span class="hljs-function">raii::Buffer <span class="hljs-title">buffer</span><span class="hljs-params">({})</span></span>;
+            vk::<span class="hljs-function">raii::DeviceMemory <span class="hljs-title">bufferMem</span><span class="hljs-params">({})</span></span>;
+            createBuffer(bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
+                         vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
+                         buffer, bufferMem);
+            gameObject.uniformBuffers.emplace_back(<span class="hljs-built_in">std</span>::move(buffer));
+            gameObject.uniformBuffersMemory.emplace_back(<span class="hljs-built_in">std</span>::move(bufferMem));
+            gameObject.uniformBuffersMapped.emplace_back(gameObject.uniformBuffersMemory[i].mapMemory(<span class="hljs-number">0</span>, bufferSize));
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_update_the_descriptor_pool_size"><a class="anchor" href="#_update_the_descriptor_pool_size"></a>Update the Descriptor Pool Size</h3>
+<div class="paragraph">
+<p>We need to increase the descriptor pool size to accommodate all objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorPool</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// We need MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT descriptor sets</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span> poolSize {
+        vk::DescriptorPoolSize(vk::DescriptorType::eUniformBuffer, MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT),
+        vk::DescriptorPoolSize(vk::DescriptorType::eCombinedImageSampler, MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT)
+    };
+    vk::DescriptorPoolCreateInfo poolInfo{
+        .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
+        .maxSets = MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT,
+        .poolSizeCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(poolSize.size()),
+        .pPoolSizes = poolSize.data()
+    };
+    descriptorPool = vk::raii::DescriptorPool(device, poolInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_create_descriptor_sets_for_each_object"><a class="anchor" href="#_create_descriptor_sets_for_each_object"></a>Create Descriptor Sets for Each Object</h3>
+<div class="paragraph">
+<p>Similarly, we’ll create descriptor sets for each object:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSets</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// For each game object</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; gameObject : gameObjects) {
+        <span class="hljs-comment">// Create descriptor sets for each frame in flight</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::DescriptorSetLayout&gt; <span class="hljs-title">layouts</span><span class="hljs-params">(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout)</span></span>;
+        vk::DescriptorSetAllocateInfo allocInfo{
+            .descriptorPool = *descriptorPool,
+            .descriptorSetCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(layouts.size()),
+            .pSetLayouts = layouts.data()
+        };
+
+        gameObject.descriptorSets.clear();
+        gameObject.descriptorSets = device.allocateDescriptorSets(allocInfo);
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; MAX_FRAMES_IN_FLIGHT; i++) {
+            vk::DescriptorBufferInfo bufferInfo{
+                .buffer = *gameObject.uniformBuffers[i],
+                .offset = <span class="hljs-number">0</span>,
+                .range = <span class="hljs-keyword">sizeof</span>(UniformBufferObject)
+            };
+            vk::DescriptorImageInfo imageInfo{
+                .sampler = *textureSampler,
+                .imageView = *textureImageView,
+                .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal
+            };
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span> descriptorWrites{
+                vk::WriteDescriptorSet{
+                    .dstSet = *gameObject.descriptorSets[i],
+                    .dstBinding = <span class="hljs-number">0</span>,
+                    .dstArrayElement = <span class="hljs-number">0</span>,
+                    .descriptorCount = <span class="hljs-number">1</span>,
+                    .descriptorType = vk::DescriptorType::eUniformBuffer,
+                    .pBufferInfo = &amp;bufferInfo
+                },
+                vk::WriteDescriptorSet{
+                    .dstSet = *gameObject.descriptorSets[i],
+                    .dstBinding = <span class="hljs-number">1</span>,
+                    .dstArrayElement = <span class="hljs-number">0</span>,
+                    .descriptorCount = <span class="hljs-number">1</span>,
+                    .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                    .pImageInfo = &amp;imageInfo
+                }
+            };
+            device.updateDescriptorSets(descriptorWrites, {});
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_update_uniform_buffers_for_all_objects"><a class="anchor" href="#_update_uniform_buffers_for_all_objects"></a>Update Uniform Buffers for All Objects</h3>
+<div class="paragraph">
+<p>We’ll modify the uniform buffer update to handle all objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateUniformBuffers</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">auto</span> startTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+    <span class="hljs-keyword">auto</span> currentTime = <span class="hljs-built_in">std</span>::chrono::high_resolution_clock::now();
+    <span class="hljs-keyword">float</span> time = <span class="hljs-built_in">std</span>::chrono::duration&lt;<span class="hljs-keyword">float</span>&gt;(currentTime - startTime).count();
+
+    <span class="hljs-comment">// Camera and projection matrices (shared by all objects)</span>
+    glm::mat4 view = glm::lookAt(glm::vec3(<span class="hljs-number">2.0f</span>, <span class="hljs-number">2.0f</span>, <span class="hljs-number">6.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>));
+    glm::mat4 proj = glm::perspective(glm::radians(<span class="hljs-number">45.0f</span>),
+                                     <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width) / <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height),
+                                     <span class="hljs-number">0.1f</span>, <span class="hljs-number">20.0f</span>);
+
+    <span class="hljs-comment">// Update uniform buffers for each object</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; gameObject : gameObjects) {
+        <span class="hljs-comment">// Apply continuous rotation to the object</span>
+        gameObject.rotation.y += <span class="hljs-number">0.001f</span>; <span class="hljs-comment">// Slow rotation around Y axis</span>
+
+        <span class="hljs-comment">// Get the model matrix for this object</span>
+        glm::mat4 initialRotation = glm::rotate(glm::mat4(<span class="hljs-number">1.0f</span>), glm::radians(<span class="hljs-number">-90.0f</span>), glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>));
+        glm::mat4 model = gameObject.getModelMatrix() * initialRotation;
+
+        <span class="hljs-comment">// Create and update the UBO</span>
+        UniformBufferObject ubo{
+            .model = model,
+            .view = view,
+            .proj = proj
+        };
+
+        <span class="hljs-comment">// Copy the UBO data to the mapped memory</span>
+        <span class="hljs-built_in">memcpy</span>(gameObject.uniformBuffersMapped[frameIndex], &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note that we’re sharing the view and projection matrices across all objects, but each object has its own model matrix.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_modify_the_command_buffer_recording"><a class="anchor" href="#_modify_the_command_buffer_recording"></a>Modify the Command Buffer Recording</h3>
+<div class="paragraph">
+<p>Finally, we’ll update the command buffer recording to draw each object:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">recordCommandBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> imageIndex)</span> </span>{
+    <span class="hljs-comment">// ... (beginning of the method remains the same)</span>
+
+    <span class="hljs-comment">// Bind vertex and index buffers (shared by all objects)</span>
+    commandBuffers[frameIndex].bindVertexBuffers(<span class="hljs-number">0</span>, *vertexBuffer, {<span class="hljs-number">0</span>});
+    commandBuffers[frameIndex].bindIndexBuffer(*indexBuffer, <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+    <span class="hljs-comment">// Draw each object with its own descriptor set</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; gameObject : gameObjects) {
+        <span class="hljs-comment">// Bind the descriptor set for this object</span>
+        commandBuffers[frameIndex].bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            *pipelineLayout,
+            <span class="hljs-number">0</span>,
+            *gameObject.descriptorSets[frameIndex],
+            <span class="hljs-literal">nullptr</span>
+        );
+
+        <span class="hljs-comment">// Draw the object</span>
+        commandBuffers[frameIndex].drawIndexed(indices.size(), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+    }
+
+    <span class="hljs-comment">// ... (end of the method remains the same)</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_update_cleanup"><a class="anchor" href="#_update_cleanup"></a>Update Cleanup</h3>
+<div class="paragraph">
+<p>Since each <code>GameObject</code> now owns its own uniform buffers, <code>cleanup</code> needs to unmap and
+release them individually instead of relying on the single set of uniform buffer members
+from earlier chapters:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">cleanup</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; gameObject : gameObjects) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; gameObject.uniformBuffersMemory.size(); i++) {
+            <span class="hljs-keyword">if</span> (gameObject.uniformBuffersMapped[i] != <span class="hljs-literal">nullptr</span>) {
+                gameObject.uniformBuffersMemory[i].unmapMemory();
+            }
+        }
+
+        gameObject.uniformBuffers.clear();
+        gameObject.uniformBuffersMemory.clear();
+        gameObject.uniformBuffersMapped.clear();
+        gameObject.descriptorSets.clear();
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p><code>mainLoop</code> already calls <code>device.waitIdle()</code> after the render loop exits and before
+<code>cleanup</code> runs, so it’s safe to unmap and release these resources here - the GPU is
+guaranteed to be done using them.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When rendering multiple objects, keep these performance considerations in mind:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Minimize state changes</strong>: Group objects by material/texture to reduce binding changes.</p>
+</li>
+<li>
+<p><strong>Use instancing</strong> for many identical objects (not covered in this tutorial).</p>
+</li>
+<li>
+<p><strong>Consider push constants</strong> for small, frequently changing data instead of uniform buffers.</p>
+</li>
+<li>
+<p><strong>Batch draw calls</strong> where possible to reduce CPU overhead.</p>
+</li>
+<li>
+<p><strong>Use indirect drawing</strong> for large numbers of objects (not covered here).</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You’ve now learned how to render multiple objects in Vulkan by:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Creating a structure to hold per-object data</p>
+</li>
+<li>
+<p>Duplicating the necessary resources with (uniform buffers, descriptor sets) for each object</p>
+</li>
+<li>
+<p>Sharing resources that can be reused (vertex/index buffers, pipeline, textures)</p>
+</li>
+<li>
+<p>Updating the rendering loop to draw each object with its own transformation</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>This approach gives you the flexibility to position, rotate, and scale objects independently while maintaining good performance by sharing resources where appropriate.</p>
+</div>
+<div class="paragraph">
+<p>In a real-world application, you might extend this system with:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Object hierarchies (parent-child relationships)</p>
+</li>
+<li>
+<p>Different meshes and materials for different objects</p>
+</li>
+<li>
+<p>Frustum culling to avoid rendering objects outside the camera view</p>
+</li>
+<li>
+<p>Level-of-detail systems for objects at different distances</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The foundation you’ve built here will serve as a solid starting point for these more advanced techniques.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/36_multiple_objects.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

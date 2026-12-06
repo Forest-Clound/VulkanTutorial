@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kernel Portability: OpenCL C for Vulkan :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Kernel Portability: OpenCL C for Vulkan</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_adapting_opencl_c_for_vulkan">Adapting OpenCL C for Vulkan</a></li><li data-level="1"><a href="#_avoiding_physical_pointers">Avoiding Physical Pointers</a></li><li data-level="1"><a href="#_understanding_synchronization">Understanding Synchronization</a></li><li data-level="1"><a href="#_built_in_variables">Built-in Variables</a></li><li data-level="1"><a href="#_porting_millions_of_lines_of_code">Porting Millions of Lines of Code</a></li></ul></div></aside><div class="sect1">
+<h2 id="_adapting_opencl_c_for_vulkan"><a class="anchor" href="#_adapting_opencl_c_for_vulkan"></a>Adapting OpenCL C for Vulkan</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While <code>clspv</code> can translate most OpenCL C kernels, not every feature is supported out-of-the-box. To ensure your kernels run correctly on Vulkan, you may need to adopt a "Vulkan-flavored" style of OpenCL C.</p>
+</div>
+<div class="paragraph">
+<p>This isn’t about rewriting your logic, but rather about being mindful of the differences between the OpenCL and Vulkan memory and execution models.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_avoiding_physical_pointers"><a class="anchor" href="#_avoiding_physical_pointers"></a>Avoiding Physical Pointers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>OpenCL C allows you to treat memory like a single, flat address space. Vulkan, however, separates memory into different types (Storage Buffers, Uniform Buffers, LDS, etc.).</p>
+</div>
+<div class="paragraph">
+<p>When writing kernels for the <code>clspv</code> pipeline:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Favor Buffers</strong>: Use <code>__global</code> pointers for large data arrays and map them to Vulkan Storage Buffers.</p>
+</li>
+<li>
+<p><strong>Be Explicit</strong>: Clearly mark your pointer types (e.g., <code><em>global</em></code><em>, <code></code></em><code>local</code>, <code>__constant</code>) so <code>clspv</code> can map them to the correct Vulkan memory regions.</p>
+</li>
+<li>
+<p><strong>Avoid Pointer Arithmetic</strong>: While <code>VK_KHR_variable_pointers</code> makes arithmetic possible, it can be slow on older hardware. Use array-style indexing (<code>p[i]</code>) instead of pointer increments (<code>*(p + i)</code>) whenever possible.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_synchronization"><a class="anchor" href="#_understanding_synchronization"></a>Understanding Synchronization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>OpenCL’s <code>barrier()</code> is very similar to Vulkan’s <code>control_barrier</code>. However, Vulkan is much more explicit about <strong>Memory Consistency</strong> (as we discussed in Chapter 3).</p>
+</div>
+<div class="paragraph">
+<p>When porting a kernel:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Check Your Scopes</strong>: OpenCL’s <code>CLK_LOCAL_MEM_FENCE</code> and <code>CLK_GLOBAL_MEM_FENCE</code> correspond to Vulkan’s <code>Workgroup</code> and <code>Device</code> memory scopes.</p>
+</li>
+<li>
+<p><strong>Domain Operations</strong>: Ensure that any data shared between workgroups is handled via atomic operations or explicit memory barriers that include the correct memory visibility flags.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_built_in_variables"><a class="anchor" href="#_built_in_variables"></a>Built-in Variables</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In OpenCL C, you use functions like <code>get_global_id()</code> and <code>get_local_id()</code>. <code>clspv</code> automatically maps these to the equivalent Vulkan built-ins:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>get_global_id(0)</code> maps to <code>gl_GlobalInvocationID.x</code> (or <code>SV_DispatchThreadID.x</code> in Slang)</p>
+</li>
+<li>
+<p><code>get_local_id(0)</code> maps to <code>gl_LocalInvocationID.x</code> (or <code>SV_GroupThreadID.x</code> in Slang)</p>
+</li>
+<li>
+<p><code>get_group_id(0)</code> maps to <code>gl_WorkGroupID.x</code> (or <code>SV_GroupID.x</code> in Slang)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Because of this direct mapping, your kernel’s indexing logic should remain identical.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_porting_millions_of_lines_of_code"><a class="anchor" href="#_porting_millions_of_lines_of_code"></a>Porting Millions of Lines of Code</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The real power of this pipeline is its ability to handle legacy code. Many production-grade libraries (like OpenCV or custom physics engines) contain thousands of OpenCL kernels. By following these simple portability guidelines, you can bring these libraries to Vulkan with minimal effort.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore <strong>clvk</strong>, which takes this a step further by providing a full OpenCL 3.0 API implementation on top of Vulkan.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_clspv_pipeline.html" class="xref page">Previous: The clspv Pipeline</a> | <a href="05_clvk_and_layering.html" class="xref page">Next: clvk and Layering</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

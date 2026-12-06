@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phase 3: Refactoring :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Phase 3: Refactoring</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction_engines_keep_changing">Introduction: engines keep changing</a></li><li data-level="1"><a href="#_handing_off_the_work">Handing off the work</a></li><li data-level="1"><a href="#_why_an_agent_works_for_this_kind_of_change">Why an agent works for this kind of change</a></li><li data-level="1"><a href="#_example_migrating_bloom_to_dynamic_rendering">Example: migrating Bloom to Dynamic Rendering</a><ul><li data-level="2"><a href="#_step_1_set_boundaries_first">Step 1: Set boundaries first</a></li><li data-level="2"><a href="#_step_2_let_it_iterate">Step 2: Let it iterate</a></li><li data-level="2"><a href="#_step_3_review_before_merging">Step 3: Review before merging</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction_engines_keep_changing"><a class="anchor" href="#_introduction_engines_keep_changing"></a>Introduction: engines keep changing</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan best practices shift over time. What was standard in Vulkan 1.0 — a <code>VkRenderPass</code> and <code>VkFramebuffer</code> for every small subpass — is now considered legacy next to Vulkan 1.3’s Dynamic Rendering.</p>
+</div>
+<div class="paragraph">
+<p>This phase is less about writing new code with the model and more about supervising an agent that does a broader refactor on its own. Unlike an IDE assistant working on one function at a time, an agent (such as Goose) can work across the whole engine, which matters for changes that need to land consistently from initialization through to the final draw call.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handing_off_the_work"><a class="anchor" href="#_handing_off_the_work"></a>Handing off the work</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Phase 3, you’re not co-writing code — you’re giving the agent a goal and reviewing what it produces.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>The problem:</strong> migrating your engine from GLSL to Slang. This touches every shader, your descriptor binding logic, and your shader compilation scripts — a tedious, error-prone week of work if done by hand.</p>
+</li>
+<li>
+<p><strong>The agentic approach:</strong> give an agent access to your terminal and project, and describe the goal: "Migrate our <code>post_process/</code> folder to Slang. Update the <code>CMakeLists.txt</code> to use the Slang compiler, refactor the C++ to use the new reflection data, and fix any compilation errors."</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>A capable agent doesn’t just propose a diff — it edits the files, runs the build, reads the resulting errors, and keeps iterating until it compiles. That doesn’t mean the result is correct; it means the build passes, which is a lower bar than "correct." Review is still your job.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_an_agent_works_for_this_kind_of_change"><a class="anchor" href="#_why_an_agent_works_for_this_kind_of_change"></a>Why an agent works for this kind of change</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Refactoring Vulkan code tends to have cascading dependencies. Removing a <code>VkRenderPass</code> also means updating:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>The <code>VkGraphicsPipelineCreateInfo</code> to use <code>VkPipelineRenderingCreateInfo</code>.</p>
+</li>
+<li>
+<p>The <code>vkCmdBeginRenderPass</code> call to <code>vkCmdBeginRendering</code>.</p>
+</li>
+<li>
+<p>The layout transitions in every affected memory barrier.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>An agent that can run the build and read the compiler’s errors is well suited to this specific kind of task — it can follow the chain of resulting errors across files and keep fixing them until the build succeeds again.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_example_migrating_bloom_to_dynamic_rendering"><a class="anchor" href="#_example_migrating_bloom_to_dynamic_rendering"></a>Example: migrating Bloom to Dynamic Rendering</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_step_1_set_boundaries_first"><a class="anchor" href="#_step_1_set_boundaries_first"></a>Step 1: Set boundaries first</h3>
+<div class="paragraph">
+<p>Start from a clean git branch. Be explicit about scope: "Only modify the <code>BloomRenderer</code> class and its associated shaders. Do not touch the core <code>VulkanDevice</code> initialization yet."</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_let_it_iterate"><a class="anchor" href="#_step_2_let_it_iterate"></a>Step 2: Let it iterate</h3>
+<div class="paragraph">
+<p>Give the instruction: "Refactor <code>BloomRenderer.cpp</code> to use Dynamic Rendering. Replace all <code>VkRenderPass</code> members with <code>VkPipelineRenderingCreateInfo</code>. Ensure the image barriers are updated to use <code>VkImageMemoryBarrier2</code>."</p>
+</div>
+<div class="paragraph">
+<p>Watch what the agent actually does. In a typical run it will:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Read the code and work out the dependency chain.</p>
+</li>
+<li>
+<p>Modify the pipelines.</p>
+</li>
+<li>
+<p>Run the build (<code>ninja</code>, or whatever your project uses).</p>
+</li>
+<li>
+<p>Hit a "variable not found" error because it missed a <code>vulkan_core.h</code> update for synchronization2.</p>
+</li>
+<li>
+<p>Fix the include and rebuild.</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_3_review_before_merging"><a class="anchor" href="#_step_3_review_before_merging"></a>Step 3: Review before merging</h3>
+<div class="paragraph">
+<p>A passing build isn’t the same as good code. Read the diff. It’s common to find the agent used <code>IMAGE_LAYOUT_GENERAL</code> everywhere just to get things working — correct it explicitly: "Optimize the layouts in the Bloom pass to use <code>ATTACHMENT_OPTIMAL</code> for the render targets and <code>READ_ONLY_OPTIMAL</code> for the source textures."</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Phase 3 uses an agent for the kind of multi-file refactor that’s mechanical but error-prone by hand, while you stay responsible for reviewing what actually lands. That review step isn’t optional — a passing build only tells you the code compiles, not that it’s correct or idiomatic for your engine.</p>
+</div>
+<div class="paragraph">
+<p>That closes out the three-phase loop covered in this section: design with a high-reasoning model, implementation with a fast local model, and refactoring with an agent. Next, we look at AI-assisted debugging with RenderDoc.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="../06_debugging/01_introduction.html" class="xref page">Pro-Level Debugging</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

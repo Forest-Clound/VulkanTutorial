@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loading Models: Managing Multiple Objects :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Loading Models: Managing Multiple Objects</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_managing_multiple_objects_in_a_3d_scene">Managing Multiple Objects in a 3D Scene</a><ul><li data-level="2"><a href="#_introduction_to_multi_object_rendering">Introduction to Multi-Object Rendering</a></li><li data-level="2"><a href="#_approaches_to_managing_multiple_objects">Approaches to Managing Multiple Objects</a></li><li data-level="2"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="2"><a href="#_implementing_object_instances">Implementing Object Instances</a></li><li data-level="2"><a href="#_rendering_multiple_objects">Rendering Multiple Objects</a></li><li data-level="2"><a href="#_advanced_techniques_hardware_instancing">Advanced Techniques: Hardware Instancing</a></li><li data-level="2"><a href="#_vertex_shader_modifications_for_instancing">Vertex Shader Modifications for Instancing</a></li><li data-level="2"><a href="#_beyond_basic_instancing_material_variations">Beyond Basic Instancing: Material Variations</a></li><li data-level="2"><a href="#_conclusion_and_next_steps">Conclusion and Next Steps</a></li></ul></li></ul></div></aside><div class="sect1">
+<h2 id="_managing_multiple_objects_in_a_3d_scene"><a class="anchor" href="#_managing_multiple_objects_in_a_3d_scene"></a>Managing Multiple Objects in a 3D Scene</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_introduction_to_multi_object_rendering"><a class="anchor" href="#_introduction_to_multi_object_rendering"></a>Introduction to Multi-Object Rendering</h3>
+<div class="paragraph">
+<p>In previous chapters, we’ve focused on loading and rendering a single 3D model. However, real-world applications rarely display just one object. Games, simulations, and visualizations typically contain many objects that interact within a shared environment. This chapter explores how to efficiently manage and render multiple objects in a 3D scene.</p>
+</div>
+<div class="paragraph">
+<p>The ability to render multiple objects is fundamental to creating rich, interactive environments. It involves not just duplicating models, but also managing their unique properties, spatial relationships, and rendering states. As we’ll see, this introduces both challenges and opportunities for optimization.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_approaches_to_managing_multiple_objects"><a class="anchor" href="#_approaches_to_managing_multiple_objects"></a>Approaches to Managing Multiple Objects</h3>
+<div class="paragraph">
+<p>There are several strategies for handling multiple objects in a 3D engine, each with different trade-offs:</p>
+</div>
+<div class="sect3">
+<h4 id="_object_instances_vs_multiple_models"><a class="anchor" href="#_object_instances_vs_multiple_models"></a>Object Instances vs. Multiple Models</h4>
+<div class="paragraph">
+<p>When creating a scene with multiple similar objects (like trees in a forest or buildings in a city), we have two main approaches:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Multiple Model Instances</strong>: Load the model once but render it multiple times with different transformations</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Advantages: Memory efficient, single asset to manage</p>
+</li>
+<li>
+<p>Use cases: Repeated elements like trees, rocks, furniture</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Unique Models</strong>: Load separate models for each unique object</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Advantages: Greater variety, independent modifications</p>
+</li>
+<li>
+<p>Use cases: Main characters, unique structures, varied elements</p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For our engine, we’ll implement the instancing approach, which is more memory-efficient and suitable for many common scenarios.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_scene_organization_strategies"><a class="anchor" href="#_scene_organization_strategies"></a>Scene Organization Strategies</h4>
+<div class="paragraph">
+<p>Beyond simply having multiple objects, we need to organize them effectively:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Flat Collection</strong>: Store all objects in a simple list or array</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Advantages: Simplicity, easy iteration</p>
+</li>
+<li>
+<p>Disadvantages: No spatial relationships, inefficient for large scenes</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Spatial Partitioning</strong>: Organize objects by their location in 3D space</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Advantages: Efficient culling and queries, better performance for large scenes</p>
+</li>
+<li>
+<p>Examples: Octrees, BSP trees, grid systems</p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p><strong>Scene Graph</strong>: Organize objects in a hierarchical tree structure</p>
+<div class="ulist">
+<ul>
+<li>
+<p>Advantages: Parent-child relationships, hierarchical transformations</p>
+</li>
+<li>
+<p>Use cases: Articulated models, complex object relationships</p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Our implementation will use a simple collection for this example, but in a more advanced engine, you would typically combine this with spatial partitioning and scene graph techniques.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h3>
+<div class="paragraph">
+<p>Rendering multiple objects efficiently requires careful attention to performance:</p>
+</div>
+<div class="sect3">
+<h4 id="_draw_call_optimization"><a class="anchor" href="#_draw_call_optimization"></a>Draw Call Optimization</h4>
+<div class="paragraph">
+<p>Each object typically requires at least one draw call, which can become a bottleneck:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Batching</strong>: Combining similar objects into a single draw call</p>
+</li>
+<li>
+<p><strong>Instanced Rendering</strong>: Using hardware instancing to draw multiple copies of the same mesh</p>
+</li>
+<li>
+<p><strong>Level of Detail (LOD)</strong>: Using simpler models for distant objects</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_culling_techniques"><a class="anchor" href="#_culling_techniques"></a>Culling Techniques</h4>
+<div class="paragraph">
+<p>Not all objects need to be rendered every frame:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Frustum Culling</strong>: Skip rendering objects outside the camera’s view</p>
+</li>
+<li>
+<p><strong>Occlusion Culling</strong>: Skip rendering objects hidden behind other objects</p>
+</li>
+<li>
+<p><strong>Distance Culling</strong>: Skip rendering objects too far from the camera</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_memory_management"><a class="anchor" href="#_memory_management"></a>Memory Management</h4>
+<div class="paragraph">
+<p>With multiple objects, memory usage becomes more critical:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Shared Resources</strong>: Reuse meshes, textures, and materials across objects</p>
+</li>
+<li>
+<p><strong>Asset Streaming</strong>: Load and unload assets based on proximity to the camera</p>
+</li>
+<li>
+<p><strong>Instance Data</strong>: Store only transformation and material variations per instance</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_object_instances"><a class="anchor" href="#_implementing_object_instances"></a>Implementing Object Instances</h3>
+<div class="paragraph">
+<p>Now let’s implement a system for managing multiple object instances. We’ll start with a simple structure to store instance data:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Object instances - using the same structure as in our model system</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ObjectInstance</span> {</span>
+    glm::vec3 position;   <span class="hljs-comment">// Position in world space</span>
+    glm::vec3 rotation;   <span class="hljs-comment">// Rotation in Euler angles (degrees)</span>
+    glm::vec3 scale;      <span class="hljs-comment">// Scale factors for each axis</span>
+};
+
+<span class="hljs-comment">// Collection of object instances</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;ObjectInstance&gt; objectInstances;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This structure stores the position, rotation, and scale for each instance, along with a method to compute the model matrix. The model matrix transforms the object from its local space to world space, combining all three transformations.</p>
+</div>
+<div class="paragraph">
+<p>Next, we’ll set up several instances with different transformations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupObjectInstances</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Create multiple instances of the model with different positions</span>
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">int</span> MAX_OBJECTS = <span class="hljs-number">10</span>;  <span class="hljs-comment">// Define how many objects we want</span>
+    objectInstances.resize(MAX_OBJECTS);
+
+    <span class="hljs-comment">// Instance 1 - Center</span>
+    objectInstances[<span class="hljs-number">0</span>].position = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">0</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">0</span>].scale = glm::vec3(<span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Instance 2 - Left</span>
+    objectInstances[<span class="hljs-number">1</span>].position = glm::vec3(<span class="hljs-number">-2.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>);
+    objectInstances[<span class="hljs-number">1</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">45.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">1</span>].scale = glm::vec3(<span class="hljs-number">0.8f</span>);
+
+    <span class="hljs-comment">// Instance 3 - Right</span>
+    objectInstances[<span class="hljs-number">2</span>].position = glm::vec3(<span class="hljs-number">2.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>);
+    objectInstances[<span class="hljs-number">2</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-45.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">2</span>].scale = glm::vec3(<span class="hljs-number">0.8f</span>);
+
+    <span class="hljs-comment">// Instance 4 - Back Left</span>
+    objectInstances[<span class="hljs-number">3</span>].position = glm::vec3(<span class="hljs-number">-1.5f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-3.0f</span>);
+    objectInstances[<span class="hljs-number">3</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">30.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">3</span>].scale = glm::vec3(<span class="hljs-number">0.7f</span>);
+
+    <span class="hljs-comment">// Instance 5 - Back Right</span>
+    objectInstances[<span class="hljs-number">4</span>].position = glm::vec3(<span class="hljs-number">1.5f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">-3.0f</span>);
+    objectInstances[<span class="hljs-number">4</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-30.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">4</span>].scale = glm::vec3(<span class="hljs-number">0.7f</span>);
+
+    <span class="hljs-comment">// Instance 6 - Front Left</span>
+    objectInstances[<span class="hljs-number">5</span>].position = glm::vec3(<span class="hljs-number">-1.5f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.5f</span>);
+    objectInstances[<span class="hljs-number">5</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-30.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">5</span>].scale = glm::vec3(<span class="hljs-number">0.6f</span>);
+
+    <span class="hljs-comment">// Instance 7 - Front Right</span>
+    objectInstances[<span class="hljs-number">6</span>].position = glm::vec3(<span class="hljs-number">1.5f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.5f</span>);
+    objectInstances[<span class="hljs-number">6</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">30.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">6</span>].scale = glm::vec3(<span class="hljs-number">0.6f</span>);
+
+    <span class="hljs-comment">// Instance 8 - Above</span>
+    objectInstances[<span class="hljs-number">7</span>].position = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">2.0f</span>, <span class="hljs-number">-2.0f</span>);
+    objectInstances[<span class="hljs-number">7</span>].rotation = glm::vec3(<span class="hljs-number">45.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">7</span>].scale = glm::vec3(<span class="hljs-number">0.5f</span>);
+
+    <span class="hljs-comment">// Instance 9 - Below</span>
+    objectInstances[<span class="hljs-number">8</span>].position = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">-1.0f</span>, <span class="hljs-number">-2.0f</span>);
+    objectInstances[<span class="hljs-number">8</span>].rotation = glm::vec3(<span class="hljs-number">-30.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">8</span>].scale = glm::vec3(<span class="hljs-number">0.5f</span>);
+
+    <span class="hljs-comment">// Instance 10 - Far Back</span>
+    objectInstances[<span class="hljs-number">9</span>].position = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.5f</span>, <span class="hljs-number">-5.0f</span>);
+    objectInstances[<span class="hljs-number">9</span>].rotation = glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">180.0f</span>, <span class="hljs-number">0.0f</span>);
+    objectInstances[<span class="hljs-number">9</span>].scale = glm::vec3(<span class="hljs-number">1.2f</span>);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This function creates ten instances of our model, each with a unique position, rotation, and scale. This allows us to create a more interesting scene with varied object placements.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_rendering_multiple_objects"><a class="anchor" href="#_rendering_multiple_objects"></a>Rendering Multiple Objects</h3>
+<div class="paragraph">
+<p>Now that we have our object instances set up, we need to render them. Here’s how we can modify our rendering loop to handle multiple objects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... (standard Vulkan frame setup)</span>
+
+    <span class="hljs-comment">// Begin command buffer recording</span>
+    commandBuffer.begin({});
+
+    <span class="hljs-comment">// Transition image layout for rendering</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        {},
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput
+    );
+
+    <span class="hljs-comment">// Set up rendering attachments</span>
+    vk::ClearValue clearColor = vk::ClearColorValue(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    vk::ClearValue clearDepth = vk::ClearDepthStencilValue(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>);
+
+    vk::RenderingAttachmentInfo colorAttachmentInfo = {
+        .imageView = swapChainImageViews[imageIndex],
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearColor
+    };
+
+    vk::RenderingAttachmentInfo depthAttachmentInfo = {
+        .imageView = depthImageView,
+        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearDepth
+    };
+
+    vk::RenderingInfo renderingInfo = {
+        .renderArea = { .offset = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }, .extent = swapChainExtent },
+        .layerCount = <span class="hljs-number">1</span>,
+        .colorAttachmentCount = <span class="hljs-number">1</span>,
+        .pColorAttachments = &amp;colorAttachmentInfo,
+        .pDepthAttachment = &amp;depthAttachmentInfo
+    };
+
+    <span class="hljs-comment">// Begin dynamic rendering</span>
+    commandBuffer.beginRendering(renderingInfo);
+
+    <span class="hljs-comment">// Bind pipeline</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, graphicsPipeline);
+
+    <span class="hljs-comment">// Set viewport and scissor</span>
+    commandBuffer.setViewport(<span class="hljs-number">0</span>, vk::Viewport(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+    commandBuffer.setScissor(<span class="hljs-number">0</span>, vk::Rect2D(vk::Offset2D(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>), swapChainExtent));
+
+    <span class="hljs-comment">// Bind descriptor set with uniform buffer and textures</span>
+    commandBuffer.bindDescriptorSets(
+        vk::PipelineBindPoint::eGraphics,
+        pipelineLayout,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-number">1</span>,
+        &amp;descriptorSets[currentFrame],
+        <span class="hljs-number">0</span>,
+        <span class="hljs-literal">nullptr</span>
+    );
+
+    <span class="hljs-comment">// Update view and projection in uniform buffer</span>
+    UniformBufferObject ubo{};
+    ubo.view = camera.getViewMatrix();
+    ubo.proj = camera.getProjectionMatrix(swapChainExtent.width / (<span class="hljs-keyword">float</span>)swapChainExtent.height);
+    ubo.proj[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] *= <span class="hljs-number">-1</span>;  <span class="hljs-comment">// Vulkan's Y coordinate is inverted</span>
+
+    <span class="hljs-comment">// Copy to uniform buffer (per frame-in-flight)</span>
+    <span class="hljs-built_in">memcpy</span>(uniformBuffers[currentFrame].mapped, &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+
+    <span class="hljs-comment">// Render each object instance</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; objectInstances.size(); i++) {
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; instance = objectInstances[i];
+
+        <span class="hljs-comment">// Create model matrix for this instance</span>
+        glm::mat4 modelMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+        modelMatrix = glm::translate(modelMatrix, instance.position);
+        modelMatrix = glm::rotate(modelMatrix, glm::radians(instance.rotation.x), glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>));
+        modelMatrix = glm::rotate(modelMatrix, glm::radians(instance.rotation.y), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>));
+        modelMatrix = glm::rotate(modelMatrix, glm::radians(instance.rotation.z), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+        modelMatrix = glm::scale(modelMatrix, instance.scale);
+
+        <span class="hljs-comment">// Render all nodes in the model</span>
+        renderNode(commandBuffer, model.nodes, modelMatrix);
+    }
+
+    <span class="hljs-comment">// End dynamic rendering</span>
+    commandBuffer.endRendering();
+
+    <span class="hljs-comment">// Transition image layout for presentation</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        vk::ImageLayout::ePresentSrcKHR,
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        {},
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits2::eBottomOfPipe
+    );
+
+    <span class="hljs-comment">// End command buffer recording</span>
+    commandBuffer.end();
+
+    <span class="hljs-comment">// ... (submit command buffer and present)</span>
+}
+
+<span class="hljs-comment">// Helper function to recursively render all nodes in the model</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNode</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes, <span class="hljs-keyword">const</span> glm::mat4&amp; parentMatrix)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// Calculate global matrix for this node</span>
+        glm::mat4 nodeMatrix = parentMatrix * node-&gt;getLocalMatrix();
+
+        <span class="hljs-comment">// If this node has a mesh, render it</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty() &amp;&amp;
+            node-&gt;vertexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;indexBufferIndex &gt;= <span class="hljs-number">0</span>) {
+
+            <span class="hljs-comment">// Set up push constants for material properties</span>
+            PushConstantBlock pushConstants{};
+
+            <span class="hljs-keyword">if</span> (node-&gt;mesh.materialIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;mesh.materialIndex &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(model.materials.size())) {
+                <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; material = model.materials[node-&gt;mesh.materialIndex];
+                pushConstants.baseColorFactor = material.baseColorFactor;
+                pushConstants.metallicFactor = material.metallicFactor;
+                pushConstants.roughnessFactor = material.roughnessFactor;
+                pushConstants.baseColorTextureSet = material.baseColorTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">1</span> : <span class="hljs-number">-1</span>;
+                pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">2</span> : <span class="hljs-number">-1</span>;
+                pushConstants.normalTextureSet = material.normalTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">3</span> : <span class="hljs-number">-1</span>;
+                pushConstants.occlusionTextureSet = material.occlusionTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">4</span> : <span class="hljs-number">-1</span>;
+                pushConstants.emissiveTextureSet = material.emissiveTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">5</span> : <span class="hljs-number">-1</span>;
+            } <span class="hljs-keyword">else</span> {
+                <span class="hljs-comment">// Default material properties</span>
+                pushConstants.baseColorFactor = glm::vec4(<span class="hljs-number">1.0f</span>);
+                pushConstants.metallicFactor = <span class="hljs-number">1.0f</span>;
+                pushConstants.roughnessFactor = <span class="hljs-number">1.0f</span>;
+                pushConstants.baseColorTextureSet = <span class="hljs-number">1</span>;
+                pushConstants.physicalDescriptorTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.normalTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.occlusionTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.emissiveTextureSet = <span class="hljs-number">-1</span>;
+            }
+
+            <span class="hljs-comment">// Update model matrix in push constants</span>
+            commandBuffer.pushConstants(pipelineLayout, vk::ShaderStageFlagBits::eFragment, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(PushConstantBlock), &amp;pushConstants);
+
+            <span class="hljs-comment">// Bind vertex and index buffers</span>
+            commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, *vertexBuffers[node-&gt;vertexBufferIndex], {<span class="hljs-number">0</span>});
+            commandBuffer.bindIndexBuffer(*indexBuffers[node-&gt;indexBufferIndex], <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+            <span class="hljs-comment">// Draw the mesh</span>
+            commandBuffer.drawIndexed(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(node-&gt;mesh.indices.size()), <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+        }
+
+        <span class="hljs-comment">// Recursively render children</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+            renderNode(commandBuffer, node-&gt;children, nodeMatrix);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This rendering approach leverages our model system to efficiently render multiple instances of a model:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>It uses the scene graph structure to handle complex models with multiple parts</p>
+</li>
+<li>
+<p>It properly handles parent-child relationships and hierarchical transformations</p>
+</li>
+<li>
+<p>It applies material properties to each mesh using push constants</p>
+</li>
+<li>
+<p>It supports animations through the node transformation system</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>While this approach is more sophisticated than a simple flat list of objects, it does have some limitations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>It still requires a separate draw call for each mesh in each instance, which can be inefficient for large numbers of objects</p>
+</li>
+<li>
+<p>It doesn’t implement any culling or batching optimizations</p>
+</li>
+<li>
+<p>For very large scenes, additional spatial partitioning would be beneficial</p>
+</li>
+</ol>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_advanced_techniques_hardware_instancing"><a class="anchor" href="#_advanced_techniques_hardware_instancing"></a>Advanced Techniques: Hardware Instancing</h3>
+<div class="paragraph">
+<p>For more efficient rendering of many similar objects, we can use hardware instancing. This allows us to draw multiple instances of the same model with a single draw call:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Instance data for GPU instancing</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">InstanceData</span> {</span>
+    glm::mat4 model;  <span class="hljs-comment">// Model matrix for this instance</span>
+};
+
+<span class="hljs-comment">// Create buffers to hold instance data for each node with a mesh</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::Buffer&gt; instanceBuffers;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::DeviceMemory&gt; instanceBufferMemories;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">void</span>*&gt; instanceBuffersMapped;
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setupInstanceBuffers</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Create an instance buffer for each node with a mesh</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> node : model.linearNodes) {
+        <span class="hljs-keyword">if</span> (node-&gt;mesh.vertices.empty() || node-&gt;mesh.indices.empty()) {
+            <span class="hljs-keyword">continue</span>;
+        }
+
+        <span class="hljs-comment">// Calculate buffer size</span>
+        vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(InstanceData) * objectInstances.size();
+
+        <span class="hljs-comment">// Create the buffer</span>
+        vk::raii::Buffer instanceBuffer = <span class="hljs-literal">nullptr</span>;
+        vk::raii::DeviceMemory instanceBufferMemory = <span class="hljs-literal">nullptr</span>;
+        createBuffer(
+            bufferSize,
+            vk::BufferUsageFlagBits::eVertexBuffer,
+            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent,
+            instanceBuffer,
+            instanceBufferMemory
+        );
+
+        <span class="hljs-comment">// Map the buffer memory</span>
+        <span class="hljs-keyword">void</span>* instanceBufferMapped = device.mapMemory(instanceBufferMemory, <span class="hljs-number">0</span>, bufferSize, {});
+
+        <span class="hljs-comment">// Store buffer and memory</span>
+        instanceBuffers.push_back(<span class="hljs-built_in">std</span>::move(instanceBuffer));
+        instanceBufferMemories.push_back(<span class="hljs-built_in">std</span>::move(instanceBufferMemory));
+        instanceBuffersMapped.push_back(instanceBufferMapped);
+
+        <span class="hljs-comment">// Set the instance buffer index for this node</span>
+        node-&gt;instanceBufferIndex = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(instanceBuffers.size() - <span class="hljs-number">1</span>);
+    }
+
+    <span class="hljs-comment">// Update all instance buffers</span>
+    updateInstanceBuffers();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateInstanceBuffers</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// For each node with an instance buffer</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> node : model.linearNodes) {
+        <span class="hljs-keyword">if</span> (node-&gt;instanceBufferIndex &lt; <span class="hljs-number">0</span>) {
+            <span class="hljs-keyword">continue</span>;
+        }
+
+        <span class="hljs-comment">// Prepare instance data for this node</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;InstanceData&gt; <span class="hljs-title">instanceData</span><span class="hljs-params">(objectInstances.size())</span></span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; objectInstances.size(); i++) {
+            <span class="hljs-comment">// Create model matrix for this instance</span>
+            glm::mat4 modelMatrix = glm::mat4(<span class="hljs-number">1.0f</span>);
+            modelMatrix = glm::translate(modelMatrix, objectInstances[i].position);
+            modelMatrix = glm::rotate(modelMatrix, glm::radians(objectInstances[i].rotation.x), glm::vec3(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>));
+            modelMatrix = glm::rotate(modelMatrix, glm::radians(objectInstances[i].rotation.y), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>));
+            modelMatrix = glm::rotate(modelMatrix, glm::radians(objectInstances[i].rotation.z), glm::vec3(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+            modelMatrix = glm::scale(modelMatrix, objectInstances[i].scale);
+
+            <span class="hljs-comment">// Combine with node's local matrix</span>
+            instanceData[i].model = modelMatrix * node-&gt;getLocalMatrix();
+        }
+
+        <span class="hljs-comment">// Copy to instance buffer</span>
+        <span class="hljs-built_in">memcpy</span>(instanceBuffersMapped[node-&gt;instanceBufferIndex], instanceData.data(), <span class="hljs-keyword">sizeof</span>(InstanceData) * instanceData.size());
+    }
+}
+
+<span class="hljs-comment">// Modify vertex input state to include instance data</span>
+vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
+<span class="hljs-comment">// ... (standard vertex input setup)</span>
+
+<span class="hljs-comment">// Add instance data bindings and attributes</span>
+vk::VertexInputBindingDescription instanceBindingDescription{};
+instanceBindingDescription.binding = <span class="hljs-number">1</span>;  <span class="hljs-comment">// Use binding point 1 for instance data</span>
+instanceBindingDescription.stride = <span class="hljs-keyword">sizeof</span>(InstanceData);
+instanceBindingDescription.inputRate = vk::VertexInputRate::eInstance;  <span class="hljs-comment">// Advance per instance</span>
+
+<span class="hljs-comment">// Four attributes for the 4x4 matrix (one per row)</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::VertexInputAttributeDescription, 4&gt; instanceAttributeDescriptions{};
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">4</span>; i++) {
+    instanceAttributeDescriptions[i].binding = <span class="hljs-number">1</span>;
+    instanceAttributeDescriptions[i].location = <span class="hljs-number">4</span> + i;  <span class="hljs-comment">// Start after vertex attributes</span>
+    instanceAttributeDescriptions[i].format = vk::Format::eR32G32B32A32Sfloat;
+    instanceAttributeDescriptions[i].offset = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>) * <span class="hljs-number">4</span> * i;
+}
+
+<span class="hljs-comment">// Combine vertex and instance bindings/attributes</span>
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::VertexInputBindingDescription, 2&gt; bindingDescriptions = {
+    vertexBindingDescription,
+    instanceBindingDescription
+};
+
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::VertexInputAttributeDescription&gt; attributeDescriptions;
+<span class="hljs-comment">// Add vertex attributes</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; attr : vertexAttributeDescriptions) {
+    attributeDescriptions.push_back(attr);
+}
+<span class="hljs-comment">// Add instance attributes</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; attr : instanceAttributeDescriptions) {
+    attributeDescriptions.push_back(attr);
+}
+
+<span class="hljs-comment">// Update vertex input info</span>
+vertexInputInfo.vertexBindingDescriptionCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(bindingDescriptions.size());
+vertexInputInfo.pVertexBindingDescriptions = bindingDescriptions.data();
+vertexInputInfo.vertexAttributeDescriptionCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(attributeDescriptions.size());
+vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With hardware instancing set up, we can modify our rendering loop to draw all instances in a single call:</p>
+</div>
+<div class="paragraph">
+<p>The same five steps apply here; the difference is in step 4 where we bind the instance buffer and draw N instances:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Begin and describe attachments</p>
+</li>
+<li>
+<p>Begin rendering, bind pipeline, set viewport/scissor</p>
+</li>
+<li>
+<p>Update camera UBO (view/projection)</p>
+</li>
+<li>
+<p>Bind per‑mesh vertex + index buffers and a per‑mesh instance buffer, then draw instanced</p>
+</li>
+<li>
+<p>End rendering and present</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... (standard Vulkan frame setup)</span>
+
+    <span class="hljs-comment">// Begin command buffer recording</span>
+    commandBuffer.begin({});
+
+    <span class="hljs-comment">// Transition image layout for rendering</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        {},
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput
+    );
+
+    <span class="hljs-comment">// Set up rendering attachments</span>
+    vk::ClearValue clearColor = vk::ClearColorValue(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+    vk::ClearValue clearDepth = vk::ClearDepthStencilValue(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>);
+
+    vk::RenderingAttachmentInfo colorAttachmentInfo = {
+        .imageView = swapChainImageViews[imageIndex],
+        .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearColor
+    };
+
+    vk::RenderingAttachmentInfo depthAttachmentInfo = {
+        .imageView = depthImageView,
+        .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+        .loadOp = vk::AttachmentLoadOp::eClear,
+        .storeOp = vk::AttachmentStoreOp::eStore,
+        .clearValue = clearDepth
+    };
+
+    vk::RenderingInfo renderingInfo = {
+        .renderArea = { .offset = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }, .extent = swapChainExtent },
+        .layerCount = <span class="hljs-number">1</span>,
+        .colorAttachmentCount = <span class="hljs-number">1</span>,
+        .pColorAttachments = &amp;colorAttachmentInfo,
+        .pDepthAttachment = &amp;depthAttachmentInfo
+    };
+
+    <span class="hljs-comment">// Begin dynamic rendering</span>
+    commandBuffer.beginRendering(renderingInfo);
+
+    <span class="hljs-comment">// Bind pipeline</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, graphicsPipeline);
+
+    <span class="hljs-comment">// Set viewport and scissor</span>
+    commandBuffer.setViewport(<span class="hljs-number">0</span>, vk::Viewport(<span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.width), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(swapChainExtent.height), <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>));
+    commandBuffer.setScissor(<span class="hljs-number">0</span>, vk::Rect2D(vk::Offset2D(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>), swapChainExtent));
+
+    <span class="hljs-comment">// Update view and projection in uniform buffer</span>
+    UniformBufferObject ubo{};
+    ubo.view = camera.getViewMatrix();
+    ubo.proj = camera.getProjectionMatrix(swapChainExtent.width / (<span class="hljs-keyword">float</span>)swapChainExtent.height);
+    ubo.proj[<span class="hljs-number">1</span>][<span class="hljs-number">1</span>] *= <span class="hljs-number">-1</span>;  <span class="hljs-comment">// Vulkan's Y coordinate is inverted</span>
+
+    <span class="hljs-comment">// Copy to uniform buffer (per frame-in-flight)</span>
+    <span class="hljs-built_in">memcpy</span>(uniformBuffers[currentFrame].mapped, &amp;ubo, <span class="hljs-keyword">sizeof</span>(ubo));
+
+    <span class="hljs-comment">// Bind descriptor set</span>
+    commandBuffer.bindDescriptorSets(
+        vk::PipelineBindPoint::eGraphics,
+        pipelineLayout,
+        <span class="hljs-number">0</span>,
+        <span class="hljs-number">1</span>,
+        &amp;descriptorSets[currentFrame],
+        <span class="hljs-number">0</span>,
+        <span class="hljs-literal">nullptr</span>
+    );
+
+    <span class="hljs-comment">// Render all nodes in the model with instancing</span>
+    renderNodeInstanced(commandBuffer, model.nodes);
+
+    <span class="hljs-comment">// End dynamic rendering</span>
+    commandBuffer.endRendering();
+
+    <span class="hljs-comment">// Transition image layout for presentation</span>
+    transition_image_layout(
+        imageIndex,
+        vk::ImageLayout::eColorAttachmentOptimal,
+        vk::ImageLayout::ePresentSrcKHR,
+        vk::AccessFlagBits2::eColorAttachmentWrite,
+        {},
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+        vk::PipelineStageFlagBits2::eBottomOfPipe
+    );
+
+    <span class="hljs-comment">// End command buffer recording</span>
+    commandBuffer.end();
+
+    <span class="hljs-comment">// ... (submit command buffer and present)</span>
+}
+
+<span class="hljs-comment">// Helper function to recursively render all nodes in the model with instancing</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderNodeInstanced</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::CommandBuffer&amp; commandBuffer, <span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;Node*&gt;&amp; nodes)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> node : nodes) {
+        <span class="hljs-comment">// If this node has a mesh and an instance buffer, render it</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty() &amp;&amp; !node-&gt;mesh.indices.empty() &amp;&amp;
+            node-&gt;vertexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;indexBufferIndex &gt;= <span class="hljs-number">0</span> &amp;&amp;
+            node-&gt;instanceBufferIndex &gt;= <span class="hljs-number">0</span>) {
+
+            <span class="hljs-comment">// Set up push constants for material properties</span>
+            PushConstantBlock pushConstants{};
+
+            <span class="hljs-keyword">if</span> (node-&gt;mesh.materialIndex &gt;= <span class="hljs-number">0</span> &amp;&amp; node-&gt;mesh.materialIndex &lt; <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(model.materials.size())) {
+                <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span>&amp; material = model.materials[node-&gt;mesh.materialIndex];
+                pushConstants.baseColorFactor = material.baseColorFactor;
+                pushConstants.metallicFactor = material.metallicFactor;
+                pushConstants.roughnessFactor = material.roughnessFactor;
+                pushConstants.baseColorTextureSet = material.baseColorTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">1</span> : <span class="hljs-number">-1</span>;
+                pushConstants.physicalDescriptorTextureSet = material.metallicRoughnessTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">2</span> : <span class="hljs-number">-1</span>;
+                pushConstants.normalTextureSet = material.normalTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">3</span> : <span class="hljs-number">-1</span>;
+                pushConstants.occlusionTextureSet = material.occlusionTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">4</span> : <span class="hljs-number">-1</span>;
+                pushConstants.emissiveTextureSet = material.emissiveTextureIndex &gt;= <span class="hljs-number">0</span> ? <span class="hljs-number">5</span> : <span class="hljs-number">-1</span>;
+            } <span class="hljs-keyword">else</span> {
+                <span class="hljs-comment">// Default material properties</span>
+                pushConstants.baseColorFactor = glm::vec4(<span class="hljs-number">1.0f</span>);
+                pushConstants.metallicFactor = <span class="hljs-number">1.0f</span>;
+                pushConstants.roughnessFactor = <span class="hljs-number">1.0f</span>;
+                pushConstants.baseColorTextureSet = <span class="hljs-number">1</span>;
+                pushConstants.physicalDescriptorTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.normalTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.occlusionTextureSet = <span class="hljs-number">-1</span>;
+                pushConstants.emissiveTextureSet = <span class="hljs-number">-1</span>;
+            }
+
+            <span class="hljs-comment">// Update push constants</span>
+            commandBuffer.pushConstants(pipelineLayout, vk::ShaderStageFlagBits::eFragment, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(PushConstantBlock), &amp;pushConstants);
+
+            <span class="hljs-comment">// Bind vertex and instance buffers</span>
+            vk::Buffer vertexBuffers[] = {*vertexBuffers[node-&gt;vertexBufferIndex], *instanceBuffers[node-&gt;instanceBufferIndex]};
+            vk::DeviceSize offsets[] = {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>};
+            commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, vertexBuffers, offsets);
+            commandBuffer.bindIndexBuffer(*indexBuffers[node-&gt;indexBufferIndex], <span class="hljs-number">0</span>, vk::IndexType::eUint32);
+
+            <span class="hljs-comment">// Draw all instances of this mesh in a single call</span>
+            commandBuffer.drawIndexed(
+                <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(node-&gt;mesh.indices.size()),
+                <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(objectInstances.size()),  <span class="hljs-comment">// Instance count</span>
+                <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>
+            );
+        }
+
+        <span class="hljs-comment">// Recursively render children</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;children.empty()) {
+            renderNodeInstanced(commandBuffer, node-&gt;children);
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach is much more efficient for rendering large numbers of similar objects, as it reduces the number of draw calls and uniform buffer updates.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_vertex_shader_modifications_for_instancing"><a class="anchor" href="#_vertex_shader_modifications_for_instancing"></a>Vertex Shader Modifications for Instancing</h3>
+<div class="paragraph">
+<p>To support hardware instancing, we need to modify our vertex shader to use the instance data:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-meta">#version 450</span>
+
+<span class="hljs-comment">// Vertex attributes</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec3</span> inPosition;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec3</span> inNormal;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">2</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec3</span> inColor;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">3</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec2</span> inTexCoord;
+
+<span class="hljs-comment">// Instance attributes (model matrix, one row per attribute)</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">4</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec4</span> instanceModelRow0;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">5</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec4</span> instanceModelRow1;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">6</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec4</span> instanceModelRow2;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">7</span>) <span class="hljs-keyword">in</span> <span class="hljs-type">vec4</span> instanceModelRow3;
+
+<span class="hljs-comment">// Uniform buffer for view and projection matrices</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">binding</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">uniform</span> UniformBufferObject {
+    <span class="hljs-type">mat4</span> model;
+    <span class="hljs-type">mat4</span> view;
+    <span class="hljs-type">mat4</span> proj;
+
+    <span class="hljs-comment">// PBR parameters (not used in this shader but included for compatibility)</span>
+    <span class="hljs-type">vec4</span> lightPositions[<span class="hljs-number">4</span>];
+    <span class="hljs-type">vec4</span> lightColors[<span class="hljs-number">4</span>];
+    <span class="hljs-type">vec4</span> camPos;
+    <span class="hljs-type">float</span> exposure;
+    <span class="hljs-type">float</span> gamma;
+    <span class="hljs-type">float</span> prefilteredCubeMipLevels;
+    <span class="hljs-type">float</span> scaleIBLAmbient;
+} ubo;
+
+<span class="hljs-comment">// Output to fragment shader</span>
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">0</span>) <span class="hljs-keyword">out</span> <span class="hljs-type">vec3</span> fragPosition;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">1</span>) <span class="hljs-keyword">out</span> <span class="hljs-type">vec3</span> fragNormal;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">2</span>) <span class="hljs-keyword">out</span> <span class="hljs-type">vec2</span> fragTexCoord;
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">location</span> = <span class="hljs-number">3</span>) <span class="hljs-keyword">out</span> <span class="hljs-type">vec3</span> fragColor;
+
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-comment">// Reconstruct model matrix from instance attributes</span>
+    <span class="hljs-type">mat4</span> instanceModel = <span class="hljs-type">mat4</span>(
+        instanceModelRow0,
+        instanceModelRow1,
+        instanceModelRow2,
+        instanceModelRow3
+    );
+
+    <span class="hljs-comment">// Calculate world position</span>
+    <span class="hljs-type">vec4</span> worldPos = instanceModel * <span class="hljs-type">vec4</span>(inPosition, <span class="hljs-number">1.0</span>);
+
+    <span class="hljs-comment">// Output position in clip space</span>
+    <span class="hljs-built_in">gl_Position</span> = ubo.proj * ubo.view * worldPos;
+
+    <span class="hljs-comment">// Pass data to fragment shader</span>
+    fragPosition = worldPos.xyz;
+    fragNormal = <span class="hljs-type">mat3</span>(instanceModel) * inNormal;  <span class="hljs-comment">// This is simplified; should use normal matrix</span>
+    fragTexCoord = inTexCoord;
+    fragColor = inColor;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_beyond_basic_instancing_material_variations"><a class="anchor" href="#_beyond_basic_instancing_material_variations"></a>Beyond Basic Instancing: Material Variations</h3>
+<div class="paragraph">
+<p>So far, we’ve focused on positioning multiple instances of the same model with the same material. In a real application, you might want to vary the materials as well:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// Create materials with variations for each instance</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createMaterialVariations</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Resize the materials vector to hold one material per instance</span>
+    model.materials.resize(objectInstances.size());
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; objectInstances.size(); i++) {
+        <span class="hljs-comment">// Get reference to this instance's material</span>
+        Material&amp; material = model.materials[i];
+
+        <span class="hljs-comment">// Vary materials based on position or other factors</span>
+        <span class="hljs-keyword">float</span> distanceFromCenter = glm::length(objectInstances[i].position);
+        <span class="hljs-keyword">float</span> angle = <span class="hljs-built_in">atan2</span>(objectInstances[i].position.z, objectInstances[i].position.x);
+
+        <span class="hljs-comment">// Vary color based on angle</span>
+        <span class="hljs-keyword">float</span> hue = (angle + glm::pi&lt;<span class="hljs-keyword">float</span>&gt;()) / (<span class="hljs-number">2.0f</span> * glm::pi&lt;<span class="hljs-keyword">float</span>&gt;());
+        glm::vec3 color = hsvToRgb(glm::vec3(hue, <span class="hljs-number">0.7f</span>, <span class="hljs-number">0.9f</span>));
+        material.baseColorFactor = glm::vec4(color, <span class="hljs-number">1.0f</span>);
+
+        <span class="hljs-comment">// Vary metallic/roughness based on distance</span>
+        material.metallicFactor = glm::clamp(distanceFromCenter / <span class="hljs-number">5.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+        material.roughnessFactor = glm::clamp(<span class="hljs-number">1.0f</span> - distanceFromCenter / <span class="hljs-number">5.0f</span>, <span class="hljs-number">0.1f</span>, <span class="hljs-number">0.9f</span>);
+
+        <span class="hljs-comment">// Vary emissive strength for some objects</span>
+        material.emissiveFactor = (i % <span class="hljs-number">3</span> == <span class="hljs-number">0</span>) ? glm::vec3(<span class="hljs-number">1.0f</span>) : glm::vec3(<span class="hljs-number">0.0f</span>);  <span class="hljs-comment">// Every third object glows</span>
+    }
+
+    <span class="hljs-comment">// Update material indices for all nodes</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span> node : model.linearNodes) {
+        <span class="hljs-comment">// For demonstration, we'll assign materials based on node index</span>
+        <span class="hljs-comment">// In a real application, you might use more sophisticated logic</span>
+        <span class="hljs-keyword">if</span> (!node-&gt;mesh.vertices.empty()) {
+            <span class="hljs-keyword">size_t</span> materialIndex = node-&gt;index % objectInstances.size();
+            node-&gt;mesh.materialIndex = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int</span>&gt;(materialIndex);
+        }
+    }
+}
+
+<span class="hljs-comment">// Helper function to convert HSV to RGB</span>
+<span class="hljs-function">glm::vec3 <span class="hljs-title">hsvToRgb</span><span class="hljs-params">(glm::vec3 hsv)</span> </span>{
+    <span class="hljs-keyword">float</span> h = hsv.x;
+    <span class="hljs-keyword">float</span> s = hsv.y;
+    <span class="hljs-keyword">float</span> v = hsv.z;
+
+    <span class="hljs-keyword">float</span> r, g, b;
+
+    <span class="hljs-keyword">int</span> i = <span class="hljs-built_in">floor</span>(h * <span class="hljs-number">6</span>);
+    <span class="hljs-keyword">float</span> f = h * <span class="hljs-number">6</span> - i;
+    <span class="hljs-keyword">float</span> p = v * (<span class="hljs-number">1</span> - s);
+    <span class="hljs-keyword">float</span> q = v * (<span class="hljs-number">1</span> - f * s);
+    <span class="hljs-keyword">float</span> t = v * (<span class="hljs-number">1</span> - (<span class="hljs-number">1</span> - f) * s);
+
+    <span class="hljs-keyword">switch</span> (i % <span class="hljs-number">6</span>) {
+        <span class="hljs-keyword">case</span> <span class="hljs-number">0</span>: r = v, g = t, b = p; <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">1</span>: r = q, g = v, b = p; <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">2</span>: r = p, g = v, b = t; <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">3</span>: r = p, g = q, b = v; <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">4</span>: r = t, g = p, b = v; <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">5</span>: r = v, g = p, b = q; <span class="hljs-keyword">break</span>;
+    }
+
+    <span class="hljs-keyword">return</span> glm::vec3(r, g, b);
+}
+
+<span class="hljs-comment">// To use these material variations, call createMaterialVariations() after loading the model</span>
+<span class="hljs-comment">// The renderNode() and renderNodeInstanced() methods will automatically use the assigned materials</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This approach allows for much more visual variety in your scene, even when using the same base model for all instances.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_conclusion_and_next_steps"><a class="anchor" href="#_conclusion_and_next_steps"></a>Conclusion and Next Steps</h3>
+<div class="paragraph">
+<p>In this chapter, we’ve explored how to manage and render multiple objects in a 3D scene. We’ve covered:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Different approaches to organizing multiple objects</p>
+</li>
+<li>
+<p>Performance considerations for multi-object rendering</p>
+</li>
+<li>
+<p>Basic implementation of object instances</p>
+</li>
+<li>
+<p>Advanced techniques like hardware instancing</p>
+</li>
+<li>
+<p>Material variations for visual diversity</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>These techniques form the foundation for creating complex, visually rich 3D scenes. In the next chapter, we’ll build upon this foundation to implement a complete scene rendering system that integrates all the components we’ve developed so far.</p>
+</div>
+<div class="paragraph">
+<p><a href="05_pbr_rendering.html" class="xref page">Previous: Understanding Physically Based Rendering</a> | <a href="07_scene_rendering.html" class="xref page">Next: Rendering the Scene</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

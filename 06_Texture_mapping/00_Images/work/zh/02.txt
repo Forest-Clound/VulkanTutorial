@@ -1,0 +1,133 @@
+# 06_Texture_mapping/00_Images 译文 2/2（b063–b118）
+
+@@ b063
+我把宽度、高度、格式、平铺模式、用途和内存属性都做成了参数，因为在本教程要创建的各个图像之间，这些都会不一样。
+
+@@ b064
+现在 `createTextureImage` 函数可以简化为：
+
+@@ b066
+布局转换
+
+@@ b067
+如前所述，Vulkan 中的图像可以处于不同的布局，这些布局会影响像素数据在内存中的组织方式。每种布局都针对特定操作做了优化——有些布局更适合从着色器读取，有些适合作为渲染目标，还有一些适合作为传输操作的源或目标。
+
+@@ b068
+布局转换是 Vulkan 设计中一个至关重要的方面，它让你对这些内存组织方式拥有显式的控制。与某些其他图形 API 由驱动程序自动处理这些转换不同，Vulkan 要求你显式地管理它们。这种方式能带来更好的性能优化，因为你可以在恰好需要的时候安排转换，并高效地批量执行操作。
+
+@@ b069
+对我们的纹理图像来说，我们需要执行几次转换：1. 从最初的未定义布局到为接收数据优化的布局（传输目标）；2. 从传输目标到为着色器读取优化的布局，让我们的片元着色器能从中采样
+
+@@ b070
+这些转换通过管线屏障来执行，管线屏障不仅改变图像布局，还确保访问图像的各个操作之间正确同步。没有正确的同步，我们可能会陷入竞态条件（race condition）：着色器在复制操作完成之前就试图读取纹理。
+
+@@ b071
+我们现在要写的函数又会涉及命令缓冲区的录制和执行，所以现在是把这部分逻辑移进一两个辅助函数的好时机：
+
+@@ b073
+这两个函数的代码基于 `copyBuffer` 中已有的代码。现在你可以把那个函数简化为：
+
+@@ b075
+如果我们还在用缓冲区，那么现在就可以写一个函数来录制并执行 `copyBufferToImage` 完成工作了，但这条命令要求图像先处于正确的布局。创建一个新函数来处理布局转换：
+
+@@ b077
+执行布局转换最常用的方式之一是使用*图像内存屏障*（image memory barrier）。这样的管线屏障一般用来同步对资源的访问，比如确保对缓冲区的写入在读取之前完成，但它也可以用来转换图像布局，并在使用 `vk::SharingMode::eExclusive` 时转移队列族所有权。还有一个等价的*缓冲区内存屏障*（buffer memory barrier），用来对缓冲区做同样的事。
+
+@@ b079
+`oldLayout` 和 `newLayout` 指定这次布局转换。如果你不在乎图像现有的内容，可以用 `vk::ImageLayout::eUndefined` 作为 `oldLayout`。
+
+@@ b080
+如果你用屏障来转移队列族所有权，那么 `srcQueueFamilyIndex` 和 `dstQueueFamilyIndex` 字段应该是队列族的索引。如果你不想这么做，就必须把它们设置为 `vk::QueueFamilyIgnored`（不是默认值！）。
+
+@@ b081
+`image` 和 `subresourceRange` 指定受影响的图像以及图像中具体的部分。我们的图像不是数组，也没有 mipmap 级别，所以只指定了一个级别和一个层。
+
+@@ b082
+屏障主要用于同步目的，所以你必须指定：涉及该资源的哪些类型的操作必须发生在屏障之前，以及涉及该资源的哪些操作必须等待屏障。正确的取值取决于旧布局和新布局，所以等我们确定了要使用哪些转换之后，再来回头处理它。
+
+@@ b084
+所有类型的管线屏障都用同一个函数提交。第一个参数指定应该发生在屏障之前的操作所处的管线阶段。第二个参数指定操作将等待屏障的管线阶段。屏障前后允许指定的管线阶段，取决于你在屏障前后如何使用该资源。允许的取值列在规范的[这张表](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-access-types-supported)里。举例来说，如果你要在屏障之后读取统一缓冲区（uniform）的数据，就应该指定 `vk::AccessFlagBits::eUniformRead` 这样的用法，并把最早读取该统一缓冲区的着色器作为管线阶段，比如 `vk::PipelineStageFlagBits::eFragmentShader`。为这类用法指定一个非着色器的管线阶段是没有意义的，而且当你指定的管线阶段与用法类型不匹配时，验证层会向你发出警告。
+
+@@ b085
+第三个参数要么是 `{}`，要么是 `vk::DependencyFlagBits::eByRegion`。后者会把屏障变成按区域（per-region）生效的条件。举例来说，这意味着实现可以提前开始读取资源中到目前为止已经写入的部分。
+
+@@ b086
+最后三个参数引用三种可用类型的管线屏障数组：内存屏障、缓冲区内存屏障，以及我们这里正在使用的图像内存屏障。
+
+@@ b087
+把缓冲区复制到图像
+
+@@ b088
+在回到 `createTextureImage` 之前，我们还要再写一个辅助函数：`copyBufferToImage`：
+
+@@ b090
+就像复制缓冲区时一样，你需要指定缓冲区的哪个部分将被复制到图像的哪个部分。这通过 `vk::BufferImageCopy` 结构体来完成：
+
+@@ b092
+这些字段大多不言自明。`bufferOffset` 指定缓冲区中像素值开始的字节偏移量。`bufferRowLength` 和 `bufferImageHeight` 字段指定像素在内存中的排布方式。例如，图像的各行之间可能会有一些填充字节。把两者都指定为 `0` 表示像素就是简单紧凑地排列的，就像我们这里的情况。`imageSubresource`、`imageOffset` 和 `imageExtent` 字段指明我们想把像素复制到图像的哪个部分。
+
+@@ b093
+缓冲区到图像的复制操作用 `vk::raii::CommandBuffer::copyBufferToImage` 函数入队：
+
+@@ b095
+第三个参数指明图像当前使用的布局。我在这里假设图像已经被转换为最适合向其复制像素的布局。现在我们只是把一块像素复制到整幅图像，但也可以指定一个 `vk::BufferImageCopy` 数组，在一次操作里执行从这个缓冲区到图像的多次不同复制。
+
+@@ b096
+准备纹理图像
+
+@@ b097
+现在我们已经有了完成纹理图像设置所需的全部工具，所以我们回到 `createTextureImage` 函数。我们在那里做的最后一件事是创建纹理图像。下一步是把暂存缓冲区复制到纹理图像。这包含两个步骤：
+
+@@ b098
+把纹理图像转换为 `vk::ImageLayout::eTransferDstOptimal`
+
+@@ b099
+执行缓冲区到图像的复制操作
+
+@@ b100
+用我们刚创建的函数很容易做到这一点：
+
+@@ b102
+图像是以 `vk::ImageLayout::eUndefined` 布局创建的，所以在转换 `textureImage` 时应该把它指定为旧布局。记住，我们之所以能这样做，是因为在执行复制操作之前我们并不在乎它的内容。
+
+@@ b103
+为了能在着色器中开始对纹理图像采样，我们还需要最后一次转换，让它为着色器访问做好准备。最后，就可以结束这个一次性命令缓冲区了。
+
+@@ b105
+转换屏障的掩码
+
+@@ b106
+如果你现在在启用验证层的情况下运行应用程序，就会看到它抱怨 `transitionImageLayout` 中的访问掩码和管线阶段无效。我们还需要根据转换中的布局来设置它们。
+
+@@ b107
+我们需要处理两种转换：
+
+@@ b108
+未定义 → 传输目标：不需要等待任何操作的传输写入
+
+@@ b109
+传输目标 → 着色器读取：着色器读取应该等待传输写入，具体来说是片元着色器中的着色器读取，因为那正是我们要使用纹理的地方
+
+@@ b110
+这些规则用以下访问掩码和管线阶段来指定：
+
+@@ b112
+正如你在前面提到的表中看到的，传输写入必须发生在管线的传输阶段。由于这些写入不必等待任何东西，对于屏障之前的操作，你可以指定一个空的访问掩码和最早可能的管线阶段 `vk::PipelineStageFlagBits::eTopOfPipe`。需要注意的是，`vk::PipelineStageFlagBits::eTransfer` 并不是图形管线和计算管线中一个*真实的*阶段。它更像是一个发生传输的伪阶段（pseudo-stage）。更多信息和其他伪阶段的例子请参见[文档](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#VkPipelineStageFlagBits)。
+
+@@ b113
+图像将在同一个管线阶段被写入，随后由片元着色器读取，这就是为什么我们在片元着色器管线阶段指定着色器读取访问。
+
+@@ b114
+如果以后需要执行更多转换，我们就扩展这个函数。应用程序现在应该能成功运行了，当然画面还没有任何视觉上的变化。
+
+@@ b115
+需要注意的一点是，提交命令缓冲区会在开始时带来隐式的 `vk::AccessFlagBits::eHostWrite` 同步。由于 `transitionImageLayout` 函数执行的命令缓冲区里只有一条命令，如果在某次布局转换中你需要 `vk::AccessFlagBits::eHostWrite` 依赖，就可以利用这种隐式同步，把 `srcAccessMask` 设置为 `0`。要不要显式地写出来由你决定，不过就我个人而言，我不喜欢依赖这些类似 OpenGL 的“隐藏”操作。
+
+@@ b116
+实际上有一种支持所有操作的特殊图像布局，即 `vk::ImageLayout::eGeneral`。但除非使用某些扩展（本教程并不使用），否则使用通用布局可能带来性能损失，因为它可能在某些 GPU 上禁用某些优化。有些特殊情况必须要用它，比如把一幅图像同时用作输入和输出，或者在图像离开预初始化布局之后读取它。
+
+@@ b117
+现在图像已经包含了纹理，但我们仍然需要一种从图形管线访问它的方式。我们将在[下一章](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/01_Image_view_and_sampler.html)中处理这件事。
+
+@@ b118
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/24_texture_image.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

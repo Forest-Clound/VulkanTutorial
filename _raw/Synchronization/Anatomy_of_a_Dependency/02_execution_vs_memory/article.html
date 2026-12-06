@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Execution vs. Memory Dependencies :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Execution vs. Memory Dependencies</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a><ul><li data-level="2"><a href="#_the_when_execution_dependencies">The "When": Execution Dependencies</a></li><li data-level="2"><a href="#_architectural_realities_caches_and_memory_types">Architectural Realities: Caches and Memory Types</a></li><li data-level="2"><a href="#_the_where_memory_dependencies">The "Where": Memory Dependencies</a></li><li data-level="2"><a href="#_the_practical_handshake">The Practical Handshake</a></li></ul></li><li data-level="1"><a href="#_simple_engine_implementation_caches_and_safety">Simple Engine Implementation: Caches and Safety</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand why synchronization is so critical, we first need to look at what’s happening under the hood when a GPU processes your work. Unlike a CPU, which generally executes instructions in a linear, predictable fashion, the GPU is a massive, highly-parallel array of specialized hardware units. When you submit a command buffer, the GPU doesn’t just start at the top and finish at the bottom; it distributes tasks across various stages of its pipeline—geometry, rasterization, fragment shading, and more—often all at once.</p>
+</div>
+<div class="paragraph">
+<p>This parallelism is what makes Vulkan powerful, but it’s also where the danger lies. If you want a fragment shader to read data that was just written by a compute shader, you must define exactly how that dependency works. In Vulkan, this is split into two distinct concepts: <strong>Execution Dependencies</strong> and <strong>Memory Dependencies</strong>.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_when_execution_dependencies"><a class="anchor" href="#_the_when_execution_dependencies"></a>The "When": Execution Dependencies</h3>
+<div class="paragraph">
+<p>An <strong>Execution Dependency</strong> is the simplest form of synchronization. It answers the question: "When can this work start?"</p>
+</div>
+<div class="paragraph">
+<p>Imagine you have two commands: Command A and Command B. An execution dependency from A to B simply tells the GPU: "Don’t start the specified pipeline stages of Command B until the specified pipeline stages of Command A have finished."</p>
+</div>
+<div class="paragraph">
+<p>This sounds straightforward, but here’s the catch: on modern hardware, Command A finishing its work is <strong>not</strong> the same thing as its data being ready for Command B. Execution is just the trigger; memory is the substance.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_architectural_realities_caches_and_memory_types"><a class="anchor" href="#_architectural_realities_caches_and_memory_types"></a>Architectural Realities: Caches and Memory Types</h3>
+<div class="paragraph">
+<p>Vulkan memory isn’t just one big bucket where you store textures and buffers. Depending on your hardware, it’s a complex landscape of different physical locations and access speeds. To sync effectively, you need to know what you’re syncing against.</p>
+</div>
+<div class="paragraph">
+<p>On a <strong>Discrete GPU</strong>, you have dedicated Video RAM (VRAM) that is physically separate from your system’s RAM. Moving data between these two is the job of the <strong>DMA (Direct Memory Access)</strong> engine—a specialized unit that can copy data across the PCI Express bus without bothering the main shader cores. When you upload a texture, you’re often syncing the DMA engine with the Graphics pipeline.</p>
+</div>
+<div class="paragraph">
+<p>On the other hand, many laptops and mobile devices use <strong>Unified Memory Architecture (UMA)</strong>, where the CPU and GPU share the same physical RAM sticks. While this sounds like it should make things easier, it actually adds a hidden layer of complexity: <strong>Caches</strong>. Even if they share the RAM, the CPU has its own L1/L2/L3 caches, and the GPU has its own L1/L2 caches. If the GPU writes data to a shared buffer, that data might stay in the GPU’s L2 cache and never actually reach the physical RAM. When the CPU tries to read it, it will see the old, stale value from the RAM or its own cache.</p>
+</div>
+<div class="paragraph">
+<p>In Vulkan, we categorize these behaviors into three primary memory types:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Device Local</strong>: This is memory that is "fastest" for the GPU to access. On a discrete card, this is the VRAM. On UMA, it’s just a portion of the shared RAM.</p>
+</li>
+<li>
+<p><strong>Host Visible</strong>: This memory can be "mapped" into your c++ application’s address space, allowing the CPU to read and write to it directly.</p>
+</li>
+<li>
+<p><strong>Host Coherent</strong>: A special type of Host Visible memory where the hardware automatically ensures that CPU and GPU see the same data without you needing to manually flush caches (though you still need an execution dependency to ensure the write has <strong>finished</strong>!).</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_where_memory_dependencies"><a class="anchor" href="#_the_where_memory_dependencies"></a>The "Where": Memory Dependencies</h3>
+<div class="paragraph">
+<p>This is where many Vulkan developers get caught. Even if Command A has finished, its output might still be sitting in a local L1 cache on a specific shader core, or it might be in a shared L2 cache that hasn’t been written back to the main pool. If Command B—perhaps running on a completely different part of the GPU or even the CPU—tries to read that data from main memory before it has been "made available," it will read stale data.</p>
+</div>
+<div class="paragraph">
+<p>This is why we say execution is not enough. You can tell the hardware "Wait for the Compute Shader to finish before starting the Fragment Shader," and the hardware will happily oblige. But the Fragment Shader will then go to read the texture and find the old data because the Compute Shader’s writes are still trapped in a local cache somewhere.</p>
+</div>
+<div class="paragraph">
+<p>A <strong>Memory Dependency</strong> ensures that data is properly moved between caches and main memory so it can be safely read. This involves two critical steps:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Availability</strong>: This operation "flushes" the data from the source’s local caches so that it is visible to a shared memory pool (like L2 cache or main memory).</p>
+</li>
+<li>
+<p><strong>Visibility</strong>: This operation "invalidates" the local caches of the destination stage, forcing it to read the fresh data from the shared memory pool rather than using whatever stale bits it might already have.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Without both an execution dependency AND a memory dependency, you are living in a world of <strong>hazards</strong>. The most common is the "Read-After-Write" (RAW) hazard, where your fragment shader reads a texture before the compute shader has finished writing to it, resulting in the flickering artifacts or "shadow acne" that are so common in early Vulkan implementations.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_the_practical_handshake"><a class="anchor" href="#_the_practical_handshake"></a>The Practical Handshake</h3>
+<div class="paragraph">
+<p>Think of it as a professional handshake. An execution dependency is the two people agreeing to meet. A memory dependency is one person actually handing the document to the other and the other person making sure they are looking at the new document, not their old notes.</p>
+</div>
+<div class="paragraph">
+<p>In Synchronization 2, we define this handshake using <code>vk::PipelineStageFlagBits2</code> and <code>vk::AccessFlagBits2</code>. The stage flags define the <strong>when</strong> (the execution dependency), and the access flags define the <strong>how</strong> (the memory dependency). By pairing these correctly, you ensure that your data is not only processed in the right order but is also actually there when you go to look for it.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_implementation_caches_and_safety"><a class="anchor" href="#_simple_engine_implementation_caches_and_safety"></a>Simple Engine Implementation: Caches and Safety</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we handle these architectural realities through our <code>MemoryPool</code> class (<code>memory_pool.cpp</code>). When we allocate memory for a buffer or image, we specify the <code>vk::MemoryPropertyFlags</code> to decide its role. For example, our <code>UniformBuffer</code> objects are typically allocated as <code>HostVisible | HostCoherent</code>. This means the CPU can write to them and they are automatically visible to the GPU without a manual <code>flushMappedMemoryRanges</code> call.</p>
+</div>
+<div class="paragraph">
+<p>However, just because they are <strong>coherent</strong> doesn’t mean we can ignore execution dependencies! Even in <code>Simple Engine</code>, if the CPU updates a <code>HostCoherent</code> uniform buffer while the GPU is in the middle of a fragment shader reading from it, we will encounter a <strong>data race</strong>. This is why we still use <code>inFlightFences</code> and semaphores to ensure the GPU has finished using a frame’s resources before the CPU starts modifying them for the next frame.</p>
+</div>
+<div class="paragraph">
+<p>For our textures and vertex buffers, we use <code>DeviceLocal</code> memory for maximum performance. Because these are not host-coherent, we must use <code>vk::DependencyInfo</code> and <code>vk::ImageMemoryBarrier2</code> to explicitly manage the "Availability" and "Visibility" handshakes. This ensures that after a <code>vkCmdCopyBufferToImage</code> command, the data is properly flushed from the transfer unit’s caches and invalidated for the fragment shader’s caches.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_sync2_advantage.html" class="xref page">The Synchronization 2 Advantage</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

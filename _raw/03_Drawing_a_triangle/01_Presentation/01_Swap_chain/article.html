@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Swap chain :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Swap chain</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_checking_for_swap_chain_support">Checking for swap chain support</a></li><li data-level="1"><a href="#_querying_details_of_swap_chain_support">Querying details of swap chain support</a></li><li data-level="1"><a href="#_choosing_the_right_settings_for_the_swap_chain">Choosing the right settings for the swap chain</a><ul><li data-level="2"><a href="#_surface_format">Surface format</a></li><li data-level="2"><a href="#_presentation_mode">Presentation mode</a></li><li data-level="2"><a href="#_swap_extent">Swap extent</a></li></ul></li><li data-level="1"><a href="#_creating_the_swap_chain">Creating the swap chain</a></li><li data-level="1"><a href="#_retrieving_the_swap_chain_images">Retrieving the swap chain images</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan does not have the concept of a "default framebuffer," hence it
+requires an infrastructure that will own the buffers we will render to
+before we visualize them on the screen. This infrastructure is
+known as the <strong>swap chain</strong> and must be created explicitly in Vulkan. The swap
+chain is essentially a queue of images that are waiting to be presented to the
+screen. Our application will acquire such an image to draw to it, and then
+return it to the queue. How exactly the queue works and the conditions for
+presenting an image from the queue depend on how the swap chain is set up. However,
+the general purpose of the swap chain is to synchronize the presentation of
+images with the refresh rate of the screen.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_checking_for_swap_chain_support"><a class="anchor" href="#_checking_for_swap_chain_support"></a>Checking for swap chain support</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Not all graphics cards are capable of presenting images directly to a screen for
+various reasons, for example, because they are designed for servers and don’t
+have any display outputs. Secondly, since image presentation is heavily tied
+into the window system and the surfaces associated with windows, it is not
+part of the Vulkan core. You have to enable the <code>VK_KHR_swapchain</code> device
+extension after querying for its support.</p>
+</div>
+<div class="paragraph">
+<p>We already queried for it in <code>isDeviceSuitable</code> during
+<a href="../00_Setup/03_Physical_devices_and_queue_families.html#_required_extension_check" class="xref page">physical device selection</a>,
+which only selects devices that support every extension within <code>requiredDeviceExtension</code>.
+Note that the Vulkan header file provides a nice macro <code>vk::KHRSwapchainExtensionName</code>
+that is defined as <code>VK_KHR_swapchain</code>. The advantage of using this macro is that the
+compiler will catch misspellings.</p>
+</div>
+<div class="paragraph">
+<p>It should be noted that the availability of a presentation queue,
+as we checked in the previous chapter, implies that the swap chain extension
+must be supported. We already passed <code>requiredDeviceExtension</code> to
+<code>vk::DeviceCreateInfo</code> when
+<a href="../00_Setup/04_Logical_device_and_queues.html" class="xref page">creating the logical device</a>,
+so the extension is enabled and there’s no further device-creation code
+needed here.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_querying_details_of_swap_chain_support"><a class="anchor" href="#_querying_details_of_swap_chain_support"></a>Querying details of swap chain support</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Just checking if a swap chain is available is not enough because it may not
+be compatible with our window surface. Creating a swap chain also
+involves a lot more settings than instance and device creation, so we need to
+query for some more details before we’re able to proceed.</p>
+</div>
+<div class="paragraph">
+<p>There are basically three kinds of properties we need to check:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Basic surface capabilities (min/max number of images in swap chain, min/max
+width and height of images)</p>
+</li>
+<li>
+<p>Surface formats (pixel format, color space)</p>
+</li>
+<li>
+<p>Available presentation modes</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This section covers how to query the structs that include this information. The
+meaning of these structs and exactly which data they contain is discussed in the
+next section.</p>
+</div>
+<div class="paragraph">
+<p>Let’s start with the basic surface capabilities. These properties are
+straightforward to query and are returned into a single
+<code>vk::SurfaceCapabilitiesKHR</code> struct.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR( *surface );</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This function takes the specified <code>vk::SurfaceKHR</code> window surface into account
+when determining the supported capabilities. All the support querying functions
+have that as the first parameter because it is the core component of the swap chain.</p>
+</div>
+<div class="paragraph">
+<p>The next step is about querying the supported surface formats.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::SurfaceFormatKHR&gt; availableFormats = physicalDevice.getSurfaceFormatsKHR( *surface );</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Finally, querying the supported presentation modes works exactly the same way
+with <code>vk::raii::PhysicalDevice::getSurfacePresentModesKHR</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::PresentModeKHR&gt; availablePresentModes = physicalDevice.getSurfacePresentModesKHR( *surface );</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>All the details are available now. Swap chain support is enough for this
+tutorial if there is at least one supported image format and one supported
+presentation mode given the window surface we have.
+It is important that we only try to query for swap chain support after verifying
+that the extension is available.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_the_right_settings_for_the_swap_chain"><a class="anchor" href="#_choosing_the_right_settings_for_the_swap_chain"></a>Choosing the right settings for the swap chain</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>There may still be many different modes of varying optimality in the swap
+chain. We’ll now write a couple of functions to find the right settings for the best
+possible swap chain. There are three types of settings to determine:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Surface format (color depth)</p>
+</li>
+<li>
+<p>Presentation mode (conditions for "swapping" images to the screen)</p>
+</li>
+<li>
+<p>Swap extent (resolution of images in swapchain)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>For each of these settings, we’ll have an ideal value in mind that we’ll go with
+if it’s available, and otherwise we’ll create some logic to find the next best
+thing.</p>
+</div>
+<div class="sect2">
+<h3 id="_surface_format"><a class="anchor" href="#_surface_format"></a>Surface format</h3>
+<div class="paragraph">
+<p>The function for this setting starts out like this. We’ll later pass the
+<code>formats</code> member of the <code>SwapChainSupportDetails</code> struct as argument.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function">vk::SurfaceFormatKHR <span class="hljs-title">chooseSwapSurfaceFormat</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::SurfaceFormatKHR&gt; <span class="hljs-keyword">const</span> &amp;availableFormats)</span>
+</span>{
+    assert(!availableFormats.empty());
+    <span class="hljs-keyword">return</span> availableFormats[<span class="hljs-number">0</span>];
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each <code>vk::SurfaceFormatKHR</code> entry contains a <code>format</code> and a <code>colorSpace</code> member. The
+<code>format</code> member specifies the color channels and types. For example,
+<code>vk::Format::eB8G8R8A8Srgb</code> means that we store the B, G, R and alpha channels in
+that order with an 8-bit unsigned integer for a total of 32 bits per pixel. The
+<code>colorSpace</code> member indicates if the SRGB color space is supported or not using
+the <code>vk::ColorSpaceKHR::eSrgbNonlinear</code> flag.</p>
+</div>
+<div class="paragraph">
+<p>For the color space we’ll use SRGB if it is available, because it <a href="http://stackoverflow.com/questions/12524623/">results in more accurate perceived colors</a>. It is also pretty much the standard color space for images, like the textures we’ll use later on.
+Because of that we should also use an SRGB color format, of which one of the most common ones is <code>vk::Format::eB8G8R8A8Srgb</code>.</p>
+</div>
+<div class="paragraph">
+<p>Let’s go through the list and see if the preferred combination is available:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> formatIt = <span class="hljs-built_in">std</span>::ranges::find_if(
+    availableFormats,
+    [](<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> &amp;format) { <span class="hljs-keyword">return</span> format.format == vk::Format::eB8G8R8A8Srgb &amp;&amp; format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear; });
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If that fails, then we could start ranking the available formats based on
+how "good" they are, but in most cases it’s okay to just settle with the first
+format that is specified.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function">vk::SurfaceFormatKHR <span class="hljs-title">chooseSwapSurfaceFormat</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::SurfaceFormatKHR&gt;&amp; availableFormats)</span> </span>{
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> formatIt = <span class="hljs-built_in">std</span>::ranges::find_if(
+        availableFormats,
+        [](<span class="hljs-keyword">const</span> <span class="hljs-keyword">auto</span> &amp;format) { <span class="hljs-keyword">return</span> format.format == vk::Format::eB8G8R8A8Srgb &amp;&amp; format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear; });
+    <span class="hljs-keyword">return</span> formatIt != availableFormats.end() ? *formatIt : availableFormats[<span class="hljs-number">0</span>];
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_presentation_mode"><a class="anchor" href="#_presentation_mode"></a>Presentation mode</h3>
+<div class="paragraph">
+<p>The presentation mode is arguably the most important setting for the swap chain,
+because it represents the actual conditions for showing images to the screen.
+There are four possible modes available in Vulkan:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::PresentModeKHR::eImmediate</code>: Images submitted by your application are
+transferred to the screen right away, which may result in tearing.</p>
+</li>
+<li>
+<p><code>vk::PresentModeKHR::eFifo</code>: The swap chain is a queue where the display takes
+an image from the front of the queue when the display is refreshed, and the
+program inserts rendered images at the back of the queue. If the queue is full,
+then the program has to wait. This is most similar to vertical sync as found in
+modern games. The moment that the display is refreshed is known as "vertical
+blank".</p>
+</li>
+<li>
+<p><code>vk::PresentModeKHR::eFifoRelaxed</code>: This mode only differs from the previous
+one if the application is late and the queue was empty at the last vertical
+blank. Instead of waiting for the next vertical blank, the image is transferred
+right away when it finally arrives. This may result in visible tearing.</p>
+</li>
+<li>
+<p><code>vk::PresentModeKHR::eMailbox</code>: This is another variation of the second mode.
+Instead of blocking the application when the queue is full, the images that are
+already queued are simply replaced with the newer ones. This mode can be used to
+render frames as fast as possible while still avoiding tearing, resulting in
+fewer latency issues than standard vertical sync. This is commonly known as
+"triple buffering," although the existence of three buffers alone does not
+necessarily mean that the framerate is unlocked.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Only the <code>vk::PresentModeKHR::eFifo</code> mode is guaranteed to be available, so we’ll
+again have to write a function that looks for the best mode that is available:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function">vk::PresentModeKHR <span class="hljs-title">chooseSwapPresentMode</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::PresentModeKHR&gt; <span class="hljs-keyword">const</span> &amp;availablePresentModes)</span>
+</span>{
+    <span class="hljs-keyword">return</span> vk::PresentModeKHR::eFifo;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>I think that <code>vk::PresentModeKHR::eMailbox</code> is a very nice trade-off if
+energy usage is not a concern. It allows us to avoid tearing while still
+maintaining fairly low latency by rendering new images that are as
+up to date as possible right until the vertical blank. On mobile devices,
+where energy usage is more important, you will probably want to use
+<code>vk::PresentModeKHR::eFifo</code> instead. Now, let’s look through the list to see
+if <code>vk::PresentModeKHR::eMailbox</code> is available:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function">vk::PresentModeKHR <span class="hljs-title">chooseSwapPresentMode</span><span class="hljs-params">(<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::PresentModeKHR&gt; <span class="hljs-keyword">const</span> &amp;availablePresentModes)</span>
+</span>{
+    assert(<span class="hljs-built_in">std</span>::ranges::any_of(availablePresentModes, [](<span class="hljs-keyword">auto</span> presentMode) { <span class="hljs-keyword">return</span> presentMode == vk::PresentModeKHR::eFifo; }));
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::ranges::any_of(availablePresentModes,
+                               [](<span class="hljs-keyword">const</span> vk::PresentModeKHR value) { <span class="hljs-keyword">return</span> vk::PresentModeKHR::eMailbox == value; }) ?
+               vk::PresentModeKHR::eMailbox :
+               vk::PresentModeKHR::eFifo;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_swap_extent"><a class="anchor" href="#_swap_extent"></a>Swap extent</h3>
+<div class="paragraph">
+<p>That leaves only one major property, for which we’ll add one last function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function">vk::Extent2D <span class="hljs-title">chooseSwapExtent</span><span class="hljs-params">(vk::SurfaceCapabilitiesKHR <span class="hljs-keyword">const</span> &amp;capabilities)</span>
+</span>{}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The swap extent is the resolution of the swap chain images, and it’s almost
+always exactly equal to the resolution of the window that we’re drawing to <em>in
+pixels</em> (more on that in a moment). The range of the possible resolutions is
+defined in the <code>vk::SurfaceCapabilitiesKHR</code> structure. Vulkan tells us to match
+the resolution of the window by setting the width and height in the
+<code>currentExtent</code> member. However, some window managers do allow us to differ here,
+and this is indicated by setting the width and height in <code>currentExtent</code> to a
+special value: the maximum value of <code>uint32_t</code>. In that case we’ll pick the
+resolution that best matches the window within the <code>minImageExtent</code> and
+<code>maxImageExtent</code> bounds. But we must specify the resolution in the correct unit.</p>
+</div>
+<div class="paragraph">
+<p>GLFW uses two units when measuring sizes: pixels and
+<a href="https://www.glfw.org/docs/latest/intro_guide.html#coordinate_systems">screen coordinates</a>.
+For example, the resolution <code>{WIDTH, HEIGHT}</code> that we specified earlier when
+creating the window is measured in screen coordinates. But Vulkan works with
+pixels, so the swap chain extent must be specified in pixels as well.
+Unfortunately, if you are using a high DPI display (like Apple’s Retina
+display), screen coordinates don’t correspond to pixels. Instead, due to the
+higher pixel density, the resolution of the window in pixel will be larger than
+the resolution in screen coordinates. So if Vulkan doesn’t fix the swap extent
+for us, we can’t just use the original <code>{WIDTH, HEIGHT}</code>. Instead, we must use
+<code>glfwGetFramebufferSize</code> to query the resolution of the window in pixel before
+matching it against the minimum and maximum image extent.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;cstdint&gt; // Necessary for uint32_t</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;limits&gt; // Necessary for std::numeric_limits</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;algorithm&gt; // Necessary for std::clamp</span></span>
+
+...
+
+<span class="hljs-function">vk::Extent2D <span class="hljs-title">chooseSwapExtent</span><span class="hljs-params">(vk::SurfaceCapabilitiesKHR <span class="hljs-keyword">const</span> &amp;capabilities)</span>
+</span>{
+    <span class="hljs-comment">// currentExtent is only set to the special "undefined" value described above</span>
+    <span class="hljs-comment">// when the window manager lets us choose the extent ourselves; any other value</span>
+    <span class="hljs-comment">// means the surface already dictates a fixed extent that we must use as-is.</span>
+    <span class="hljs-keyword">if</span> (capabilities.currentExtent.width != <span class="hljs-built_in">std</span>::numeric_limits&lt;<span class="hljs-keyword">uint32_t</span>&gt;::max())
+    {
+        <span class="hljs-keyword">return</span> capabilities.currentExtent;
+    }
+    <span class="hljs-keyword">int</span> width, height;
+    glfwGetFramebufferSize(window, &amp;width, &amp;height);
+
+    <span class="hljs-keyword">return</span> {
+        <span class="hljs-built_in">std</span>::clamp&lt;<span class="hljs-keyword">uint32_t</span>&gt;(width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+        <span class="hljs-built_in">std</span>::clamp&lt;<span class="hljs-keyword">uint32_t</span>&gt;(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)
+    };
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>clamp</code> function is used here to bound the values of <code>width</code> and
+<code>height</code> between the allowed minimum and maximum extents that are supported
+by the implementation.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_creating_the_swap_chain"><a class="anchor" href="#_creating_the_swap_chain"></a>Creating the swap chain</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now that we have all of these helper functions helping us with the choices we
+have to make at runtime, we finally have all the information necessary to
+create a working swap chain.</p>
+</div>
+<div class="paragraph">
+<p>Create a <code>createSwapChain</code> function that starts out with the results of these
+calls and make sure to call it from <code>initVulkan</code> after logical device creation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initVulkan</span><span class="hljs-params">()</span> </span>{
+    createInstance();
+    setupDebugMessenger();
+    createSurface();
+    pickPhysicalDevice();
+    createLogicalDevice();
+    createSwapChain();
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createSwapChain</span><span class="hljs-params">()</span> </span>{
+    vk::SurfaceCapabilitiesKHR surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR( *surface );
+    swapChainExtent                                = chooseSwapExtent(surfaceCapabilities);
+    <span class="hljs-keyword">uint32_t</span> minImageCount                         = chooseSwapMinImageCount(surfaceCapabilities);
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::SurfaceFormatKHR&gt; availableFormats = physicalDevice.getSurfaceFormatsKHR(*surface);
+    swapChainSurfaceFormat                             = chooseSwapSurfaceFormat(availableFormats);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Aside from these properties, we also have to decide how many images we
+would like to have in the swap chain. The implementation specifies the
+minimum number that it requires to function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-keyword">uint32_t</span> minImageCount = surfaceCapabilities.minImageCount;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>However, simply sticking to this minimum means that we may sometimes have
+to wait on the driver to complete internal operations before we can acquire
+another image to render to. In practice, it’s common to request a few more
+images than the strict minimum to give yourself some headroom - the helper
+function below requests at least three images, while also making sure to not
+exceed the maximum number of images the implementation supports, where <code>0</code> is
+a special value that means there is no maximum:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">uint32_t</span> <span class="hljs-title">chooseSwapMinImageCount</span><span class="hljs-params">(vk::SurfaceCapabilitiesKHR <span class="hljs-keyword">const</span> &amp;surfaceCapabilities)</span>
+</span>{
+    <span class="hljs-keyword">auto</span> minImageCount = <span class="hljs-built_in">std</span>::max(<span class="hljs-number">3u</span>, surfaceCapabilities.minImageCount);
+    <span class="hljs-keyword">if</span> ((<span class="hljs-number">0</span> &lt; surfaceCapabilities.maxImageCount) &amp;&amp; (surfaceCapabilities.maxImageCount &lt; minImageCount))
+    {
+        minImageCount = surfaceCapabilities.maxImageCount;
+    }
+    <span class="hljs-keyword">return</span> minImageCount;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>As is tradition with Vulkan objects, creating the swap chain object requires
+filling in a large structure, to be fair, the swapchain is a fairly complex
+object so it is among the larger createInfo structures in Vulkan:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)">vk::SwapchainCreateInfoKHR swapChainCreateInfo{.surface          = *surface,
+                                               .minImageCount    = minImageCount,
+                                               .imageFormat      = swapChainSurfaceFormat.format,
+                                               .imageColorSpace  = swapChainSurfaceFormat.colorSpace,
+                                               .imageExtent      = swapChainExtent,
+                                               .imageArrayLayers = <span class="hljs-number">1</span>,
+                                               .imageUsage       = vk::ImageUsageFlagBits::eColorAttachment,
+                                               .imageSharingMode = vk::SharingMode::eExclusive,
+                                               .preTransform     = surfaceCapabilities.currentTransform,
+                                               .compositeAlpha   = vk::CompositeAlphaFlagBitsKHR::eOpaque,
+                                               .presentMode      = chooseSwapPresentMode(availablePresentModes),
+                                               .clipped          = <span class="hljs-literal">true</span>};
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">    .imageArrayLayers = <span class="hljs-number">1</span>,</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>imageArrayLayers</code> specifies the number of layers each image consists of.
+This is always <code>1</code> unless you are developing a stereoscopic 3D application.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">    .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>imageUsage</code> bit field specifies what kind of operations we’ll use the images in
+the swap chain for. In this tutorial, we’re going to render directly to them,
+which means that they’re used as color attachment. It is also possible that
+you’ll render images to a separate image first to perform operations like
+post-processing. In that case you may use a value like
+<code>vk::ImageUsageFlagBits::eTransferDst</code> instead and use a memory operation to transfer
+the rendered image to a swap chain image.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">    .imageSharingMode = vk::SharingMode::eExclusive,</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>imageSharingMode</code> specifies how to handle swap chain images that might be used
+across multiple queue families. There are two ways to handle images that are accessed
+from multiple queues:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::SharingMode::eExclusive</code>: An image is owned by one queue family at a time,
+and ownership must be explicitly transferred before using it in another queue
+family. This option offers the best performance.</p>
+</li>
+<li>
+<p><code>vk::SharingMode::eConcurrent</code>: Images can be used across multiple queue
+families without explicit ownership transfers.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>If the queue families differ, then you could use the concurrent mode to avoid having
+to do the ownership chapters, because these involve some concepts that are better
+explained at a later time. Concurrent mode requires you to specify in advance between
+which queue families ownership will be shared using the <code>queueFamilyIndexCount</code> and
+<code>pQueueFamilyIndices</code> parameters. Concurrent mode requires you to specify at least two
+distinct queue families. If the graphics queue family and presentation queue family are
+the same, which will be the case on most hardware, then we should stick to exclusive mode.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">    .preTransform     = surfaceCapabilities.currentTransform,</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We can specify that a certain transform should be applied to images in the swap
+chain if it is supported (<code>supportedTransforms</code> in <code>capabilities</code>), like a
+90-degree clockwise rotation or horizontal flip. To specify that you do not want
+any transformation, simply specify the current transformation.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)">    .compositeAlpha   = vk::CompositeAlphaFlagBitsKHR::eOpaque,</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>compositeAlpha</code> field specifies if the alpha channel should be used for
+blending with other windows in the window system. You’ll almost always want to
+simply ignore the alpha channel, hence <code>vk::CompositeAlphaFlagBitsKHR::eOpaque</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 20 (scrollable)">    .presentMode      = chooseSwapPresentMode(availablePresentModes),
+    .clipped          = <span class="hljs-literal">true</span>};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The <code>presentMode</code> member speaks for itself. If the <code>clipped</code> member is set to
+<code>vk::True</code> then that means that we don’t care about the color of pixels that are
+obscured, for example, because another window is in front of them. Unless you
+really need to be able to read these pixels back and get predictable results,
+you’ll get the best performance by enabling clipping.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">swapChainCreateInfo.oldSwapchain = <span class="hljs-literal">nullptr</span>;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>That leaves one last field, <code>oldSwapChain</code>. With Vulkan, it’s possible that
+your swap chain becomes invalid or unoptimized while your application is
+running, for example, because the window was resized. In that case, the swap chain
+actually needs to be recreated from scratch, and a reference to the old one must
+be specified in this field. This is a complex topic that we’ll learn more about
+in <a href="../04_Swap_chain_recreation.html" class="xref page">a future chapter</a>.
+For now, we’ll assume that we’ll only ever create one swap chain and can leave this
+member to its default <code>nullptr</code>.</p>
+</div>
+<div class="paragraph">
+<p>Now add class members to store the <code>vk::SwapchainKHR</code> object and its images:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::SwapchainKHR swapChain;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Image&gt; swapChainImages;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Creating the swap chain is now as simple as calling the constructor of <code>vk::raii::SwapchainKHR</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 23 (scrollable)">swapChain       = vk::raii::SwapchainKHR( device, swapChainCreateInfo );
+swapChainImages = swapChain.getImages();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The parameters are the logical device and a swap chain creation info.</p>
+</div>
+<div class="paragraph">
+<p>Now run the application to ensure that the swap chain is created
+successfully! If at this point you get an access violation error in
+<code>vkCreateSwapchainKHR</code> or see a message like <code>Failed to find
+'vkGetInstanceProcAddress' in layer SteamOverlayVulkanLayer.dll</code>, then see
+the <a href="../../90_FAQ.html" class="xref page">FAQ entry</a> about the Steam overlay layer.</p>
+</div>
+<div class="paragraph">
+<p>Try removing the <code>swapChainCreateInfo.imageExtent = extent;</code> line with validation layers
+enabled. You’ll see that one of the validation layers immediately catches the
+mistake and a helpful message is printed:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/swap_chain_validation_layer.png" alt="swap chain validation layer">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_retrieving_the_swap_chain_images"><a class="anchor" href="#_retrieving_the_swap_chain_images"></a>Retrieving the swap chain images</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The swap chain has been created now, so all that remains is retrieving the
+handles of the <code>vk::Image</code> objects it contains. We’ll reference these during rendering
+operations in later chapters.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 24 (scrollable)"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Image&gt; swapChainImages = swapChain-&gt;getImages();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>One last thing, store the format and extent we’ve chosen for the swap chain
+images in member variables. We’ll need them in future chapters.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::raii::SwapchainKHR swapChain = <span class="hljs-literal">nullptr</span>;
+<span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::Image&gt; swapChainImages;
+vk::SurfaceFormatKHR   swapChainSurfaceFormat;
+vk::Extent2D           swapChainExtent;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We now have a set of images that can be drawn onto and can be presented to the
+window. The <a href="02_Image_views.html" class="xref page">next chapter</a> will begin to cover how we can set up the images as
+render targets, and then we start looking into the actual graphics pipeline and
+drawing commands!</p>
+</div>
+<div class="paragraph">
+<p><a href="../../_attachments/06_swap_chain_creation.cpp">C++ code</a> /
+<a href="../../_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

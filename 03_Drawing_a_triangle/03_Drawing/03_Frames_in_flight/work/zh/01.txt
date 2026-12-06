@@ -1,0 +1,64 @@
+# Frames in flight -> 在途帧
+
+@@ b001
+在途帧
+
+@@ b002
+现在我们的渲染循环有一个明显的缺陷：必须等上一帧结束才能开始渲染下一帧，这会导致主机（host）不必要地空闲。
+
+@@ b003
+解决这个问题的办法是让多个帧可以同时处于 *在途（in-flight）* 状态，也就是说，让一帧的渲染不去干扰下一帧的录制。怎么做呢？渲染期间会被访问和修改的资源都必须复制一份。因此，我们需要多份命令缓冲区、信号量和栅栏。在后面的章节里，我们还会为其他资源添加多个实例，所以这个概念还会再次出现。
+
+@@ b004
+首先，在程序顶部添加一个常量，用来定义同时处理多少帧：
+
+@@ b006
+我们选择 2 这个数字，是因为不想让 CPU 领先 GPU *太多*。有两个在途帧时，CPU 和 GPU 可以同时各自处理自己的任务。如果 CPU 提前完成，它会等到 GPU 渲染结束再提交更多工作。如果有三个或更多在途帧，CPU 就可能跑在 GPU 前面，增加以帧为单位的延迟。一般来说，额外的延迟并不是我们想要的。但是，让应用程序自己控制在途帧的数量，正是 Vulkan 显式化的又一个例子。
+
+@@ b007
+每一帧都应该有自己的命令缓冲区、一组信号量和一个栅栏。先把它们重命名，然后改成这些对象的 `std::vector`。原本叫 `drawFence` 的单个栅栏，在这里变成了 `inFlightFences`，而不是简单地加一个 `s`，因为我们现在为每个在途帧准备一个栅栏：
+
+@@ b009
+接着我们需要创建多个命令缓冲区。把 `createCommandBuffer` 重命名为 `createCommandBuffers`。然后把命令缓冲区向量的大小调整为 `MAX_FRAMES_IN_FLIGHT`，修改 `vk::CommandBufferAllocateInfo` 让它包含那么多个命令缓冲区，再把目标改成我们的命令缓冲区向量：
+
+@@ b011
+把 `createSyncObjects` 函数改成创建所有这些对象：
+
+@@ b013
+注意，`renderFinishedSemaphores` 的大小由 `swapChainImages.size()` 决定，而不像 `presentCompleteSemaphores` 和 `inFlightFences` 那样由 `MAX_FRAMES_IN_FLIGHT` 决定。这看起来和本章其他地方“每个在途帧都复制一份”的原则不一致，但这是有意为之的。
+
+@@ b014
+我们的每一个同步对象都有**两端**：一端是向它发出信号的东西，另一端是等待它的东西。对 `presentCompleteSemaphores` 和 `inFlightFences` 来说，两端都由我们自己的 `frameIndex` 驱动，所以按 `MAX_FRAMES_IN_FLIGHT` 定大小、用 `frameIndex` 来索引是正确而且足够的。
+
+@@ b015
+`renderFinishedSemaphores` 则不一样：图形队列完成向某个交换链图像的渲染时，它会被发出信号；而呈现引擎在呈现同一幅图像之前会等待它。呈现引擎并不知道我们的 `frameIndex`——它只知道 `vk::raii::SwapchainKHR::acquireNextImage` 交给我们的 `imageIndex`，而我们必须用这个索引来查找应该对哪个 `renderFinishedSemaphores` 条目发出信号、呈现会等待哪一个。由于交换链的图像数量可以（而且取决于呈现模式，经常确实会）多于 `MAX_FRAMES_IN_FLIGHT`，又由于连续调用 `acquireNextImage` 并不保证返回的图像索引会和 `frameIndex` 一样遵循相同的重复模式，按 `frameIndex` 定大小、用 `frameIndex` 索引的信号量，可能被新一帧再次发出信号，而此时呈现引擎还在等待前一帧留下的那次等待。按交换链图像的实际数量来定 `renderFinishedSemaphores` 的大小就完全避开了这个问题：每幅图像都有一个属于自己的信号量，所以不管驱动程序以何种方式分发图像，单凭图像索引就足以让信号和等待始终正确配对。
+
+@@ b016
+为了每一帧都用到正确的对象，我们需要跟踪当前是哪一帧。为此我们将使用一个帧索引：
+
+@@ b018
+`commandBuffer` 现在也是向量了，所以 `recordCommandBuffer` 不能再直接使用它——在函数开头为当前帧的缓冲区添加一个局部引用：
+
+@@ b020
+现在可以修改 `drawFrame` 函数，让它使用正确的对象：
+
+@@ b022
+当然，我们不能忘记每次都前进到下一帧：
+
+@@ b024
+通过取模（%）运算符，我们确保帧索引在每 `MAX_FRAMES_IN_FLIGHT` 个入队的帧之后循环回到开头。
+
+@@ b025
+现在我们已经实现了所有必要的同步，确保入队的工作不会超过 `MAX_FRAMES_IN_FLIGHT` 帧，而且这些帧不会互相踩踏。注意，代码的其他部分——比如最后的清理——依赖像 `vk::raii::Device::waitIdle` 这样更粗糙的同步是没问题的。你应该根据性能需求决定采用哪种方式。
+
+@@ b026
+另外，我们也可以用时间线信号量（timeline semaphore）来代替这里介绍的二值信号量（binary semaphore）。要看时间线信号量的使用示例，请看[计算着色器章节](https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html)。注意，时间线信号量在像那个例子那样同时用到计算队列和图形队列的场景中特别有用。这种简单的二值信号量方法可以看作是更传统的同步方式。
+
+@@ b027
+想通过示例进一步了解同步，可以看看 Khronos 的[这份详尽概览](https://github.com/KhronosGroup/Vulkan-Docs/wiki/Synchronization-Examples#swapchain-image-acquire-and-present)。
+
+@@ b028
+在[下一章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/04_Swap_chain_recreation.html)里，我们会处理一个行为良好的 Vulkan 程序还需要的又一件小事。
+
+@@ b029
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/16_frames_in_flight.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/09_shader_base.frag)

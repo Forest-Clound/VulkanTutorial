@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The clspv Pipeline: OpenCL C to SPIR-V :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The clspv Pipeline: OpenCL C to SPIR-V</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_what_is_clspv">What is clspv?</a></li><li data-level="1"><a href="#_the_compilation_flow">The Compilation Flow</a></li><li data-level="1"><a href="#_using_clspv_in_your_workflow">Using clspv in Your Workflow</a></li><li data-level="1"><a href="#_key_challenges_pointers_and_memory">Key Challenges: Pointers and Memory</a></li><li data-level="1"><a href="#_advantages_of_clspv">Advantages of clspv</a></li></ul></div></aside><div class="sect1">
+<h2 id="_what_is_clspv"><a class="anchor" href="#_what_is_clspv"></a>What is clspv?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>clspv</strong> is an open-source compiler (part of the Google/Khronos ecosystem) that translates OpenCL C source code into a SPIR-V binary that is specifically designed to run as a Vulkan Compute Shader.</p>
+</div>
+<div class="paragraph">
+<p>Unlike the standard OpenCL compiler which targets an OpenCL-specific version of SPIR-V, <code>clspv</code> performs a complex set of transformations to make the code compatible with Vulkan’s more restrictive memory and execution model.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_compilation_flow"><a class="anchor" href="#_the_compilation_flow"></a>The Compilation Flow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you use <code>clspv</code>, your kernel goes through several stages:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Parsing</strong>: The OpenCL C code is parsed using <strong>Clang</strong> (a C-language family front-end for LLVM).</p>
+</li>
+<li>
+<p><strong>LLVM Transformation</strong>: The resulting <strong>LLVM IR</strong> (Low-Level Virtual Machine Intermediate Representation, a platform-independent assembly language) is transformed to remove OpenCL-specific features (like physical pointers or certain built-in variables) that don’t exist in Vulkan.</p>
+</li>
+<li>
+<p><strong>SPIR-V Generation</strong>: The transformed IR is converted into a Vulkan-flavor SPIR-V.</p>
+</li>
+<li>
+<p><strong>Descriptor Mapping</strong>: <code>clspv</code> automatically generates a <strong>Descriptor Set Layout</strong> for your kernel. For example, an OpenCL <code>__global float*</code> buffer might be mapped to a Vulkan Storage Buffer at <code>set=0, binding=0</code>.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_clspv_in_your_workflow"><a class="anchor" href="#_using_clspv_in_your_workflow"></a>Using clspv in Your Workflow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most common way to use <code>clspv</code> is as a command-line tool during your build process:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash">clspv my_kernel.cl -o my_kernel.spv</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You can then load <code>my_kernel.spv</code> into your Vulkan application just like any other compute shader. However, you need to know how <code>clspv</code> mapped your arguments to descriptor bindings. By default, it follows a deterministic mapping based on the order of arguments in your kernel function.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c hljs cpp" data-lang="c" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// OpenCL C Kernel</span>
+<span class="hljs-function">__kernel <span class="hljs-keyword">void</span> <span class="hljs-title">MyKernel</span><span class="hljs-params">(__global <span class="hljs-keyword">float</span>* input, __global <span class="hljs-keyword">float</span>* output)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In Vulkan, this would typically map to:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>input</code>: <code>set=0, binding=0</code> (Storage Buffer)</p>
+</li>
+<li>
+<p><code>output</code>: <code>set=0, binding=1</code> (Storage Buffer)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_key_challenges_pointers_and_memory"><a class="anchor" href="#_key_challenges_pointers_and_memory"></a>Key Challenges: Pointers and Memory</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the biggest hurdles <code>clspv</code> solves is <strong>Pointer Support</strong>. OpenCL C allows arbitrary pointer arithmetic, while standard Vulkan does not. <code>clspv</code> uses the <code>VK_KHR_variable_pointers</code> extension (core in Vulkan 1.1) to emulate this behavior, but it’s much more efficient if you avoid complex pointer-of-pointer math.</p>
+</div>
+<div class="paragraph">
+<p>Vulkan 1.4’s improved support for <strong>Buffer Device Address</strong> has made this even easier, allowing <code>clspv</code> to produce code that is both more portable and higher-performance on modern hardware.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advantages_of_clspv"><a class="anchor" href="#_advantages_of_clspv"></a>Advantages of clspv</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Ahead-of-Time (AOT)</strong>: You don’t need a heavy OpenCL compiler at runtime; just a small SPIR-V binary.</p>
+</li>
+<li>
+<p><strong>Vulkan Integration</strong>: Your OpenCL logic becomes "just another shader" in your existing Vulkan pipeline.</p>
+</li>
+<li>
+<p><strong>Performance</strong>: Because it uses the native Vulkan driver, you get the full performance of the hardware without any translation layer overhead at runtime.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll look at how to handle <strong>Kernel Portability</strong> and ensure your code runs correctly across different vendors.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_setup_and_installation.html" class="xref page">Previous: Setup and Installation</a> | <a href="04_kernel_portability.html" class="xref page">Next: Kernel Portability</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

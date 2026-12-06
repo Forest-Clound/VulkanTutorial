@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Subgroup Shuffles, Broadcasts, and Arithmetic :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Subgroup Shuffles, Broadcasts, and Arithmetic</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_exchanging_data_without_memory">Exchanging Data Without Memory</a></li><li data-level="1"><a href="#_subgroup_broadcasts">Subgroup Broadcasts</a><ul><li data-level="2"><a href="#_glsl_the_subgroup_way">GLSL: The Subgroup Way</a></li></ul></li><li data-level="1"><a href="#_subgroup_shuffles">Subgroup Shuffles</a></li><li data-level="1"><a href="#_subgroup_arithmetic_reductions_and_scans">Subgroup Arithmetic (Reductions and Scans)</a></li><li data-level="1"><a href="#_choosing_the_right_operation">Choosing the Right Operation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_exchanging_data_without_memory"><a class="anchor" href="#_exchanging_data_without_memory"></a>Exchanging Data Without Memory</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the previous section, we introduced the concept of a <strong>Subgroup</strong> as the hardware’s native execution width (e.g., 32 or 64 threads). What makes subgroups truly powerful is the ability to share data between invocations without ever writing to memory. No VRAM, no LDS—just register-to-register communication.</p>
+</div>
+<div class="paragraph">
+<p>This is done through three primary categories of operations: <strong>Broadcasts</strong> (sending one value to all), <strong>Shuffles</strong> (swapping values between specific threads), and <strong>Arithmetic (Reductions/Scans)</strong> (performing math across the whole subgroup).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_broadcasts"><a class="anchor" href="#_subgroup_broadcasts"></a>Subgroup Broadcasts</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The simplest form of subgroup communication is the <strong>Broadcast</strong>. This allows one thread in the subgroup to share its local value with all other threads in the same subgroup.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Slang example of a subgroup broadcast</span>
+<span class="hljs-type">float</span> localValue = computeSomeData();
+<span class="hljs-type">float</span> sharedValue = WaveReadLaneAt(localValue, <span class="hljs-number">0</span>); <span class="hljs-comment">// Everyone gets thread 0's value</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In the example above, every thread in the subgroup will now have the same <code>sharedValue</code>, which was originally unique to thread 0. This is incredibly useful for sharing "anchor" values or configuration data that only one thread needs to calculate or load.</p>
+</div>
+<div class="sect2">
+<h3 id="_glsl_the_subgroup_way"><a class="anchor" href="#_glsl_the_subgroup_way"></a>GLSL: The Subgroup Way</h3>
+<div class="paragraph">
+<p>In GLSL, you use the <code>subgroup</code> intrinsics. This requires enabling the proper extension (usually <code>GL_KHR_shader_subgroup_basic</code> or <code>GL_KHR_shader_subgroup_ballot</code> depending on the operation).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl"><span class="hljs-meta">#extension GL_KHR_shader_subgroup_basic : enable</span>
+
+<span class="hljs-comment">// The GLSL equivalent of a subgroup broadcast</span>
+<span class="hljs-type">float</span> localValue = computeSomeData();
+<span class="hljs-type">float</span> sharedValue = subgroupBroadcast(localValue, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_shuffles"><a class="anchor" href="#_subgroup_shuffles"></a>Subgroup Shuffles</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While a broadcast sends one value to everyone, a <strong>Shuffle</strong> allows for more complex patterns. You can think of it as a <strong>permutation,</strong> (a rearrangement) of the registers across the subgroup.</p>
+</div>
+<div class="paragraph">
+<p>In Slang, we can use <code>WaveReadLaneAt</code> for general indexing, or more specific functions for relative movements.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// Every thread "swaps" its value with its neighbor (assuming 32 threads)</span>
+<span class="hljs-type">uint</span> neighborIdx = (WaveGetLaneIndex() + <span class="hljs-number">1</span>) % <span class="hljs-number">32</span>;
+<span class="hljs-type">float</span> neighborValue = WaveReadLaneAt(localValue, neighborIdx);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Modern GPUs also support more specialized shuffles like <code>WaveReadLaneFirst</code> and bitwise shuffles. These are often more efficient than a general shuffle because they map directly to hardware data-paths.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_subgroup_arithmetic_reductions_and_scans"><a class="anchor" href="#_subgroup_arithmetic_reductions_and_scans"></a>Subgroup Arithmetic (Reductions and Scans)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Beyond just moving data, subgroups can perform math across all threads in a single instruction. These are called <strong>Reductions</strong> and <strong>Scans</strong>.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Subgroup Reduction</strong>: Combines values from all threads into a single result (e.g., <code>WaveActiveSum</code>, <code>WaveActiveMin</code>, <code>WaveActiveMax</code>).</p>
+</li>
+<li>
+<p><strong>Subgroup Scan (Inclusive/Exclusive)</strong>: Each thread receives the partial sum (or min/max) of all threads up to its own index. In an <strong>inclusive</strong> scan, the current thread’s value is included; in an <strong>exclusive</strong> scan, it is not.</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-comment">// Calculate the sum of all local values in the subgroup</span>
+<span class="hljs-type">float</span> subgroupTotal = WaveActiveSum(localValue);
+
+<span class="hljs-comment">// Each thread gets the sum of all values from threads with a lower ID</span>
+<span class="hljs-type">float</span> runningSum = WavePrefixSum(localValue);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>These operations are the building blocks of high-performance prefix sums, <strong>stream compaction</strong> (filtering an array to only active elements), and parallel reductions. Instead of writing a complex multi-pass kernel that uses shared memory and barriers, you can often do the same work within a single subgroup in just a few cycles.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_choosing_the_right_operation"><a class="anchor" href="#_choosing_the_right_operation"></a>Choosing the Right Operation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While it’s tempting to use subgroup operations everywhere, remember that they only work within a single subgroup. If you need to share data across an entire 1024-thread workgroup, you will still need to use <strong>Shared Memory (LDS)</strong> to bridge the gap between subgroups.</p>
+</div>
+<div class="paragraph">
+<p>However, a "subgroup-first" approach is often the fastest. Perform as much work as possible within the subgroup, and only use LDS when you absolutely must communicate with another subgroup.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction to Subgroups</a> | <a href="03_subgroup_partitioning.html" class="xref page">Next: Subgroup Partitioning</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

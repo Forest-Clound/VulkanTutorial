@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>External Image Negotiation :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">External Image Negotiation</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_inversion_of_control_the_swapchain_provider">The Inversion of Control: The Swapchain Provider</a></li><li data-level="1"><a href="#_enumerating_swapchain_formats">Enumerating Swapchain Formats</a></li><li data-level="1"><a href="#_creating_the_xrswapchain">Creating the XrSwapchain</a></li><li data-level="1"><a href="#_retrieving_the_raw_images">Retrieving the Raw Images</a></li><li data-level="1"><a href="#_why_zero_copy_matters_the_compositor_pipeline">Why "Zero-Copy" Matters: The Compositor Pipeline</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a standard Vulkan application, we use <code>vkCreateSwapchainKHR</code> to create a surface-bound swapchain. In OpenXR, we replace this entire mechanism with the <code>XrSwapchain</code>. Instead of the operating system’s windowing system managing the buffers, the <strong>XR Runtime</strong> acts as our swapchain provider.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Inverting the ownership of the swapchain is a fundamental architectural change required by OpenXR. You must negotiate with the runtime to retrieve the images that your engine will render into.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_inversion_of_control_the_swapchain_provider"><a class="anchor" href="#_the_inversion_of_control_the_swapchain_provider"></a>The Inversion of Control: The Swapchain Provider</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand this negotiation, you must shift your mindset. In a desktop app, <strong>you</strong> create the swapchain and the OS <strong>consumes</strong> it. In OpenXR, the <strong>Runtime acts as the swapchain provider</strong>, creating the images and "lending" them to you.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>VRAM Allocation</strong>: The runtime allocates the VRAM and manages the memory layout, ensuring the images are allocated in a memory region visible to both your engine and the compositor process.</p>
+</li>
+<li>
+<p><strong>Memory Tiling and Alignment</strong>: The runtime chooses the optimal tiling and alignment for its internal compositor, ensuring that it can read your frames with maximum bandwidth.</p>
+</li>
+<li>
+<p><strong>Efficiency</strong>: By providing the images directly, the runtime can perform <strong>Zero-Copy</strong> hand-offs. When you finish rendering, the runtime takes that exact same memory and uses it for the final compositor pass.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enumerating_swapchain_formats"><a class="anchor" href="#_enumerating_swapchain_formats"></a>Enumerating Swapchain Formats</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The first step is to query the runtime for its supported <code>VkFormat</code> list using <code>xrEnumerateSwapchainFormats</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">uint32_t</span> formatCount = <span class="hljs-number">0</span>;
+xrEnumerateSwapchainFormats(xrSession, <span class="hljs-number">0</span>, &amp;formatCount, <span class="hljs-literal">nullptr</span>);
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">int64_t</span>&gt; <span class="hljs-title">formats</span><span class="hljs-params">(formatCount)</span></span>;
+xrEnumerateSwapchainFormats(xrSession, formatCount, &amp;formatCount, formats.data());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>It is important to note that OpenXR returns these as <code>int64_t</code> values, which we must cast to <code>VkFormat</code> (or <code>vk::Format</code> in our RAII engine). Usually, we want a high-dynamic-range (<strong>HDR</strong>) format like <code>VK_FORMAT_R16G16B16A16_SFLOAT</code> or a standard <strong>SRGB</strong> format like <code>VK_FORMAT_R8G8B8A8_SRGB</code>.</p>
+</div>
+<div class="paragraph">
+<p><strong>Advanced: Handling Format and Usage Restrictions</strong>:
+While OpenXR limits the available swapchain formats to a specific enumerated list, Vulkan allows you to go further:
+*   <strong>Custom Internal Formats</strong>: You can render to a custom internal format (such as a highly optimized compressed format) and perform a final <strong>Image Copy</strong> or <strong>Blit</strong> to the OpenXR-supported swapchain at the last moment.
+*   <strong>Storage Image Usage</strong>: Some runtimes may not support <code>VK_IMAGE_USAGE_STORAGE_BIT</code> for their swapchain images. In these cases, you can use Vulkan to create a separate storage image, perform your compute work, and copy the results into the XR swapchain.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_creating_the_xrswapchain"><a class="anchor" href="#_creating_the_xrswapchain"></a>Creating the XrSwapchain</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once we have chosen a format, we fill out an <code>XrSwapchainCreateInfo</code> structure using designated initializers.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">XrSwapchainCreateInfo createInfo{
+    .type = XR_TYPE_SWAPCHAIN_CREATE_INFO,
+    .format = chosenVulkanFormat,
+    .sampleCount = <span class="hljs-number">1</span>,
+    .width = viewWidth,
+    .height = viewHeight,
+    .faceCount = <span class="hljs-number">1</span>,
+    .arraySize = <span class="hljs-number">1</span>, <span class="hljs-comment">// 1 for standard mono/stereo, more for multiview</span>
+    .mipCount = <span class="hljs-number">1</span>
+};
+
+XrSwapchain xrSwapchain;
+xrCreateSwapchain(xrSession, &amp;createInfo, &amp;xrSwapchain);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_retrieving_the_raw_images"><a class="anchor" href="#_retrieving_the_raw_images"></a>Retrieving the Raw Images</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>After creating the <code>XrSwapchain</code>, we need to get the actual <code>VkImage</code> handles so we can wrap them in our engine’s abstractions. We use <code>xrEnumerateSwapchainImages</code> to retrieve an array of <code>XrSwapchainImageVulkanKHR</code> structures.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-keyword">uint32_t</span> imageCount = <span class="hljs-number">0</span>;
+xrEnumerateSwapchainImages(xrSwapchain, <span class="hljs-number">0</span>, &amp;imageCount, <span class="hljs-literal">nullptr</span>);
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;XrSwapchainImageVulkanKHR&gt; <span class="hljs-title">xrImages</span><span class="hljs-params">(imageCount, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR})</span></span>;
+xrEnumerateSwapchainImages(xrSwapchain, imageCount, &amp;imageCount, (XrSwapchainImageBaseHeader*)xrImages.data());</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each <code>XrSwapchainImageVulkanKHR</code> contains a <code>VkImage</code> handle. It is these handles that we will feed into our engine’s RAII system.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_zero_copy_matters_the_compositor_pipeline"><a class="anchor" href="#_why_zero_copy_matters_the_compositor_pipeline"></a>Why "Zero-Copy" Matters: The Compositor Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By negotiating the images this way, we ensure a <strong>Zero-Copy</strong> hand-off. When we finish rendering, we don’t copy our frame to a separate buffer. Instead, we simply signal to the runtime that we are done with its image. The runtime then takes that exact same memory and uses it for the final compositor pass (distortion correction, chromatic aberration, etc.).</p>
+</div>
+<div class="paragraph">
+<p>This efficiency is the difference between a high-performance 90Hz experience and a laggy, uncomfortable one. In the next section, we’ll see how to wrap these raw Vulkan handles into the engine’s <code>vk::raii</code> abstractions.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrEnumerateSwapchainFormats">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_raii_resource_integration.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

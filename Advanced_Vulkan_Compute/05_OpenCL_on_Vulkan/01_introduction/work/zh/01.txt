@@ -1,0 +1,151 @@
+# Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/01_introduction 译文 1/2（b001–b050）
+
+@@ b001
+异构生态：Vulkan 上的 OpenCL
+
+@@ b002
+简介
+
+@@ b003
+Vulkan 常被视为 OpenGL 的“现代继任者”，主要面向实时图形。然而，在 **HPC**（High-Performance Computing，高性能计算）和 **GPGPU**（General-Purpose GPU programming，通用 GPU 编程）的世界里，**OpenCL** 十多年来一直是行业标准。物理、金融建模和科学模拟领域的数百万行遗留代码都是用 OpenCL C 写成的。
+
+@@ b004
+直到最近，在只有 Vulkan 驱动的系统上运行 OpenCL 代码还是个不小的难题。但多亏了 **Vulkan 1.4** 生态以及 `clspv` 和 `clvk` 这样的工具，这道鸿沟终于被填平了。
+
+@@ b005
+更大的生态圈：pocl 与 ANGLE
+
+@@ b006
+本章聚焦于 `clvk`，但另外两个仍在活跃开发的实现也值得了解：它们借助同一个 `clspv` 编译器把 OpenCL 架在 Vulkan 之上。两者都受本章通篇所述的 `clspv` 内核兼容性约束（循环边界必须是编译期常量等），因此这里的内容可以直接套用到它们身上。
+
+@@ b007
+pocl——Portable Computing Language（可移植计算语言）
+
+@@ b008
+[pocl](https://portablecl.org/)（MIT 许可证）是一个完整的 OpenCL 3.0 运行时（runtime），它的主力编译器基础设施是 **LLVM/Clang**，而不是 `clspv`。它的 Vulkan 驱动只是个次要后端，*确实*会调用 `clspv` 来编译内核（kernel），但 pocl 招牌式的强项是它的 **CPU 和 Intel Level Zero GPU 路径**——截至 pocl 7.0 发布（2025 年 1 月），这两条路径都已取得符合 Khronos 规范的 OpenCL 3.0 认证。
+
+@@ b009
+*表 1. pocl 的优势*
+
+@@ b010
+优势 | 说明
+
+@@ b011
+CPU 作为一等公民设备 | pocl 的 CPU 路径（x86-64、ARM64、RISC-V）面向生产环境且符合规范，一致性测试套件（CTS）通过率约 \~100%，这是 `clvk` 这类纯 Vulkan 运行时给不了的。这样，一套 pocl 安装就能在同一个 ICD（Installable Client Driver，可安装客户端驱动）之下服务系统里的每一台设备——从服务器 CPU 到独立 GPU。
+
+@@ b012
+一套运行时、多个目标 | 同一个 pocl 二进制文件可以同时分发到 CPU、Intel GPU（Level Zero）、NVIDIA（libCUDA）和 Vulkan。这对需要可移植回退路径的 HPC 工作负载很有价值。
+
+@@ b013
+SYCL 后端 | pocl 可以充当 DPC/SYCL 应用的 OpenCL 后端，把它的适用范围扩大到现代异构 C 代码。
+
+@@ b014
+接受 SPIR-V 和 LLVM bitcode | 除了 OpenCL C 源码，pocl 还接受预编译好的 SPIR-V 1.4/1.5 和 LLVM bitcode 作为程序输入，让工具链集成更灵活。
+
+@@ b015
+实验性内建内核（DBK） | pocl 7.x 新增了厂商中立的内建内核，覆盖 GEMM、JPEG 和 ONNX 推理——这类工作负载正适合在裸计算着色器之上加一层分发抽象。
+
+@@ b016
+*表 2. pocl 的劣势（专门看 Vulkan 路径）*
+
+@@ b017
+劣势 | 说明
+
+@@ b018
+Vulkan 驱动无人维护 | pocl 自己的文档把 Vulkan 后端标注为“INCOMPLETE，没有活跃的维护者。欢迎提交 Pull Request”。`clvk` 得到了积极维护并且符合 Khronos 规范；pocl 的 Vulkan 驱动则“成熟度低、测试有限”，也没有公布 CTS 通过率。
+
+@@ b019
+Vulkan 上只有 OpenCL 1.2 的子集 | pocl 的 CPU 和 Level Zero 路径都支持 OpenCL 3.0，但它的 Vulkan 驱动只暴露了 OpenCL 1.2 API 的大部分内容。
+
+@@ b020
+Vulkan 上不支持图像/采样器 | 只支持纯缓冲区的工作负载；图像对象和采样器在 Vulkan 路径上都没有实现。
+
+@@ b021
+构建复杂度 | pocl 的 Vulkan 驱动需要单独构建 `clspv`（用一份独立的 LLVM checkout，通过 `CLSPV_DIR` 指定），而 `clvk` 把 `clspv` 作为 CMake 子项目直接附带。
+
+@@ b022
+独立 GPU 上没有 `CL_MEM_USE_HOST_PTR` | 主机指针别名（host-pointer aliasing）常用来避免拷贝，但在独立 GPU 的 Vulkan 设备上不受支持。
+
+@@ b023
+简而言之：如果你需要一个在 CPU 或 Intel 硬件上有认证一致性的**可移植 CPU+GPU 运行时**，那就选 pocl。它的 Vulkan 路径还没有达到生产环境可用的程度，做 GPU 计算时不要用它替代 `clvk`。
+
+@@ b024
+ANGLE——Almost Native Graphics Layer Engine（近似原生图形层引擎）
+
+@@ b025
+[ANGLE](https://chromium.googlesource.com/angle/angle) 是 Google 的跨平台 OpenGL ES / EGL 转换层（translation layer），用在 Chrome 和 Chromium 内部。OpenCL 是一个**次要的、明确标注为实验性**的特性，加进来是为了在同一个 Vulkan 上下文里实现图形-计算互操作。它的 OpenCL 实现位于 `src/libOpenCL/` 和 `src/libANGLE/renderer/vulkan/CL*Vk.cpp`。
+
+@@ b026
+在运行时，ANGLE 的 Vulkan 后端会调用 `ClspvCompileSource()`，经由与 `clvk` 相同的 `clspv` 编译流程把 OpenCL C 编译成 SPIR-V。它支持一个三阶段模型（源码 → LLVM bitcode → 可执行的 SPIR-V），因而可以做二进制缓存，并且在创建 `VkShaderModule` 之前先校验 SPIR-V。
+
+@@ b027
+*表 3. ANGLE 的优势*
+
+@@ b028
+优势 | 说明
+
+@@ b029
+`cl_khr_external_memory`——零拷贝的图形-计算互操作 | ANGLE 的 Vulkan 后端实现了 `cl_khr_external_memory`，允许 OpenCL 缓冲区直接以别名（alias）方式落到 `VkBuffer` 或 `VkImage` 上。主线版 `clvk` 明确**没有**实现这个扩展。对于渲染+计算混合的管线（例如完全在 GPU 上对渲染好的帧做后处理、不做回读），ANGLE 是目前唯一能省掉这次拷贝的基于 `clspv` 的运行时。
+
+@@ b030
+完整的图像支持 | ANGLE 实现了全套 `enqueueRead/Write/Copy/FillImage`、`enqueueMapImage` 和 `enqueueCopyImageToBuffer` 接口，而这正是 pocl 的 Vulkan 驱动完全缺失的部分。
+
+@@ b031
+直通后端 | 在装有厂商原生 OpenCL 驱动的系统上，ANGLE 可以直接转发调用、不付 `clspv` 的开销，同时仍对外暴露统一的 ICD 接口——这对混合硬件的 CI 环境很有用。
+
+@@ b032
+开发活跃 | 由 Chromium 团队支持，配有持续集成基础设施。
+
+@@ b033
+*表 4. ANGLE 的劣势*
+
+@@ b034
+劣势 | 说明
+
+@@ b035
+OpenCL 是明说的实验性功能 | README 把它描述成进行中的工作。ANGLE 的首要使命是 OpenGL ES 转换；OpenCL 层的存在是为了服务 Chromium 的内部需求，而不是作为一个通用运行时。
+
+@@ b036
+从未提交 Khronos 一致性认证 | ANGLE 的 Vulkan 路径和其他任何路径都没有为 OpenCL 一致性测试提交过认证，而 `clvk`（符合规范）和 pocl 的 CPU 路径（符合规范）都提交过。
+
+@@ b037
+Chromium 构建系统 | ANGLE 使用 Chromium 的 depot_tools 配 `gn`/`ninja`。在 Chromium checkout 之外独立构建是有文档可查的，但对本就不在这个生态里的开发者来说并不轻松。
+
+@@ b038
+不作为独立 ICD 分发 | `clvk` 和 pocl 都是拿来即用的 `libOpenCL.so` 替代品。ANGLE 的 OpenCL 层主要在 Chrome 内部使用；被独立采用、当作计算运行时的情况很少见。
+
+@@ b039
+同样受 `clspv` 的内核限制 | 默认没有 `double`、循环边界必须是编译期常量——与本章通篇记录的约束一模一样。
+
+@@ b040
+简而言之：如果你在构建一个**渲染+计算混合管线**，并且确实需要 OpenCL 与 Vulkan 内存对象之间的零拷贝共享，可以考虑 ANGLE。但它今天还不是 `clvk` 的通用替代品。
+
+@@ b041
+一览
+
+@@ b042
+|| `clvk` | pocl（Vulkan 路径） | ANGLE（Vulkan 路径）
+
+@@ b043
+主要用途 | Vulkan GPU 上的 OpenCL | 可移植的 OpenCL（CPU 优先） | GL ES 转换（CL 是次要目标）
+
+@@ b044
+编译器后端 | clspv（自带） | clspv（必须单独构建） | clspv（运行时调用）
+
+@@ b045
+OpenCL 版本（Vulkan 路径） | 3.0 | \~1.2 子集 | 1.x–3.0（进行中）
+
+@@ b046
+是否符合 Khronos 规范 | 是 | 否（Vulkan 驱动不完整） | 否（实验性）
+
+@@ b047
+图像支持 | 是 | 否 | 是
+
+@@ b048
+`cl_khr_external_memory` | 否 | 否 | 是
+
+@@ b049
+独立 ICD | 是 | 是 | 主要在 Chromium 内部
+
+@@ b050
+维护状态 | 活跃 | Vulkan 驱动无人维护 | 活跃（Chromium）

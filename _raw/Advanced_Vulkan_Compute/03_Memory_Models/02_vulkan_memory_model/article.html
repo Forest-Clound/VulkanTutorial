@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Vulkan Memory Model: Availability, Visibility, and Domain Operations :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Vulkan Memory Model: Availability, Visibility, and Domain Operations</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_three_pillars_of_synchronization">The Three Pillars of Synchronization</a><ul><li data-level="2"><a href="#_the_flow_of_data">The Flow of Data</a></li></ul></li><li data-level="1"><a href="#_happens_before_and_execution_barriers">Happens-Before and Execution Barriers</a></li><li data-level="1"><a href="#_why_you_need_to_care">Why You Need to Care</a></li><li data-level="1"><a href="#_data_races_and_undefined_behavior">Data Races and Undefined Behavior</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a GPU, you have thousands of threads running concurrently across multiple compute units, each with its own hierarchical caches (L1 - Level 1, L2 - Level 2, etc.) Because of this, it’s not enough to simply write a value to a buffer and expect another thread to see it immediately.</p>
+</div>
+<div class="paragraph">
+<p>Instead, you need to follow a formal protocol to ensure that data written by one part of the device is available and visible to another. This protocol is defined by the <strong>Vulkan Memory Model</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_three_pillars_of_synchronization"><a class="anchor" href="#_the_three_pillars_of_synchronization"></a>The Three Pillars of Synchronization</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When you want to share data between two different operations, (e.g., a write in one thread and a read in another), you need to establish a <strong>Happens-Before</strong> relationship. This is done through three distinct operations:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Availability Operation</strong>: This ensures that data written to a local cache is "pushed" out to a domain that is accessible to other operations. Think of this as flushing a cache.</p>
+</li>
+<li>
+<p><strong>Visibility Operation</strong>: This ensures that data that is available in a shared domain is "pulled" into the local cache of the thread that needs to read it. Think of this as invalidating a local cache so it’s forced to read fresh data.</p>
+</li>
+<li>
+<p><strong>Memory Domain</strong>: This is the common "meeting ground" where availability and visibility operations meet (usually the L2 cache or VRAM).</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="_the_flow_of_data"><a class="anchor" href="#_the_flow_of_data"></a>The Flow of Data</h3>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">Thread A (Write) -&gt; Availability Operation (Make Available)
+                            |
+                     [Memory Domain]
+                            |
+Thread B (Read)  &lt;- Visibility Operation (Make Visible)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_happens_before_and_execution_barriers"><a class="anchor" href="#_happens_before_and_execution_barriers"></a>Happens-Before and Execution Barriers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A "Happens-Before" relationship is established when an execution barrier (like <code>vkCmdPipelineBarrier2</code>) is used to synchronize two operations. This barrier specifies:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>srcStageMask/dstStageMask</strong>: Which stages of the pipeline must complete before the next stages can begin.</p>
+</li>
+<li>
+<p><strong>srcAccessMask/dstAccessMask</strong>: Which memory operations are being performed (writes vs. reads).</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In Vulkan 1.4, these masks have been simplified and unified with <strong>Synchronization 2</strong>, which we’ll use throughout this tutorial. For example, a barrier between two compute dispatches might look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">vk::BufferMemoryBarrier2 bufferBarrier {
+    .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+    .srcAccessMask = vk::AccessFlagBits2::eShaderWrite, <span class="hljs-comment">// Availability</span>
+    .dstStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+    .dstAccessMask = vk::AccessFlagBits2::eShaderRead   <span class="hljs-comment">// Visibility</span>
+};
+
+vk::DependencyInfo dependencyInfo {
+    .bufferMemoryBarrierCount = <span class="hljs-number">1</span>,
+    .pBufferMemoryBarriers = &amp;bufferBarrier
+};
+<span class="hljs-comment">// ...</span>
+commandBuffer.pipelineBarrier2(dependencyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_you_need_to_care"><a class="anchor" href="#_why_you_need_to_care"></a>Why You Need to Care</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you skip these steps, your kernel might appear to work on one GPU but fail on another. This is because different architectures have different cache coherency strategies. NVIDIA’s caches might behave differently than AMD’s or Intel’s — and mobile tile-based GPUs from Arm or Qualcomm, with their unified memory and on-chip tile buffers, are different again. A kernel that "happens to work" on your discrete desktop card without proper barriers is especially likely to break on a phone, which makes the memory model <strong>more</strong> important on mobile, not less. The read-back discipline this implies on unified-memory devices is covered in <a href="../12_Mobile_and_Embedded_Compute/02_android_compute.html" class="xref page">Compute on Android</a>.</p>
+</div>
+<div class="paragraph">
+<p>The Vulkan Memory Model is your way of telling the driver exactly what you need, so it can emit the minimal set of hardware instructions to keep your data safe without sacrificing performance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_data_races_and_undefined_behavior"><a class="anchor" href="#_data_races_and_undefined_behavior"></a>Data Races and Undefined Behavior</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When two threads access the same memory location and at least one of them is a write, and they aren’t synchronized by a "Happens-Before" relationship, you have a <strong>Data Race</strong>.</p>
+</div>
+<div class="paragraph">
+<p>In Vulkan, data races result in <strong>Undefined Behavior</strong>. This doesn’t just mean you get the wrong value; it could mean you read old data, partially updated data, or even crash the GPU if the race condition leads to an out-of-bounds access or a malformed pointer.</p>
+</div>
+<div class="paragraph">
+<p>Next, we’ll see how to apply these concepts to <strong>Shared Memory (LDS)</strong>, which is much faster than global VRAM.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_shared_memory_lds.html" class="xref page">Next: Shared Memory (LDS)</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

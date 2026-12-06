@@ -1,0 +1,136 @@
+b001 h1       L10    | Element-Wise Operations
+b002 h2       L12    | Introduction
+b003 p        L14    | Element-wise operations are the simplest ML operations and an excellent starting point for implementing neural network layers in Vulkan compute shaders. These operations apply the same function independently to every element in a tensor—no dependencies between elements, perfect parallelism, straightforward implementation.
+b004 p        L16    | Think about what "element-wise" means: you have a tensor (a multi-dimensional array of numbers), and you apply the same function to each element independently. If you have a tensor with 1 million elements, you perform 1 million independent function evaluations. There’s no communication between elements, no shared state, no complex dependencies. This makes element-wise operations embarrassingly parallel—perfect for GPUs.
+b005 p        L18    | Activation functions are the most common element-wise operations in neural networks. As we learned in the ML Inference Pipeline chapter, activation functions introduce non-linearity, allowing neural networks to learn complex patterns. During inference, activation functions are applied after most layers: convolution → activation, fully connected → activation, normalization → activation. They’re everywhere, and they need to be fast.
+b006 p        L20    | This chapter covers implementing the most common activation functions as Vulkan compute shaders: ReLU (the workhorse of modern networks), sigmoid (still used in specific contexts), and tanh (common in recurrent networks). We’ll discuss parallelization strategies, numerical stability considerations, and performance optimization techniques that apply to all element-wise operations.
+b007 h2       L22    | Why Element-Wise Operations Matter
+b008 p        L24    | Before diving into implementations, let’s understand why these operations are important and what makes them challenging despite their simplicity.
+b009 h3       L26    | Computational Intensity
+b010 p        L28    | Element-wise operations are computationally cheap—each element requires just a few arithmetic operations. ReLU is literally `max(0, x)`, which is a single comparison and selection. Sigmoid requires an exponential, which is more expensive but still just a handful of operations.
+b011 p        L30    | The challenge isn’t the computation itself—it’s the memory bandwidth. For a tensor with 1 million float32 elements, you’re reading 4MB of input data and writing 4MB of output data. On a GPU with 500 GB/s memory bandwidth, that’s 8MB / 500 GB/s ≈ 16 microseconds just for memory transfers. The actual computation might take only a few microseconds.
+b012 p        L32    | This means element-wise operations are **memory-bound**, not compute-bound. Your optimization focus should be on memory access patterns, not arithmetic efficiency. Coalesced memory access, cache utilization, and minimizing redundant transfers matter more than shaving a few instructions off the computation.
+b013 h3       L34    | Fusion Opportunities
+b014 p        L36    | Because element-wise operations are so cheap, running them as separate compute dispatches is wasteful. Each dispatch has overhead: binding pipelines, updating descriptor sets, issuing commands, synchronizing. For a simple ReLU that takes microseconds to execute, the overhead might be larger than the actual work.
+b015 p        L38    | The solution is **operation fusion**: combining multiple operations into a single compute shader. Instead of:
+b016 code none     L41    (1 lines, kept as is)
+b017 p        L44    | You do:
+b018 code none     L47    (1 lines, kept as is)
+b019 p        L50    | The intermediate result never touches memory—it stays in registers. This eliminates memory bandwidth, reduces latency, and improves throughput. We’ll discuss fusion strategies later in this chapter.
+b020 h3       L52    | Numerical Stability
+b021 p        L54    | Some activation functions involve exponentials or divisions, which can cause numerical issues. Sigmoid computes `1 / (1 + exp(-x))`. For large negative x, `exp(-x)` overflows to infinity. For large positive x, `exp(-x)` underflows to zero, and you’re computing `1 / 1 = 1`, which is correct, but the intermediate overflow is problematic.
+b022 p        L56    | Numerical stability isn’t just academic—it causes real bugs. Your network might work fine during testing with small inputs, then fail in production when it encounters edge cases. We’ll cover stable implementations for each activation function.
+b023 h2       L58    | ReLU: The Simplest Activation
+b024 p        L60    | ReLU (Rectified Linear Unit) is the most common activation function in modern neural networks. It’s defined as:
+b025 code none     L63    (1 lines, kept as is)
+b026 p        L66    | If the input is positive, output it unchanged. If it’s negative, output zero. That’s it. No exponentials, no divisions, just a comparison and a selection.
+b027 h3       L68    | Why ReLU Dominates
+b028 p        L70    | ReLU became the default activation function for deep networks because it solves the vanishing gradient problem that plagued sigmoid and tanh. During training, gradients flow backward through the network. With sigmoid, gradients get multiplied by small numbers (the sigmoid derivative is at most 0.25), and after many layers, gradients vanish to nearly zero. Early layers stop learning.
+b029 p        L72    | ReLU’s gradient is simple: 1 for positive inputs, 0 for negative inputs. No multiplication by small numbers, no vanishing. This allows training much deeper networks—hundreds of layers instead of just a few dozen.
+b030 p        L74    | For inference (our focus), ReLU’s advantage is speed. It’s the cheapest activation function to compute, making it ideal for real-time applications.
+b031 h3       L76    | Slang Implementation
+b032 p        L78    | Here’s the complete Slang compute shader for ReLU:
+b033 code slang    L81    (26 lines, kept as is)
+b034 p        L109   | Let’s break this down:
+b035 p        L111   | **Work Group Size**: We use `local_size_x = 256`, meaning each work group has 256 threads. This is a good default for most GPUs—large enough to hide latency, small enough to not exhaust resources. You might tune this for your specific hardware.
+b036 p        L113   | **Memory Layout**: Input and output are simple float arrays. We use `readonly` and `writeonly` qualifiers to help the compiler optimize memory access. The GPU knows it doesn’t need to worry about read-after-write hazards.
+b037 p        L115   | **Push Constants**: We pass the number of elements via push constants. This is faster than using a uniform buffer for small amounts of data. Push constants are embedded directly in the command buffer.
+b038 p        L117   | **Bounds Checking**: The `if (global_id >= pc.num_elements)` check handles cases where the number of elements isn’t a multiple of the work group size. Without this, threads beyond the array bounds would access invalid memory.
+b039 p        L119   | **The Computation**: `max(0.0, value)` is the entire ReLU operation. The GPU compiles this to a single instruction on most hardware.
+b040 h3       L121   | Dispatching the Shader
+b041 p        L123   | Here’s how you dispatch this shader from your Vulkan application:
+b042 code cpp      L126   (38 lines, kept as is)
+b043 p        L166   | The key calculation is the number of work groups: `(numElements + 255) / 256`. This is ceiling division—we round up to ensure we have enough threads to cover all elements.
+b044 h3       L168   | Performance Considerations
+b045 p        L170   | ReLU is so fast that the bottleneck is almost always memory bandwidth, not computation. Here are strategies to maximize performance:
+b046 p        L172   | **Coalesced Memory Access**: Our shader accesses memory sequentially—thread 0 reads element 0, thread 1 reads element 1, etc. This allows the GPU to coalesce multiple reads into a single memory transaction. If threads accessed memory randomly, performance would drop significantly.
+b047 p        L174   | **Vectorization**: Instead of processing one float per thread, you can process multiple floats using vector types (vec2, vec4). This can improve throughput on some GPUs:
+b048 code slang    L177   (18 lines, kept as is)
+b049 p        L197   | Now each thread processes 4 floats. You dispatch `numElements / 4` work groups. This can improve performance by 10-30% on some hardware.
+b050 p        L199   | **In-Place Operation**: If you don’t need to preserve the input, you can write the output back to the input buffer, eliminating one buffer allocation and halving memory bandwidth:
+b051 code slang    L202   (13 lines, kept as is)
+b052 p        L217   | This is safe because each thread only accesses its own element—no race conditions.
+b053 h2       L219   | Sigmoid: The Classic Activation
+b054 p        L221   | Sigmoid is defined as:
+b055 code none     L224   (1 lines, kept as is)
+b056 p        L227   | It maps any input to the range (0, 1), making it useful for binary classification (output represents probability) and gates in recurrent networks (LSTM, GRU).
+b057 p        L229   | Sigmoid was the dominant activation function in early neural networks but has largely been replaced by ReLU for hidden layers. However, it’s still used in specific contexts: output layers for binary classification, attention mechanisms, and gating functions.
+b058 h3       L231   | The Numerical Stability Problem
+b059 p        L233   | The naive implementation has a serious problem. For large negative x (say, x = -100), `exp(-x) = exp(100)` overflows to infinity. Then `1 / (1 + infinity) = 0`, which is mathematically correct, but the intermediate overflow can cause NaN or other issues depending on the hardware.
+b060 p        L235   | For large positive x (say, x = 100), `exp(-x) = exp(-100)` underflows to zero. Then `1 / (1 + 0) = 1`, which is correct. But we’ve wasted computation on an exponential that underflows.
+b061 p        L237   | The solution is to use different formulations for positive and negative inputs:
+b062 p        L239   | For x >= 0:
+b063 code none     L242   (1 lines, kept as is)
+b064 p        L245   | For x \< 0:
+b065 code none     L248   (1 lines, kept as is)
+b066 p        L251   | The second formulation is mathematically equivalent (multiply numerator and denominator by exp(x)), but it avoids overflow. For negative x, exp(x) is always less than 1, so no overflow.
+b067 h3       L253   | Slang Implementation
+b068 p        L255   | Here’s the numerically stable sigmoid implementation:
+b069 code slang    L258   (37 lines, kept as is)
+b070 p        L297   | The `sigmoid` function handles both cases. The branch might seem expensive, but modern GPUs handle branches well when threads in a warp/wavefront take the same path (which is common—inputs are often similar in magnitude).
+b071 h3       L299   | Performance Considerations
+b072 p        L301   | Sigmoid is more expensive than ReLU because of the exponential. On most GPUs, `exp()` takes 10-20 cycles compared to 1-2 cycles for `max()`. This means sigmoid is 5-10x slower than ReLU for the same number of elements.
+b073 p        L303   | However, sigmoid is still memory-bound for large tensors. The exponential adds latency, but memory bandwidth remains the bottleneck.
+b074 p        L305   | **Approximations**: If you need maximum performance and can tolerate slight inaccuracy, you can use polynomial approximations for sigmoid. These trade accuracy for speed:
+b075 code slang    L308   (4 lines, kept as is)
+b076 p        L314   | This approximation is much faster (no exponential) but less accurate, especially for large \|x\|. Use it only if profiling shows sigmoid is a bottleneck and accuracy requirements allow it.
+b077 h2       L316   | Tanh: The Symmetric Activation
+b078 p        L318   | Tanh (hyperbolic tangent) is defined as:
+b079 code none     L321   (1 lines, kept as is)
+b080 p        L324   | It maps inputs to the range (-1, 1), making it zero-centered (unlike sigmoid, which outputs 0 to 1). This zero-centering is useful for certain architectures, particularly recurrent networks.
+b081 p        L326   | Tanh is mathematically related to sigmoid:
+b082 code none     L329   (1 lines, kept as is)
+b083 p        L332   | This relationship suggests we could implement tanh using sigmoid, but computing it directly is more efficient.
+b084 h3       L334   | Numerical Stability
+b085 p        L336   | Tanh has similar numerical issues to sigmoid. For large positive x, `exp(-x)` underflows. For large negative x, `exp(x)` underflows. The stable formulation is:
+b086 p        L338   | For x >= 0:
+b087 code none     L341   (1 lines, kept as is)
+b088 p        L344   | For x \< 0:
+b089 code none     L347   (1 lines, kept as is)
+b090 h3       L350   | Slang Implementation
+b091 p        L352   | Here’s the numerically stable tanh implementation:
+b092 code slang    L355   (36 lines, kept as is)
+b093 p        L393   | Alternatively, many Slang implementations provide a built-in `tanh()` function that’s already numerically stable. You can use it directly:
+b094 code slang    L396   (1 lines, kept as is)
+b095 p        L399   | Check your GPU vendor’s documentation to see if the built-in is optimized for your hardware.
+b096 h2       L401   | Operation Fusion
+b097 p        L403   | As mentioned earlier, running activation functions as separate dispatches is inefficient. Fusion combines multiple operations into a single shader, eliminating intermediate memory transfers.
+b098 h3       L405   | Fusing Convolution and ReLU
+b099 p        L407   | A common pattern is convolution followed by ReLU. Instead of:
+b100 li       L409   | Dispatch convolution shader → write results to buffer
+b101 li       L410   | Insert pipeline barrier
+b102 li       L411   | Dispatch ReLU shader → read from buffer, write to another buffer
+b103 p        L413   | You do:
+b104 li       L415   | Dispatch fused convolution+ReLU shader → write final results directly
+b105 p        L417   | Here’s a simplified example of a fused shader:
+b106 code slang    L420   (29 lines, kept as is)
+b107 p        L451   | The key is that `sum` never leaves registers—it’s computed, activated, and written in one pass. This eliminates one buffer allocation and two memory transfers (write intermediate result, read it back).
+b108 h3       L453   | Benefits of Fusion
+b109 p        L455   | **Reduced Memory Bandwidth**: Fewer reads and writes means less pressure on memory bandwidth, which is often the bottleneck.
+b110 p        L457   | **Lower Latency**: Fewer dispatches means less overhead from command submission, pipeline binding, and synchronization.
+b111 p        L459   | **Better Cache Utilization**: Data stays in cache between operations instead of being evicted and reloaded.
+b112 p        L461   | The downside is increased shader complexity and reduced modularity. You need separate fused shaders for each combination (conv+ReLU, conv+sigmoid, etc.). For production systems, the performance benefits usually outweigh the complexity cost.
+b113 h2       L463   | Batching and Memory Access Patterns
+b114 p        L465   | When processing multiple tensors (batching), memory layout affects performance significantly.
+b115 h3       L467   | Contiguous vs Strided Access
+b116 p        L469   | If your batch of tensors is laid out contiguously in memory:
+b117 code none     L472   (1 lines, kept as is)
+b118 p        L475   | Then sequential threads access sequential memory locations, enabling coalesced access. This is the ideal case.
+b119 p        L477   | If tensors are interleaved:
+b120 code none     L480   (1 lines, kept as is)
+b121 p        L483   | Then threads access memory with strides, reducing coalescing efficiency. Performance can drop by 2-3x.
+b122 p        L485   | Whenever possible, arrange your data for contiguous access. If you must use strided access, consider using shared memory to improve access patterns.
+b123 h3       L487   | Multi-Dimensional Tensors
+b124 p        L489   | For multi-dimensional tensors (e.g., 4D tensors with shape \[batch, channels, height, width\]), you need to map 3D thread IDs to linear buffer indices.
+b125 code slang    L492   (20 lines, kept as is)
+b126 p        L514   | You dispatch with 3D work groups: `vkCmdDispatch(cmd, width/16, height/16, batch)`.
+b127 p        L516   | This approach works well for 2D and 3D tensors. For higher dimensions, you might flatten some dimensions or use multiple dispatches.
+b128 h2       L518   | Summary
+b129 p        L520   | Element-wise operations are the simplest ML operations but require careful implementation for optimal performance. Key takeaways:
+b130 p        L522   | **ReLU** is the fastest and most common activation function. Its implementation is trivial (`max(0, x)`), making it ideal for real-time inference.
+b131 p        L524   | **Sigmoid** and **tanh** require numerically stable implementations to avoid overflow/underflow. Use different formulations for positive and negative inputs.
+b132 p        L526   | **Memory bandwidth** is the bottleneck for element-wise operations, not computation. Focus on coalesced memory access and minimizing transfers.
+b133 p        L528   | **Operation fusion** eliminates intermediate memory transfers by combining multiple operations into a single shader. This is essential for performance in production systems.
+b134 p        L530   | **Batching** and proper memory layout ensure efficient GPU utilization. Contiguous memory access enables coalescing, while strided access hurts performance.
+b135 p        L532   | With these element-wise operations implemented, you have the building blocks for activation functions in your neural network inference engine. The next chapter covers matrix operations—the computational workhorses of neural networks.
+b136 p        L534   | [Previous: Compute Pipeline Review](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/02_compute_pipeline_review.html) \| [Next: Matrix Operations](https://docs.vulkan.org/tutorial/latest/ML_Inference/Vulkan_Compute_for_ML/04_matrix_operations.html)

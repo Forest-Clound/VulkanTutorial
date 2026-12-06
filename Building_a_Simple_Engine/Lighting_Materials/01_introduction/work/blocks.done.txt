@@ -1,0 +1,110 @@
+b001 h1       L10    | Introduction to Lighting & Materials
+b002 p        L12    | In this chapter, we’ll explore the fundamentals of lighting and materials in 3D rendering, with a focus on Physically Based Rendering (PBR). Lighting is a crucial aspect of creating realistic and visually appealing 3D scenes. Without proper lighting, even the most detailed models can appear flat and lifeless.
+b003 figure   L14    | Rendering the Bistro scene at night with PBR pass
+b004 p*       L17    | **About PBR References**: Throughout this tutorial, you may encounter references to PBR (Physically Based Rendering) before reaching this chapter. PBR is a modern rendering approach that simulates how light interacts with surfaces based on physical principles. We’ll cover PBR in detail in the sections that follow, so don’t worry if you’re not familiar with these concepts yet.
+b005 p        L20    | This chapter serves as the foundation for understanding how light interacts with different materials in a physically accurate way. The concepts you’ll learn here will be applied in later chapters, including the Loading_Models chapter where we’ll use this knowledge to render glTF models with PBR materials.
+b006 p        L22    | Throughout our engine implementation, we’ll be using vk::raii dynamic rendering and C++20 modules. The vk::raii namespace provides Resource Acquisition Is Initialization (RAII) wrappers for Vulkan objects, which helps with resource management and makes the code cleaner. Dynamic rendering simplifies the rendering process by eliminating the need for explicit render passes and framebuffers. C++20 modules improve code organization, compilation times, and encapsulation compared to traditional header files.
+b007 h2       L24    | Why Lighting Matters
+b008 p        L26    | Lighting in computer graphics serves several important purposes:
+b009 li       L28    | **Visual Realism**: Proper lighting creates shadows, highlights, and gradients that make 3D objects appear more realistic.
+b010 li       L29    | **Spatial Understanding**: Lighting helps viewers understand the spatial relationships between objects in a scene.
+b011 li       L30    | **Mood and Atmosphere**: Different lighting setups can dramatically change the mood and atmosphere of a scene.
+b012 li       L31    | **Focus and Attention**: Lighting can be used to draw attention to important elements in a scene.
+b013 h2       L33    | Physically Based Rendering (PBR)
+b014 h3       L35    | Introduction to PBR
+b015 p        L37    | Physically Based Rendering (PBR) represents one of the most significant advancements in real-time graphics over the past decade. Unlike traditional rendering approaches that used ad-hoc shading models, PBR aims to simulate how light interacts with surfaces in the real world based on the principles of physics.
+b016 h3       L39    | The Evolution of Real-Time Rendering
+b017 p        L41    | To appreciate PBR, it helps to understand how real-time rendering has evolved:
+b018 li       L43    | **Fixed-Function Pipeline (1990s)**: Early 3D hardware used fixed lighting models like Gouraud or Phong shading with limited material properties.
+b019 li       L44    | **Programmable Shaders (2000s)**: With the introduction of shader programming, developers could implement custom lighting models, but these were often inconsistent across different lighting conditions.
+b020 li       L45    | **Physically Based Rendering (2010s)**: By basing rendering on physical principles, PBR provides more realistic results that remain consistent across different environments.
+b021 p        L47    | The key advantages of PBR include:
+b022 li       L49    | **Realism**: Materials look correct under any lighting condition
+b023 li       L50    | **Consistency**: Artists can create materials that work in all environments
+b024 li       L51    | **Intuitiveness**: Material parameters have physical meaning, making them easier to understand
+b025 li       L52    | **Efficiency**: Modern PBR implementations are optimized for real-time performance
+b026 h3       L54    | Core Principles of PBR
+b027 p        L56    | PBR is built on several key principles that distinguish it from earlier rendering approaches:
+b028 h4       L58    | Energy Conservation
+b029 p        L60    | In the real world, a surface cannot reflect more light than it receives. This principle of energy conservation is fundamental to PBR:
+b030 li       L62    | The sum of diffuse and specular reflection must not exceed 1.0
+b031 li       L63    | As surfaces become more metallic, they have less diffuse reflection
+b032 li       L64    | As surfaces become rougher, specular highlights become larger but less intense
+b033 h4       L66    | Microfacet Theory
+b034 p        L68    | PBR uses microfacet theory to model surface roughness. This theory assumes that surfaces are composed of tiny, perfectly reflective microfacets with varying orientations:
+b035 li       L70    | Smooth surfaces have microfacets that are mostly aligned, creating sharp reflections
+b036 li       L71    | Rough surfaces have randomly oriented microfacets, scattering light and creating blurry reflections
+b037 li       L72    | The distribution of these microfacets is controlled by the roughness parameter
+b038 h4       L74    | Fresnel Effect
+b039 p        L76    | The Fresnel effect describes how reflectivity changes with viewing angle:
+b040 li       L78    | All surfaces become more reflective at grazing angles (angles where the viewing direction is nearly parallel to the surface)
+b041 li       L79    | This effect is more noticeable on smooth surfaces
+b042 li       L80    | The base reflectivity at normal incidence (F0, when light hits the surface perpendicularly), is determined by the material’s index of refraction
+b043 li       L81    | For metals, F0 is colored (based on the metal’s properties)
+b044 li       L82    | For non-metals (dielectrics), F0 is typically around 0.04 (4%)
+b045 h4       L84    | Metallic-Roughness Workflow
+b046 p        L86    | The PBR implementation in glTF and many modern engines uses the metallic-roughness workflow, which defines materials using these primary parameters:
+b047 li       L88    | **Base Color**: The albedo or diffuse color of the surface
+b048 li       L89    | **Metallic**: How "metal-like" the surface is (0.0 = non-metal, 1.0 = metal)
+b049 li       L90    | **Roughness**: How smooth or rough the surface is (0.0 = mirror-like, 1.0 = rough)
+b050 p        L92    | This workflow is intuitive for artists and efficient for real-time rendering.
+b051 h3       L94    | The BRDF in PBR
+b052 p        L96    | The Bidirectional Reflectance Distribution Function (BRDF) is at the heart of PBR. It describes how light is reflected from a surface, taking into account:
+b053 li       L98    | The incoming light direction
+b054 li       L99    | The outgoing view direction
+b055 li       L100   | The surface normal
+b056 li       L101   | The material properties
+b057 p        L103   | In PBR, the BRDF is typically split into two components:
+b058 li       L105   | **Diffuse BRDF**: Handles light that penetrates the surface, scatters, and exits
+b059 li       L106   | **Specular BRDF**: Handles light that reflects directly from the surface
+b060 h4       L108   | Diffuse BRDF
+b061 p        L110   | The simplest diffuse BRDF is the Lambertian model:
+b062 code none     L113   (1 lines, kept as is)
+b063 p        L116   | Where:
+b064 li       L118   | albedo is the base color of the surface
+b065 li       L119   | π is a normalization factor
+b066 p        L121   | More advanced models like Disney’s diffuse or Oren-Nayar can be used for increased realism, especially for rough surfaces.
+b067 h4       L123   | Specular BRDF
+b068 p        L125   | For the specular component, PBR typically uses a microfacet BRDF:
+b069 code none     L128   (1 lines, kept as is)
+b070 p        L131   | Where:
+b071 li       L133   | D is the Normal Distribution Function (NDF)
+b072 li       L134   | F is the Fresnel term
+b073 li       L135   | G is the Geometry term
+b074 li       L136   | n is the surface normal
+b075 li       L137   | ωo is the outgoing (view) direction
+b076 li       L138   | ωi is the incoming (light) direction
+b077 p        L140   | Popular implementations include:
+b078 li       L142   | **D**: GGX (Trowbridge-Reitz) distribution
+b079 li       L143   | **F**: Schlick’s approximation
+b080 li       L144   | **G**: Smith shadowing-masking function
+b081 h2       L146   | Materials in Computer Graphics
+b082 p        L148   | Materials define how surfaces interact with light. Different materials reflect, absorb, and transmit light in different ways. Understanding materials is crucial for creating realistic renderings.
+b083 h3       L150   | Material Properties
+b084 p        L152   | In computer graphics, materials are defined by various properties:
+b085 li       L154   | **Base Color/Albedo**: The color of the surface under diffuse lighting
+b086 li       L155   | **Metalness**: How metallic the surface is (affects specular reflection and diffuse absorption)
+b087 li       L156   | **Roughness/Smoothness**: How rough or smooth the surface is (affects specular highlight size and sharpness)
+b088 li       L157   | **Normal Map**: Adds surface detail without increasing geometric complexity
+b089 li       L158   | **Ambient Occlusion**: Approximates how much ambient light a surface point receives
+b090 li       L159   | **Emissive**: Makes parts of the surface emit light
+b091 li       L160   | **Opacity/Transparency**: Controls how transparent the material is
+b092 li       L161   | **Refraction**: Controls how light bends when passing through the material
+b093 h3       L163   | Common Material Types
+b094 p        L165   | Different types of materials have different characteristics:
+b095 li       L167   | **Metals**: High specular reflection, colored specular, no diffuse reflection
+b096 li       L168   | **Dielectrics (Non-metals)**: Lower specular reflection, white specular, strong diffuse reflection
+b097 li       L169   | **Translucent Materials**: Allow light to pass through and scatter within (e.g., skin, wax, marble)
+b098 li       L170   | **Transparent Materials**: Allow light to pass through with minimal scattering (e.g., glass, water)
+b099 li       L171   | **Anisotropic Materials**: Reflect light differently based on direction (e.g., brushed metal, hair)
+b100 h3       L173   | Push Constants for Material Properties
+b101 p        L175   | In our implementation, we’ll use push constants to efficiently pass material properties to our shaders.
+b102 p        L177   | Push constants are a way to send a small amount of data to shaders without having to create and manage descriptor sets. They’re perfect for frequently changing data like material properties.
+b103 h2       L179   | What You’ll Learn
+b104 p        L181   | By the end of this chapter, you’ll understand:
+b105 li       L183   | How Physically Based Rendering works
+b106 li       L184   | How to implement PBR in Slang shaders
+b107 li       L185   | How to use push constants for material properties
+b108 li       L186   | How to integrate PBR lighting with Vulkan
+b109 p        L188   | Let’s get started by exploring the principles of Physically Based Rendering in more detail.
+b110 p        L190   | [Previous: Camera Transformations - Conclusion](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Camera_Transformations/06_conclusion.html) \| [Next: Lighting Models](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Lighting_Materials/02_lighting_models.html)

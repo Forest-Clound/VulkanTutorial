@@ -1,0 +1,63 @@
+b001 h1       L10    | Synchronization and Streaming
+b002 p        L12    | Modern Vulkan gives us powerful tools to keep the GPU busy while assets stream in. This engine uses a background uploader, a dedicated transfer queue, and Synchronization 2 to avoid stalls and flicker. Let’s walk through the moving parts and how they fit together.
+b003 h2       L14    | The idea
+b004 li       L16    | File I/O and staging happen off the render thread.
+b005 li       L17    | GPU copies and layout transitions run on a transfer queue, not the graphics queue.
+b006 li       L18    | A timeline semaphore lets graphics wait for “the latest finished upload” without micro‑managing per‑resource fences.
+b007 li       L19    | We only update descriptors at a safe point (right after waiting for the in‑flight frame’s fence) so we never write into sets that the GPU is still using.
+b008 p        L21    | This keeps the frame loop simple and responsive—even while large textures stream in.
+b009 h2       L23    | The background uploader
+b010 p        L25    | We enqueue texture jobs (transcode/IO → staging buffer → device image). A dedicated thread:
+b011 li       L27    | Batches pending copies into a command buffer on the transfer queue.
+b012 li       L28    | Records layout transitions from `TRANSFER_DST_OPTIMAL` to `SHADER_READ_ONLY_OPTIMAL` using Synchronization 2.
+b013 li       L29    | Submits once, signaling a monotonically increasing timeline value.
+b014 li       L30    | Notifies the renderer which textures are now “ready to sample.”
+b015 p        L32    | The render submit includes a wait on the latest uploads timeline value, so textures are available by the time we draw.
+b016 h2       L34    | The safe point for descriptor updates
+b017 p        L36    | Vulkan won’t let us mutate a descriptor set that’s currently in use. The engine does this instead:
+b018 li       L38    | At the start of each frame, we wait for the fence associated with that frame‑in‑flight.
+b019 li       L39    | Now it’s safe to update this frame’s descriptor sets (they aren’t in use).
+b020 li       L40    | We refresh image bindings with the uploaded texture’s view/sampler at this point.
+b021 p        L42    | As a result there’s no texture “flip‑flop” or flicker: once a real texture replaces a placeholder, it stays.
+b022 h2       L44    | Synchronization 2 in practice
+b023 p        L46    | Uploads path uses `vkCmdPipelineBarrier2` with clear, minimal scopes:
+b024 li       L48    | Staging → image copy: make the destination image `TRANSFER_DST_OPTIMAL`.
+b025 li       L49    | After the final copy: transition to `SHADER_READ_ONLY_OPTIMAL` (src stage = `eTransfer`, dst stage = `eFragmentShader`).
+b026 li       L50    | Ownership transfers only if the transfer and graphics queues use different families (most desktop drivers share families).
+b027 p        L52    | On the graphics side, we keep attachment layout transitions outside of any dynamic render pass instance and also use `vkCmdPipelineBarrier2` for readability.
+b028 h2       L54    | A typical texture’s journey
+b029 li       L56    | Job enqueued with a file path.
+b030 li       L57    | Background thread: load/transcode to staging, allocate device image, record copies.
+b031 li       L58    | Submit to transfer queue; signal timeline.
+b032 li       L59    | Renderer’s next frame begins; the per‑frame fence unblocks.
+b033 li       L60    | Descriptor for this frame updates to point at the uploaded image (safe point).
+b034 li       L61    | Draw: fragment shader samples the new texture without stalls.
+b035 h2       L63    | Tips and pitfalls
+b036 li       L65    | Keep descriptor updates at the safe point. Avoid updating in‑use sets.
+b037 li       L66    | Use the transfer queue for bulk copies; keep the graphics queue focused on drawing.
+b038 li       L67    | Prefer Synchronization 2 for clarity (stage/access pairs are explicit, transitions stand out).
+b039 li       L68    | Batch uploads: the fewer submits, the lower the CPU overhead.
+b040 p        L70    | That’s all it takes to make streaming feel “invisible” to the player—and tidy to maintain.
+b041 h2       L72    | Where to look in the code
+b042 li       L74    | High-level scene load and job enqueue:
+b043 li       L75    | `scene_loading.cpp`
+b044 li       L76    | `resource_manager.cpp`
+b045 li       L77    | Texture/image creation + upload path:
+b046 li       L78    | `renderer_resources.cpp`
+b047 li       L79    | Transfer queue submission + synchronization helpers:
+b048 li       L80    | `renderer_utils.cpp`
+b049 li       L81    | `vulkan_device.cpp`
+b050 li       L82    | Frame “safe point” (per-frame fence wait) and descriptor refresh:
+b051 li       L83    | `renderer_rendering.cpp`
+b052 li       L84    | Descriptor update patterns (why we update at the safe point):
+b053 li       L85    | `Descriptor_Indexing_UpdateAfterBind.adoc`
+b054 h2       L87    | Future work ideas
+b055 p        L89    | If you want to push streaming further:
+b056 li       L91    | Stream by mip level (low mips first), then refine in the background.
+b057 li       L92    | Add a small streaming HUD (bytes queued, bytes uploaded, textures ready) behind a development build flag.
+b058 li       L93    | Add per-resource priorities (camera distance, importance tags) so the most noticeable assets arrive first.
+b059 li       L94    | Add “hot reload” for textures to validate descriptor lifetime rules under rapid churn.
+b060 h2       L96    | What to read next
+b061 li       L98    | `Synchronization_2_Frame_Pacing.adoc`
+b062 li       L99    | `Descriptor_Indexing_UpdateAfterBind.adoc`
+b063 li       L100   | `Ray_Query_Rendering.adoc`

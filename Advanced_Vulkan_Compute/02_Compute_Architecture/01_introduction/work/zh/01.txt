@@ -1,0 +1,73 @@
+# Advanced_Vulkan_Compute/02_Compute_Architecture/01_introduction 译文 1/1（b001–b024）
+
+@@ b001
+计算架构与执行模型：简介
+
+@@ b002
+概述
+
+@@ b003
+要想写出高效的计算内核（kernel），你不能只停留在“工作组”和“调用”这一抽象的执行模型上，还必须理解这些概念如何映射到物理硬件。Vulkan 提供的是一套跨厂商的 API，但它底下的硅芯片——来自 AMD、NVIDIA 和 Intel——都有各自处理数据的具体方式。**移动** GPU 也是如此：Arm（Mali/Immortalis）、高通（Adreno）和 Imagination（PowerVR）的移动 GPU 构成了 Vulkan 设备中最大的装机量——它们基于瓦片的设计把这些同样的概念映射到截然不同的硅片上，我们会在[移动与嵌入式计算](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/01_introduction.html)中详细讨论。
+
+@@ b004
+在本章中，我们会在你的着色器代码和硅芯片之间架起一座桥梁。我们将探究你在 `vkCmdDispatch` 中定义的 3D 网格系统是如何被切分、拆解，并分配到 GPU 的**计算单元**（Compute Unit，CU）或**流式多处理器**（Streaming Multiprocessor，SM）上的。
+
+@@ b005
+硅片的语言
+
+@@ b006
+在深入之前，我们先统一一下词汇。不同的厂商对同样的概念有不同的叫法：
+
+@@ b007
+**工作组**（Vulkan/OpenCL）通常对应 CUDA 的**线程块**（Thread Block）。
+
+@@ b008
+**调用**（Vulkan）其实就是**线程**。
+
+@@ b009
+**子组**（Vulkan）在 AMD 那里叫做 **Wavefront**，在 NVIDIA 那里叫做**线程束**（Warp）。在移动端，Arm 对等价概念的称呼同样是 **warp**（线程束），而实际大小差异很大（4–128），必须在运行时查询。
+
+@@ b010
+**计算单元**（AMD）等价于 NVIDIA 的**流式多处理器**（Streaming Multiprocessor），也等价于 Arm Mali 或高通 Adreno 上的**着色器核心**（shader core）。
+
+@@ b011
+理解了这些对应关系，无论你面向的是桌面**还是**移动 GPU，都能读懂针对特定硬件的文档和性能指南。
+
+@@ b012
+硬件映射
+
+@@ b013
+当你分发（dispatch）一个工作负载时，GPU 的硬件命令处理器会把全局网格拆分成一个个工作组。这些工作组是调度的基本单位。
+
+@@ b014
+GPU 执行模型中有一条关键规则：**工作组原子性**（workgroup atomicity）。一个工作组一旦被分配到某个物理计算单元上，它的所有调用都会留在该单元上，直到整个工作组执行完毕；它们不会被拆散到多个单元上。正是这种局部性让**共享内存（Shared Memory，即 LDS——Local Data Store，局部数据存储）**成为可能：工作组里的所有线程物理上都位于同一个硬件块上，因此可以共享一块专属的超高速缓存。
+
+@@ b015
+调用与 SIMD
+
+@@ b016
+工作组是调度单位，而**调用**（invocation）才是最小的执行单位。不过，GPU 是 **SIMD**（Single Instruction, Multiple Data，单指令多数据）机器：它们不会逐个执行调用，而是把调用归入一个个小的执行束（bundle）——也就是子组。
+
+@@ b017
+在这些执行束里，每个调用都在同一时刻执行完全相同的指令，只是作用在不同的数据上。这对数学运算来说效率极高，却也带来了一个大坑：**分支分歧**（branch divergence）。如果你的代码里有个 `if` 语句，一部分线程走左边、另一部分线程走右边，硬件就必须把**两条**路径都执行一遍，并在每条路径上屏蔽掉不活跃的线程。
+
+@@ b018
+性能指标
+
+@@ b019
+在这一部分，我们会重点关注两个关键指标，它们决定了你对硬件的利用程度：
+
+@@ b020
+**占用率**（occupancy）：这是衡量“并发度”的指标。它表示驻留在计算单元上的活跃工作组数量相当于其理论上限的比例。高占用率有助于**隐藏延迟**（hide latency）——如果某个执行束正在等待从缓慢的显存（VRAM）取回数据，调度器可以立刻切换到另一个已准备好做计算的执行束。
+
+@@ b021
+**带宽效率**（bandwidth efficiency）：这是衡量“吞吐量”的指标。现代 GPU 拥有庞大的内存带宽，但糟糕的数据对齐很容易把它浪费掉。我们会看到 Vulkan 1.4 的**标量布局**（scalar layout）如何让我们把数据紧密排布（tight packing），确保着色器真正用上从显存取回的每一个字节。
+
+@@ b022
+下一步
+
+@@ b023
+我们将从深入 3D 网格系统开始，看清楚它究竟是如何映射到物理硬件的。在此基础上，我们会学习如何计算理论占用率，以及如何使用引擎工具监控实际利用率。最后，我们将掌握标量块布局（scalar block layout），让你的数据吞吐量最大化。
+
+@@ b024
+[上一页：简介](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/introduction.html) \| [下一页：工作组与调用](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/02_Compute_Architecture/02_workgroups_and_invocations.html)

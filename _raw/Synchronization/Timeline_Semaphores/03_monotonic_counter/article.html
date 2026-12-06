@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Monotonic Counter: Tracking Global Progress :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Monotonic Counter: Tracking Global Progress</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_understanding_the_counter">Understanding the Counter</a></li><li data-level="1"><a href="#_tracking_progress">Tracking Progress</a></li><li data-level="1"><a href="#_strategic_value_selection">Strategic Value Selection</a></li><li data-level="1"><a href="#_simple_engine_tracking_frame_progress">Simple Engine: Tracking Frame Progress</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_understanding_the_counter"><a class="anchor" href="#_understanding_the_counter"></a>Understanding the Counter</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>At the heart of every timeline semaphore is a single <code>uint64_t</code> value. This value is monotonic, meaning it can only ever increase. This simple property allows us to treat the entire execution of our GPU/CPU engine as a single, unified timeline.</p>
+</div>
+<div class="paragraph">
+<p>When you submit a command buffer to a queue, you associate it with a signal operation on a timeline semaphore. You assign a specific value to that signal—say, <code>frame_index * 10 + pass_index</code>. As the GPU completes each pass, the semaphore value increments.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tracking_progress"><a class="anchor" href="#_tracking_progress"></a>Tracking Progress</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because we can query this value from the CPU at any time using <code>device.getSemaphoreCounterValue</code>, we can build much more intelligent engine logic. For example, instead of waiting for a "Render Complete" fence, we can query the timeline and see exactly which stage the GPU is currently working on.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">uint64_t</span> currentValue = device.getSemaphoreCounterValue(*timelineSemaphore);
+<span class="hljs-keyword">if</span> (currentValue &gt;= PassValues::eShadowPassComplete) {
+    <span class="hljs-comment">// We can start preparing the next pass that depends on shadows</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is particularly useful for asynchronous resource management. You can tag resources with the timeline value at which they were last used. When you need to reuse or destroy a resource, you simply check if the current semaphore value has exceeded that tag. This eliminates the need for conservative <code>deviceWaitIdle()</code> calls, which are often the primary cause of GPU bubbles and CPU stalls.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_strategic_value_selection"><a class="anchor" href="#_strategic_value_selection"></a>Strategic Value Selection</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Choosing how to increment your timeline values is an architectural decision. A common pattern is to use a large increment for each frame (e.g., 1000) and then use small sub-increments for each major pass within that frame.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Frame 1:</p>
+</li>
+<li>
+<p>Start: 1000</p>
+</li>
+<li>
+<p>Shadow Pass: 1010</p>
+</li>
+<li>
+<p>G-Buffer Pass: 1020</p>
+</li>
+<li>
+<p>Lighting Pass: 1030</p>
+</li>
+<li>
+<p>Frame 2:</p>
+</li>
+<li>
+<p>Start: 2000</p>
+</li>
+<li>
+<p>Shadow Pass: 2010</p>
+</li>
+<li>
+<p>…​</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This numbering scheme provides plenty of "headroom" for adding new passes or sub-steps without having to re-calculate every single synchronization value in your engine. It also makes your logs much easier to read, as the frame number is clearly encoded in the timeline value.</p>
+</div>
+<div class="paragraph">
+<p>By treating the timeline as a "master clock," you move away from micro-managing individual dependencies and toward managing the overall state and progress of your renderer. In the next section, we’ll see how this enables one of the most powerful submission patterns in Vulkan: the wait-before-signal.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_tracking_frame_progress"><a class="anchor" href="#_simple_engine_tracking_frame_progress"></a>Simple Engine: Tracking Frame Progress</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we will use the monotonic counter to track the progress of each system. We’ll define a set of <code>TimelineValues</code> that represent major milestones in our frame. For example, our <code>Renderer</code> could signal a value like <code>currentFrameIndex * 10 + passOffset</code> to indicate that a specific rendering stage has finished.</p>
+</div>
+<div class="paragraph">
+<p>This becomes incredibly powerful when paired with our <code>MemoryPool</code>. Instead of using a simple "frames since destroy" counter (like we currently do in <code>pendingASDeletions</code>), we can tag each resource with the exact <code>TimelineValue</code> at which it was last used by the GPU. When the <code>MemoryPool</code> needs to reclaim memory, it can simply query the current semaphore value. If <code>currentValue &gt;= resourceTagValue</code>, the resource is guaranteed to be safe for destruction or reuse, with no extra stalls or conservative waits required.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_unifying_sync.html" class="xref page">Unifying Synchronization</a> | Next: <a href="04_wait_before_signal.html" class="xref page">Wait-Before-Signal Submission</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

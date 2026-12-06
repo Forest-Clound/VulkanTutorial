@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI-Assisted Optimization and Refinement :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">AI-Assisted Optimization and Refinement</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_which_models_to_use">Which Models to Use</a></li><li data-level="1"><a href="#_the_new_workflow">The New Workflow</a><ul><li data-level="2"><a href="#_example_from_naive_to_wave_aware">Example: From Naive to Wave-Aware</a></li></ul></li><li data-level="1"><a href="#_effective_prompting_for_shaders">Effective Prompting for Shaders</a></li><li data-level="1"><a href="#_the_golden_rule_trust_but_verify">The Golden Rule: Trust but Verify</a></li><li data-level="1"><a href="#_closing_the_loop">Closing the Loop</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The field of GPU compute is evolving rapidly, and the sheer complexity of advanced Vulkan compute can sometimes feel overwhelming. Large Language Models (LLMs) can act as a sounding board during optimization — but their usefulness for GPU-specific work varies significantly by model and prompt quality.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_which_models_to_use"><a class="anchor" href="#_which_models_to_use"></a>Which Models to Use</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>As of mid-2026, the frontier models most reliably useful for Vulkan and GPU compute work are:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Claude Opus / Sonnet</strong> (Anthropic) — Strong at code analysis and multi-step reasoning about pipeline stages and memory layouts.</p>
+</li>
+<li>
+<p><strong>GPT-5.5</strong> (OpenAI) — Broad knowledge of GPU architecture; inconsistent on Slang/HLSL intrinsics but solid for general patterns.</p>
+</li>
+<li>
+<p><strong>Gemini 3.1 Pro / 3.1 Flash</strong> (Google) — Large context window is useful for pasting full shader files or validation layer output.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>LLM quality for Vulkan is uneven. Common failure modes include hallucinated extension names, incorrect synchronization scope reasoning, and outdated advice based on Vulkan 1.0-era practices. Treat every suggestion as a starting point, not a solution.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_new_workflow"><a class="anchor" href="#_the_new_workflow"></a>The New Workflow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>LLMs work best as a second-pass tool after you have identified a candidate bottleneck yourself. Paste the problematic shader along with the profiler output or validation warning, and ask for targeted analysis rather than a general review.</p>
+</div>
+<div class="sect2">
+<h3 id="_example_from_naive_to_wave_aware"><a class="anchor" href="#_example_from_naive_to_wave_aware"></a>Example: From Naive to Wave-Aware</h3>
+<div class="paragraph">
+<p>Consider a naive prefix sum where a single thread does all the work serially:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// Naive approach: one thread serializes the entire buffer</span>
+<span class="hljs-keyword">void</span> computeMain(<span class="hljs-type">uint3</span> globalID : <span class="hljs-built_in">SV_DispatchThreadID</span>) {
+    <span class="hljs-keyword">if</span> (globalID.x == <span class="hljs-number">0</span>) {
+        <span class="hljs-type">uint</span> total = <span class="hljs-number">0</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">uint</span> i = <span class="hljs-number">0</span>; i &lt; bufferSize; i++) {
+            total += data<span class="hljs-meta">[i]</span>;
+            data<span class="hljs-meta">[i]</span> = total;
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Pasting this into a frontier model with the prompt <em>"This Slang shader runs on Vulkan. Refactor the prefix sum to exploit Wave/Subgroup operations and eliminate the serial loop"</em> will typically produce a parallel version. Whether the output is correct depends heavily on the prompt and the model’s training on Slang/HLSL Wave intrinsics — always compile and profile the result.</p>
+</div>
+<div class="paragraph">
+<p>A correct refactoring looks like the following, but verify that the model has not swapped inclusive/exclusive semantics or omitted the cross-subgroup reduction for buffers larger than the subgroup size:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Wave-parallel prefix sum — verify subgroup size assumptions for your hardware</span>
+<span class="hljs-keyword">void</span> computeMain(<span class="hljs-type">uint3</span> globalID : <span class="hljs-built_in">SV_DispatchThreadID</span>) {
+    <span class="hljs-type">uint</span> val = data<span class="hljs-meta">[globalID.x]</span>;
+
+    <span class="hljs-comment">// Inclusive prefix sum within the subgroup</span>
+    <span class="hljs-type">uint</span> inclusive_sum = WavePrefixSum(val) + val;
+
+    <span class="hljs-comment">// Total of this subgroup — must be combined with adjacent subgroup totals</span>
+    <span class="hljs-comment">// for buffers larger than WaveGetLaneCount()</span>
+    <span class="hljs-type">uint</span> subgroup_total = WaveReadLaneAt(inclusive_sum, WaveGetLaneCount() - <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// ... further logic to combine subgroup totals across workgroups ...</span>
+    data<span class="hljs-meta">[globalID.x]</span> = inclusive_sum;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_effective_prompting_for_shaders"><a class="anchor" href="#_effective_prompting_for_shaders"></a>Effective Prompting for Shaders</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Generic prompts yield generic answers. To get useful output, include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>The <strong>target API and shading language</strong> — "Vulkan 1.3 with Slang" rather than just "a GPU shader".</p>
+</li>
+<li>
+<p>The <strong>hardware tier</strong> — desktop discrete, mobile (Arm Mali/Qualcomm Adreno), or embedded (RDNA integrated).</p>
+</li>
+<li>
+<p>The <strong>specific symptom</strong> — profiler metric, validation layer message, or failing test case.</p>
+</li>
+<li>
+<p><strong>Relevant Vulkan terminology</strong> — Subgroups, LDS, Buffer Device Address, pipeline barriers — to steer the model toward accurate answers rather than generic CPU optimization advice.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Example prompts that tend to produce higher-quality output:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><em>"Refactor this Slang shader to use <code>WavePrefixSum</code> for better throughput on a RDNA3 GPU with 64-lane subgroups."</em></p>
+</li>
+<li>
+<p><em>"Identify potential bank conflicts in this groupshared memory access pattern on Arm Mali. Show the access stride that causes conflicts."</em></p>
+</li>
+<li>
+<p><em>"How can I use Buffer Device Address to replace this descriptor set in a Vulkan 1.3 bindless pipeline?"</em></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_golden_rule_trust_but_verify"><a class="anchor" href="#_the_golden_rule_trust_but_verify"></a>The Golden Rule: Trust but Verify</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>An AI model is a drafting tool, not an authority.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Verify Correctness</strong>: AI-generated synchronization code is a frequent source of subtle hazards. Run any suggested shader through <strong>GPU-Assisted Validation</strong> (Chapter 11, Section 2) before benchmarking.</p>
+</li>
+<li>
+<p><strong>Profile Performance</strong>: A syntactically correct Wave refactor can still be slower on specific hardware if subgroup size assumptions are wrong or the memory access pattern introduces divergence. Validate suggestions with a <strong>Divergence Audit</strong> or <strong>Instruction Throughput Analysis</strong> (Chapter 11, Section 1).</p>
+</li>
+<li>
+<p><strong>Check Extension Names</strong>: Models occasionally invent plausible-sounding Vulkan extension names. Cross-reference any <code>VK_EXT_*</code> or <code>VK_KHR_*</code> suggestion against the <a href="https://registry.khronos.org/vulkan/">Khronos Vulkan Registry</a> before adding it to your build.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_closing_the_loop"><a class="anchor" href="#_closing_the_loop"></a>Closing the Loop</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>AI assistance is most valuable when your own mental model is already strong enough to evaluate the output. The techniques covered in this series — subgroup operations, memory models, divergence analysis, validation layers — are exactly the vocabulary you need to prompt effectively and catch errors when the model gets it wrong. In the next chapter, we’ll carry those foundations to the most widely deployed Vulkan hardware of all — mobile and embedded devices.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_compute_validation.html" class="xref page">Previous: Compute Validation</a> | <a href="../12_Mobile_and_Embedded_Compute/01_introduction.html" class="xref page">Next: Mobile and Embedded Compute</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

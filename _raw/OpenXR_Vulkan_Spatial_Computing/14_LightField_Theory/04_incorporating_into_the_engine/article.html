@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_enabling_bda_in_the_backend">Enabling BDA in the Backend</a></li><li data-level="1"><a href="#_mapping_4d_lightfield_buffers">Mapping 4D LightField Buffers</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The introduction of <strong>LightField Theory</strong> and plenoptic data structures requires our <code>simple_game_engine</code> to handle high-density memory arrays using <strong>Buffer Device Address (BDA)</strong> in <code>renderer_core.cpp</code>. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_enabling_bda_in_the_backend"><a class="anchor" href="#_enabling_bda_in_the_backend"></a>Enabling BDA in the Backend</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_core.cpp</code>, we must enable the BDA feature during logical device creation. This allows us to treat GPU buffers as raw 64-bit pointers in our Slang shaders.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_core.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createLogicalDevice</span><span class="hljs-params">(<span class="hljs-keyword">bool</span> enableValidationLayers)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    vk::PhysicalDeviceVulkan12Features vulkan12Features;
+    vulkan12Features.bufferDeviceAddress = vk::True;
+
+    <span class="hljs-comment">// NEW: Also enable 1.3 features for easier memory management</span>
+    vk::PhysicalDeviceVulkan13Features vulkan13Features;
+    vulkan13Features.dynamicRendering = vk::True;
+    vulkan13Features.pNext = &amp;vulkan12Features;
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_mapping_4d_lightfield_buffers"><a class="anchor" href="#_mapping_4d_lightfield_buffers"></a>Mapping 4D LightField Buffers</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_resources.cpp</code>, we create a high-density buffer for our ST/UV planes. Instead of a standard descriptor set, we retrieve the raw device address.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_resources.cpp</span>
+<span class="hljs-comment">// Supporting Struct: Push Constants for BDA</span>
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">LightFieldPushConstants</span> {</span>
+    <span class="hljs-keyword">uint64_t</span> lightFieldDataAddress;
+    float4 uvScaling;
+    <span class="hljs-comment">// ...</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::createLightFieldBuffer</span><span class="hljs-params">(<span class="hljs-keyword">size_t</span> totalBytes)</span> </span>{
+    <span class="hljs-comment">// 1. Create the buffer with BDA usage</span>
+    vk::BufferCreateInfo createInfo{
+        .size = totalBytes,
+        .usage = vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress
+    };
+    lightFieldBuffer = vk::raii::Buffer(device, createInfo);
+
+    <span class="hljs-comment">// 2. Retrieve the raw 64-bit address</span>
+    vk::BufferDeviceAddressInfo addressInfo{ .buffer = *lightFieldBuffer };
+    <span class="hljs-keyword">uint64_t</span> gpuPointer = device.getBufferAddress(addressInfo);
+
+    <span class="hljs-comment">// 3. Pass this pointer to our Slang shader via Push Constants</span>
+    pushConstants.lightFieldDataAddress = gpuPointer;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By moving from traditional descriptor sets to BDA for lightfield data, we avoid the overhead of binding thousands of individual view textures. Our engine can now manage massive plenoptic datasets (often multi-gigabyte) as a single contiguous block of memory. This ensures maximum cache locality during the synthesis pass, which is critical for maintaining spatial immersion.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_high_density_view_arrays.html" class="xref page">Previous</a> | <a href="../15_Plenoptic_Synthesis/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

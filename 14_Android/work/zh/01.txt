@@ -1,0 +1,151 @@
+# 14_Android 译文 1/3（b001–b055）
+
+@@ b001
+Android：让 Vulkan 应用走向移动端
+
+@@ b002
+简介
+
+@@ b003
+在上一章里，我们探讨了 Vulkan profiles（profile）如何简化特性检测（feature detection）、让你的代码更易维护。现在，让我们把 Vulkan 知识再往前推进一步，借助 Android 把应用程序带进移动世界。
+
+@@ b004
+虽然 Vulkan 从设计之初就是跨平台的，但部署到 Android 会带来一些新的挑战和机会。Vulkan 核心 API 保持不变，但周边的生态系统——从窗口管理到构建系统——需要一套不同的做法。
+
+@@ b005
+本章将引导你把 Vulkan 应用适配到 Android，在满足平台特定要求的同时尽可能复用代码。你会看到，只要搭建得当，就能维护一份同时适用于桌面和移动平台的代码库。
+
+@@ b006
+Android 特有的注意事项
+
+@@ b007
+在深入实现细节之前，我们先来了解一下，与桌面相比，在 Android 上开发 Vulkan 应用有哪些关键区别：
+
+@@ b008
+**窗口系统集成**：我们不再用 GLFW，而是使用 Android 原生的窗口系统和 Activity 生命周期。
+
+@@ b009
+**应用生命周期**：Android 应用随时可能被系统暂停、恢复或终止，因此需要小心地管理资源。
+
+@@ b010
+**资源加载**：资源文件（asset）打包在 APK 文件里，要通过 Android 的资源管理器（asset manager）来访问。
+
+@@ b011
+**构建系统**：我们配合使用 Gradle 和 CMake 来构建 Android 应用。
+
+@@ b012
+**输入处理**：触摸输入取代了鼠标和键盘，需要不同的事件处理方式。
+
+@@ b013
+这些区别乍看之下让人望而生畏，但只要方法得当，我们就能在保持代码库整洁、易维护的同时解决它们。
+
+@@ b014
+项目搭建
+
+@@ b015
+了解了这些关键区别，我们来搭建 Android 项目。我们的目标是：在满足 Android 特有要求的同时，尽可能复用桌面版实现中的代码。
+
+@@ b016
+前置要求
+
+@@ b017
+开始之前，请确保你已经安装了下面这些工具：
+
+@@ b018
+**[Android Studio](https://developer.android.com/studio[Android%20Studio])**：Android 开发的官方集成开发环境（IDE）
+
+@@ b019
+**Android NDK（Native Development Kit，原生开发工具包）**：用于在 Android 上进行本机 C++ 开发
+
+@@ b020
+**Android SDK**：需要较新的 API 级别（24+，即 Android 7.0 或更高版本）才能支持 Vulkan
+
+@@ b021
+**CMake 和 Ninja 构建工具**：用于构建本机代码（可以通过 Android Studio 安装）
+
+@@ b022
+**Vulkan SDK**：提供着色器编译工具和验证层
+
+@@ b023
+与桌面环境不同，Android NDK 默认并不包含 Vulkan HPP（Vulkan 的 C++ 绑定）。你需要从 [Vulkan-Hpp GitHub 仓库](https://github.com/KhronosGroup/Vulkan-Hpp)单独下载它，或者使用 Vulkan SDK 里自带的版本。
+
+@@ b024
+项目结构
+
+@@ b025
+我们先来了解一下 Android 项目的结构。我们会遵循标准的 Android 应用结构，但做一些调整，以便高效地复用主项目中的代码：
+
+@@ b027
+设置 Android 项目
+
+@@ b028
+项目结构就绪之后，我们来深入了解 Android Vulkan 应用的几个关键组成部分。先从必要的配置文件讲起，然后再进入本机代码的实现。
+
+@@ b029
+清单文件
+
+@@ b030
+每个 Android 应用都需要一个清单文件（manifest），用来声明应用的重要信息。对于我们的 Vulkan 应用来说，AndroidManifest.xml 文件尤其重要，因为它指定了 Vulkan 的版本要求：
+
+@@ b032
+要点：
+
+@@ b033
+我们把最低 SDK 版本指定为 24（Android 7.0），这是支持 Vulkan 的必要条件。
+
+@@ b034
+我们声明应用使用 Vulkan，并写明了具体的版本要求。
+
+@@ b035
+我们把主 Activity（VulkanActivity）设置为应用的入口点。
+
+@@ b036
+Java 层的 Activity
+
+@@ b037
+配置好清单之后，我们还需要创建应用的 Java 层。虽然大部分 Vulkan 代码都运行在本机 C++ 中，我们仍然需要一个 Java Activity 来充当应用的入口点。
+
+@@ b038
+在这个 Vulkan 应用里，我们使用 Android Game SDK 提供的 GameActivity，而不是传统的 NativeActivity。这种更现代的方式性能更好，还带有专门为游戏和图形密集型应用设计的特性：
+
+@@ b040
+要点：
+
+@@ b041
+我们继承 Android Game SDK 中的 GameActivity，它在 Java 和本机代码之间提供了优化程度更高的桥接。
+
+@@ b042
+与 NativeActivity 相比，GameActivity 能为游戏和图形密集型应用带来更好的性能。
+
+@@ b043
+我们加载本机库（“vulkan_tutorial_android”），里面包含我们的 Vulkan 实现。
+
+@@ b044
+构建配置
+
+@@ b045
+Java Activity 就绪之后，我们还需要配置构建过程。Android 使用 Gradle 作为构建系统，我们要把它配置成能配合本机 Vulkan 代码和资源文件一起工作。
+
+@@ b046
+构建配置分散在多个文件里，各自负责不同的部分：
+
+@@ b047
+项目级 build.gradle：
+
+@@ b049
+应用级 build.gradle：
+
+@@ b051
+要点：
+
+@@ b052
+我们把最低 SDK 版本指定为 24（Android 7.0），以支持 Vulkan。
+
+@@ b053
+我们配置 CMake 来构建本机代码。
+
+@@ b054
+我们加入了 game-activity 依赖，以获得更好的性能。
+
+@@ b055
+我们把资源目录设置为指向主项目的资源文件和本地编译好的着色器。

@@ -1,0 +1,128 @@
+@@ b001
+JetBrains CLion 与 Android Studio
+
+@@ b002
+简介：索引器的角色
+
+@@ b003
+**CLion** 和 **Android Studio** 为你的代码构建完整的语义模型，而不只是文本索引——一棵覆盖每个宏展开、每个从 Vulkan SDK 引入的头文件的完整抽象语法树（Abstract Syntax Tree，AST）。对 AI 工具来说，这是 IDE 能提供的最有用的东西，因为它决定了你的助手是只在文本上做模式匹配，还是能拿自己的答案去对照你的真实代码。
+
+@@ b004
+为什么索引在这里很重要
+
+@@ b005
+大多数 AI 工具放任不管的话，会把你的代码当成文本：它们看到 `VkImageCreateInfo`，就按训练时学到的模式来回应，不管你引擎里这个结构体的版本是否与内存中的实际定义一致。如果你的引擎用了不同的封装，或者你用的是旧版 SDK，一个通用的助手经常会建议一些你的构建里根本不存在的成员或标志位。
+
+@@ b006
+由于 CLion 和 Android Studio 会索引整个项目，会在回答之前查询这个索引的助手能核实 `VkImage` 到底定义在哪、你的 `CMakeLists.txt` 启用了哪些扩展、你是否在用 `vk::raii` 封装。这并不能让它不出错，但确实意味着“重构我们的图像创建逻辑”这类请求是对着你的代码检查过的，而不是从训练数据的平均值里猜出来的。
+
+@@ b007
+配置 CLion
+
+@@ b008
+JetBrains AI Assistant + MCP
+
+@@ b009
+JetBrains AI Assistant 直接支持模型上下文协议（MCP），这让它可以去调用 Vulkan 规范，而不是只依赖训练时看到的内容。
+
+@@ b010
+**添加 Vulkan MCP 服务器：**
+
+@@ b011
+这里假定你已经按照[环境搭建简介](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/01_introduction.html#_first_step_building_the_vulkan_mcp_server)里的说明构建好了 `mcp-Vulkan`。
+
+@@ b012
+打开 **Settings**（`Ctrl+Alt+S` 或 `Cmd+,`）。
+
+@@ b013
+进入 **Tools > AI Assistant > MCP Servers**。
+
+@@ b014
+点击 **+** 并选择 **Local Stdio**。
+
+@@ b015
+**名称：**`Vulkan-Spec`
+
+@@ b016
+**命令：**`node`（确保 Node.js 在你的 PATH 里）。
+
+@@ b017
+**参数：**构建好的服务器的绝对路径：`/path/to/mcp-Vulkan/vulkan/build/index.js`。
+
+@@ b018
+**环境变量：**可选，只有其他服务器才需要。
+
+@@ b019
+配置完成后，AI 聊天窗口里的工具图标会显示活跃的 MCP 连接。问它某个具体的结构体，比如 `VkVideoProfileInfoKHR`，助手就能从当前 Registry 里拉取定义，而不是从过时的训练数据里取。
+
+@@ b020
+**例子：**假设你正在实现动态渲染，不确定 `vkCmdBeginRendering` 是否需要在创建实例时启用某个特定的扩展。连上 Vulkan Spec MCP 之后，你可以直接问助手，而不用自己去查规范——它会查询 Registry 和你项目里的 `init.cpp`，给你一个有两者依据的是/否答案。
+
+@@ b021
+Junie
+
+@@ b022
+**Junie** 是 JetBrains 的自主智能体（autonomous agent）——它能直接对你的项目动手，而不是只在侧边栏里建议几段代码。
+
+@@ b023
+默认情况下，Junie 使用 **Gemini 3.1 Flash**，选它是图速度快、上下文窗口（context window）大，能一次读进项目的大部分内容。
+
+@@ b024
+**给更难的任务换模型：**Gemini 3.1 Flash 是个合理的默认选择，但遇到设计多线程帧图这类任务时，在 Junie 的设置里换到 **Gemini 3.1 Pro**、**Claude 4.6** 或 **GPT-5.3** 通常会得到更好的结果，代价也更高。你可以从 Junie 工具窗口的下拉框切换，或者在 `Settings > Tools > Junie` 里切换。很多开发者把 Flash 留作日常工作的默认（着色器接口、单元测试），只在 Junie 需要推理一个真正难的 bug 或子系统设计时才换更强的模型。
+
+@@ b025
+由于 Junie 运行在 IDE 里，它能直接访问索引器、调试器和构建系统。你可以丢给它一个这样的任务：“用 VMA 实现一个同时处理暂存内存和设备本地内存的 `Buffer` 类”，它会创建头文件/源文件、把它们接进 `CMakeLists.txt`，然后尝试构建，顺手修掉它自己引入的语法错误。它也更有可能复用现成的 `Device` 封装，而不是直接实例化一个裸的 `VkDevice`，因为它能在你的代码里看到这个封装。
+
+@@ b026
+通过 JetBrains IDE MCP 桥接外部智能体
+
+@@ b027
+对于大型、跨文件的重构，你可能想让 **Goose** 这样的外部智能体像 CLion 那样看项目。**JetBrains IDE MCP** 插件为此暴露了 IDE 的内部 API。这样，“找出 `VkFramebuffer` 的每一处使用并迁移到新的 `AttachmentBuilder` 类”这类请求就会走真正的索引器而不是文本搜索，这对抓出藏在模板代码里的使用点很重要。
+
+@@ b028
+在云端模型和本地模型之间选择
+
+@@ b029
+不是每个任务都需要大型云端模型——写一个 `VkImageView` 创建循环，和设计一个有同步意识的渲染图，不需要用同一个模型。
+
+@@ b030
+JetBrains AI Assistant 可以连接多个后端，很多开发者还会用 **Continue** 插件来接入其他模型。一个合理的分工：架构工作和复杂 C++ 抽象用推理能力强的云端模型（**Claude 4.6**、**GPT-5.3**），样板代码、测试和简单重构用通过 **Ollama** 运行的本地模型（**Qwen 3-Coder 30B**、**Llama 4**）。本地方案免费、没有网络延迟，还能让引擎代码留在你自己的机器上——如果这对你的项目重要，值得把它算进来。
+
+@@ b031
+两者都能在同一个 JetBrains AI 任务窗口里用到，所以在它们之间切换只是选一个不同的模型，而不是换一个不同的工具。
+
+@@ b032
+继续之前
+
+@@ b033
+本教程剩下的部分假定你至少配置了两个端点：一个用于架构规划和复杂调试的云端模型，以及一个用于实现的本地模型。把它们接进你的 IDE（通过 AI Assistant、Junie 或 Continue）之后，请继续读 [Goose 与本地智能](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent.html)，搭建自主智能体和本地推理。
+
+@@ b034
+Android Studio 的特别之处
+
+@@ b035
+Android Studio 增加了 **Gemini**，它针对 Android NDK 和移动 GPU 架构（Adreno、Mali）做了调优。由于 Android Studio 和 CLion 构建在同一个平台上，Junie 和上面提到的大部分 CLion 专用工具在这里的工作方式是一样的。
+
+@@ b036
+像 `VK_ANDROID_external_memory_android_hardware_buffer` 这类 Android 专用扩展是 API 中公认的难缠之处。由于 Android Studio 里的 Gemini 能同时看到你的 `AndroidManifest.xml` 和 C++ 源码，“怎么把 `AHardwareBuffer` 导入我们的 Vulkan 渲染器？”这样的问题会对照你实际的 manifest 权限和 NDK 版本来回答，给出的方案同时覆盖 Java/Kotlin 和 JNI/Vulkan 两侧——而不是一段可能和你目标 API 级别不匹配的通用片段。
+
+@@ b037
+取舍
+
+@@ b038
+**索引的代价。**JetBrains 的理解深度不是免费的——初次索引和 AI Assistant 的开销在大型引擎上可能相当明显，尤其是内存不那么宽裕的机器。这笔成本是一次性预付的；索引完成之后，查找和重构都会更快、更准。
+
+@@ b039
+**它真正帮上忙的地方：语义重构。**如果你在迁移一个核心抽象（比如把自定义的 `Buffer` 类换成新版本），有 AST 在手意味着 AI 可以在整个项目范围内重命名、更新签名、修复调用点，比基于文本的工具能做到的更安全。这是为索引成本买单的最强理由。
+
+@@ b040
+小结
+
+@@ b041
+对 AI 辅助的 Vulkan 开发来说，CLion 和 Android Studio 的主要优势在于：AI 能拿自己的答案去对照编译器实际看到的东西，而不是从模式里猜。这缩小了上一章讲的上下文差距（context gap），代价是索引开销——在大型项目上你需要把这笔开销预算进去。
+
+@@ b042
+下一章：[Goose 原生智能体](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent.html)。如果你在 Windows 上，也可以看看 [Visual Studio](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/03_visual_studio.html) 一章作个对比。
+
+@@ b043
+[上一页：环境搭建简介](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/01_introduction.html) \| [下一页：Goose 原生智能体](https://docs.vulkan.org/tutorial/latest/AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent.html)

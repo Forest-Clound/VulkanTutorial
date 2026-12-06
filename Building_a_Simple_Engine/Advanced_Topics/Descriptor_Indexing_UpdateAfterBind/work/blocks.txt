@@ -1,0 +1,46 @@
+b001 h1       L10    | Descriptor Indexing and Stable Descriptor Updates
+b002 p        L12    | Vulkan descriptors are powerful, but they’re also one of the easiest places to accidentally violate “frame in flight” lifetime rules.
+b003 p        L14    | In this engine we use one simple rule:
+b004 p        L16    | **Only update descriptors at a known safe point.**
+b005 p        L18    | That rule keeps streaming stable, keeps validation clean, and (most importantly) keeps the code readable.
+b006 h2       L20    | The safe point
+b007 p        L22    | Each frame‑in‑flight has a fence. At the start of a new frame, we wait for that fence. Once it signals, the GPU is done with any work that referenced this frame’s descriptor sets. That’s the safe moment to update this frame’s sets.
+b008 p        L24    | Why it matters: updating a set that’s still in use leads to invalid writes or so‑called “update‑after‑bind” violations unless you deliberately opt into those behaviors and structure your pipeline around them. The safe point pattern stays portable and clear.
+b009 h2       L26    | What we update
+b010 li       L28    | Material textures that finished streaming.
+b011 li       L29    | The reflection texture binding (binding 10) for planar reflections.
+b012 li       L30    | Per‑frame buffers for Forward+ (tile headers/indices, lights SSBO) when resized.
+b013 p        L32    | In Ray Query mode we also refresh the large texture table (the fixed-size sampler array) so that newly streamed textures become visible without rebuilding the pipeline.
+b014 p        L34    | We refresh only the current frame’s sets at the safe point and leave other frames to update at their own turn. This prevents cross‑frame “flip‑flop” where a texture looks different on alternating frames.
+b015 h2       L36    | Descriptor Indexing: when to use it
+b016 p        L38    | Descriptor Indexing opens features such as variable‑sized arrays and update‑after‑bind. It’s powerful, but it shifts complexity to your synchronization and lifetime rules. In this sample we emphasize clarity:
+b017 li       L40    | We keep descriptor layouts simple and stable.
+b018 li       L41    | We update at the safe point rather than while a command buffer might still be pending.
+b019 p        L43    | When we do use descriptor indexing features, it’s for one specific reason: large, non-uniformly indexed descriptor arrays (e.g., Ray Query’s texture table). In that case, correctness depends on:
+b020 li       L45    | enabling the descriptor indexing feature bits required by the GPU
+b021 li       L46    | marking bindings with the correct binding flags (when supported)
+b022 li       L47    | never caching stale Vulkan image/sampler handles across async streaming
+b023 p        L49    | If your project needs truly dynamic descriptor arrays or frequent mid‑frame updates, Descriptor Indexing can be the right tool—just document the new invariants carefully.
+b024 h2       L51    | Practical tips
+b025 li       L53    | Centralize descriptor updates; don’t scatter writes across the frame.
+b026 li       L54    | Use default textures for placeholders, then swap once—don’t bounce between real and default.
+b027 li       L55    | Prefer combined image samplers for samples aimed at teaching; split image/sampler only when you need the flexibility.
+b028 h2       L57    | Where to look in the code
+b029 li       L59    | Frame safe point + per-frame descriptor refresh:
+b030 li       L60    | `renderer_rendering.cpp`
+b031 li       L61    | Descriptor set layouts (including update-after-bind flags when enabled):
+b032 li       L62    | `renderer_pipelines.cpp`
+b033 li       L63    | Device feature enable for descriptor indexing:
+b034 li       L64    | `renderer_core.cpp`
+b035 li       L65    | Streaming-safe Ray Query texture table rebuild:
+b036 li       L66    | `renderer_ray_query.cpp`
+b037 h2       L68    | Future work ideas
+b038 p        L70    | If you want to explore more advanced descriptor patterns:
+b039 li       L72    | Move to variable descriptor counts for texture tables (when device support is good enough for your targets).
+b040 li       L73    | Use separate image/sampler descriptors to share samplers across many textures.
+b041 li       L74    | Add a “descriptor stress test” mode (development-only) that rapidly streams textures to validate lifetime rules.
+b042 h2       L76    | What to read next
+b043 li       L78    | [Synchronization and Stremaing](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Synchronization_and_Streaming.html)
+b044 li       L79    | [Separate Image Sampler Descriptors](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Separate_Image_Sampler_Descriptors.html)
+b045 li       L80    | [Ray Query Rendering](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Ray_Query_Rendering.html)
+b046 p        L82    | This conservative approach avoids common pitfalls while keeping the code approachable.

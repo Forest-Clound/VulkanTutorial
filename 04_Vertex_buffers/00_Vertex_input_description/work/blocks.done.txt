@@ -1,0 +1,45 @@
+b001 h1       L10    | Vertex input description
+b002 h2       L12    | Introduction
+b003 p        L14    | In the next few chapters, we’re going to replace the hardcoded vertex data in the vertex shader with a vertex buffer in memory. We’ll start with the easiest approach of creating a CPU visible buffer and using `memcpy` to copy the vertex data into it directly, and after that we’ll see how to use a staging buffer to copy the vertex data to high performance memory.
+b004 h2       L16    | Vertex shader
+b005 p        L18    | First, change the vertex shader to no longer include the vertex data in the shader code itself. The vertex shader takes input from a vertex buffer by being declared in a struct in the proper order.
+b006 code slang    L21    (23 lines, kept as is)
+b007 p        L46    | The `inPosition` and `inColor` variables are *vertex attributes*. They’re properties that are specified per-vertex in the vertex buffer just like we manually specified a position and color per vertex using the two arrays.
+b008 h2       L48    | Vertex data
+b009 p        L50    | We’re moving the vertex data from the shader code to an array in the code of our program. Start by including the GLM library, which provides us with linear algebra related types like vectors and matrices. We’re going to use these types to specify the position and color vectors.
+b010 code cpp      L53    (1 lines, kept as is)
+b011 p        L56    | Create a new structure called `Vertex` with the two attributes that we’re going to use in the vertex shader inside it:
+b012 code cpp      L59    (5 lines, kept as is)
+b013 p        L66    | GLM conveniently provides us with C++ types that exactly match the vector types used in the shader language.
+b014 code cpp      L69    (5 lines, kept as is)
+b015 p        L76    | Now use the `Vertex` structure to specify an array of vertex data. We’re using exactly the same position and color values as before, but now they’re combined into one array of vertices. This is known as *interleaving* vertex attributes.
+b016 h2       L78    | Binding descriptions
+b017 p        L80    | The next step is to tell Vulkan how to pass this data format to the vertex shader once it’s been uploaded into GPU memory. There are two types of structures needed to convey this information.
+b018 p        L82    | The first structure is `vk::VertexInputBindingDescription` and we’ll add a member function to the `Vertex` struct to populate it with the right data.
+b019 code cpp      L85    (9 lines, kept as is)
+b020 p        L96    | A vertex binding describes at which rate to load data from memory throughout the vertices. It specifies the number of bytes between data entries and whether to move to the next data entry after each vertex or after each instance.
+b021 p        L98    | All of our per-vertex data is packed together in one array, so we’re only going to have one binding. The `binding` parameter specifies the index of the binding in the array of bindings. The `stride` parameter specifies the number of bytes from one entry to the next, and the `inputRate` parameter can have one of the following values:
+b022 li       L100   | `vk::VertexInputRate::eVertex` : Move to the next data entry after each vertex
+b023 li       L101   | `vk::VertexInputRate::eInstance`: Move to the next data entry after each instance
+b024 p        L103   | We’re not going to use instanced rendering, so we’ll stick to per-vertex data.
+b025 h2       L105   | Attribute descriptions
+b026 p        L107   | The second structure that describes how to handle vertex input is `vk::VertexInputAttributeDescription`. We’re going to add another helper function to `Vertex` to fill in these structs.
+b027 code cpp      L110   (10 lines, kept as is)
+b028 p        L122   | As the function prototype indicates, there are going to be two of these structures. An attribute description struct describes how to extract a vertex attribute from a chunk of vertex data originating from a binding description. We have two attributes, position and color, so we need two attribute description structs.
+b029 p        L124   | The `location` parameter is the index of the input in the vertex shader. Our Slang shader doesn’t write any explicit location annotations; the compiler assigns vertex input locations implicitly, in the order the fields are declared in `VSInput`. That makes `inPosition` location `0`, a `float2` with two 32-bit float components, and `inColor` location `1`. If you reorder the fields in the shader, the locations change with them, so the attribute descriptions in C++ must match. If you prefer to make the locations explicit, you can annotate a field with `[[vk::location(N)]]`, for example `[[vk::location(0)]] float2 inPosition;`. The `binding` parameter tells Vulkan from which binding the per-vertex data comes.
+b030 p        L126   | The `format` parameter describes the type of data for the attribute. A bit confusingly, the formats are specified using the same enumeration as color formats. The following shader types and formats are commonly used together:
+b031 li       L128   | `float` : `vk::Format::eR32Sfloat`
+b032 li       L129   | `float2`: `vk::Format::eR32G32Sfloat`
+b033 li       L130   | `float3`: `vk::Format::eR32G32B32Sfloat`
+b034 li       L131   | `float4`: `vk::Format::eR32G32B32A32Sfloat`
+b035 p        L133   | As you can see, you should use the format where the amount of color channels matches the number of components in the shader data type. It is allowed to use more channels than the number of components in the shader, but they will be silently discarded. If the number of channels is lower than the number of components, then the BGA components will use default values of `(0, 0, 1)`. The color type (`Sfloat`, `Uint`, `Sint`) and bit width should also match the type of the shader input. See the following examples:
+b036 li       L135   | `int2` : `vk::Format::eR32G32Sint`, a 2-component vector of 32-bit signed integers
+b037 li       L136   | `uint4` : `vk::Format::eR32G32B32A32Uint`, a 4-component vector of 32-bit unsigned integers
+b038 li       L137   | `double`: `vk::Format::eR64Sfloat`, a double-precision (64-bit) float
+b039 p        L139   | The `format` parameter implicitly defines the byte size of attribute data and the `offset` parameter has specified the number of bytes since the start of the per-vertex data to read from. The binding is loading one `Vertex` at a time and the position attribute (`pos`) is at an offset of `0` bytes from the beginning of this struct. This is automatically calculated using the `offsetof` macro.
+b040 p        L141   | The color attribute is described in much the same way.
+b041 h2       L143   | Pipeline vertex input
+b042 p        L145   | We now need to set up the graphics pipeline to accept vertex data in this format by referencing the structures in `createGraphicsPipeline`. Find the `vertexInputInfo` struct and modify it to reference the two descriptions:
+b043 code cpp      L148   (6 lines, kept as is)
+b044 p        L156   | The pipeline is now ready to accept vertex data in the format of the `vertices` container and pass it on to our vertex shader. The [next step](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/01_Vertex_buffer_creation.html) is to create a vertex buffer and move the vertex data to it so the GPU is able to access it.
+b045 p        L158   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/19_vertex_buffer.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.frag)

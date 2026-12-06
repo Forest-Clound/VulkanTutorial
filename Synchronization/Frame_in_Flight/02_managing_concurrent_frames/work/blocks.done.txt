@@ -1,0 +1,23 @@
+b001 h1       L10    | Managing Concurrent Frames: Rebuilding the Main Loop
+b002 h2       L12    | The Goal: Overlap Without Chaos
+b003 p        L14    | The purpose of a frame-in-flight system is simple: keep the GPU busy while the CPU prepares future frames. The trick is doing that without corrupting data or introducing unbounded latency. With timeline semaphores, we can express this cleanly using a single, monotonic value that represents "frame N is complete."
+b004 h2       L16    | A Practical Structure
+b005 p        L18    | We’ll use a ring of per-frame data (command buffers, descriptor sets, transient buffers). Each frame has an associated timeline value that marks when it’s safe to reuse those resources.
+b006 code cpp      L21    (11 lines, kept as is)
+b007 h2       L34    | The Main Loop With Timeline Gating
+b008 p        L36    | On each frame, choose the next `FrameContext` in the ring. Before you touch any of its resources, make sure the global timeline has advanced beyond the value at which those resources were last used.
+b009 code cpp      L39    (37 lines, kept as is)
+b010 h2       L78    | CPU Throttle Without Fences
+b011 p        L80    | To limit latency (e.g., only 2–3 frames in flight), wait for the value that corresponds to "the oldest in-flight frame has finished" before starting a new one. No per-frame fences necessary.
+b012 code cpp      L83    (9 lines, kept as is)
+b013 p        L94    | This approach centralizes flow control around a single, debuggable counter. In the next section, we’ll use the same counter to make precise, low-overhead decisions about resource destruction and reuse.
+b014 h2       L96    | How to implement this in Simple Engine
+b015 p        L98    | To implement this in `Simple Engine`, we will refactor the `Renderer::Render` method. Currently, it relies on `inFlightFences[currentFrame]` to stall the CPU. We will replace this with a single `Renderer::frameTimeline` semaphore.
+b016 p        L100   | The new logic will look like this:
+b017 li       L102   | **Calculate Retire Value**: Instead of `waitForFences`, we will calculate the `retireValue` for the current frame slot. This is simply the timeline value assigned to this slot the last time it was submitted (e.g., `frameTimelineValue[currentFrame]`).
+b018 li       L103   | **Wait on Timeline**: We’ll call `device.waitSemaphores` to wait for that `retireValue`. This ensures the GPU is finished with the resources (command buffers, descriptor sets) associated with this frame slot.
+b019 li       L104   | **Submit with Signal**: When we call `queue.submit2`, we’ll include a `vk::SemaphoreSubmitInfo` that signals our `frameTimeline` with a new, incremented value.
+b020 li       L105   | **Update Frame Slot**: We’ll store this new signal value in `frameTimelineValue[currentFrame]` so we can wait for it the next time this slot comes around in the ring.
+b021 p        L107   | This refactor will allow us to remove the `inFlightFences` array entirely, simplifying our resource management and making it easier to integrate other asynchronous systems into the same "Master Clock."
+b022 h2       L109   | Navigation
+b023 p        L111   | Previous: [Introduction](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/01_introduction.html) \| Next: [Resource Lifetimes](https://docs.vulkan.org/tutorial/latest/Synchronization/Frame_in_Flight/03_resource_lifetimes.html)

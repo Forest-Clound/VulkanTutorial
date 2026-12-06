@@ -1,0 +1,78 @@
+# Vertex input description（顶点输入描述）译文 b001–b045
+
+@@ b001
+顶点输入描述
+@@ b002
+简介
+@@ b003
+在接下来的几章中，我们要把顶点着色器里硬编码的顶点数据替换成内存中的顶点缓冲区（vertex buffer）。我们先从最简单的做法开始：创建一个 CPU 可见的缓冲区，用 `memcpy` 把顶点数据直接复制进去；之后我们再来看如何使用暂存缓冲区（staging buffer）把顶点数据复制到高性能内存中。
+@@ b004
+顶点着色器
+@@ b005
+首先，修改顶点着色器，让它不再把顶点数据直接写在着色器代码里。顶点着色器通过在一个结构体中按正确的顺序声明输入，来从顶点缓冲区获取输入。
+@@ b007
+`inPosition` 和 `inColor` 变量是*顶点属性*（vertex attributes）。它们是在顶点缓冲区里按顶点指定的属性，就像我们之前用两个数组手动为每个顶点指定位置和颜色一样。
+@@ b008
+顶点数据
+@@ b009
+我们要把顶点数据从着色器代码挪到程序代码的一个数组里。先把 GLM 库包含进来，它为我们提供线性代数相关的类型，比如向量和矩阵。我们将用这些类型来指定位置和颜色向量。
+@@ b011
+创建一个名为 `Vertex` 的新结构体，把我们要在顶点着色器里用到的两个属性放进其中：
+@@ b013
+GLM 提供的 C++ 类型与着色语言里使用的向量类型完全一致，用起来非常方便。
+@@ b015
+现在用 `Vertex` 结构体来指定一个顶点数据数组。位置和颜色的值与之前完全相同，只是现在它们被合并成了一个顶点数组。这称为*交错*（interleaving）顶点属性。
+@@ b016
+绑定描述
+@@ b017
+下一步是告诉 Vulkan：数据上传到 GPU 内存之后，要如何把这个数据格式传给顶点着色器。传达这些信息需要用到两类结构体。
+@@ b018
+第一个结构体是 `vk::VertexInputBindingDescription`，我们会为 `Vertex` 结构体添加一个成员函数，用来填入正确的数据。
+@@ b020
+顶点绑定（vertex binding）描述的是在整个顶点序列中以什么样的节奏从内存加载数据。它指定了相邻数据条目之间相隔的字节数，以及是在每个顶点之后还是在每个实例之后移动到下一个数据条目。
+@@ b021
+我们所有的逐顶点数据都打包在同一个数组里，所以我们只需要一个绑定。`binding` 参数指定这个绑定在绑定数组中的索引；`stride` 参数指定从一个条目到下一个条目相隔的字节数；`inputRate` 参数可以取以下值之一：
+@@ b022
+`vk::VertexInputRate::eVertex`：在每个顶点之后移动到下一个数据条目
+@@ b023
+`vk::VertexInputRate::eInstance`：在每个实例之后移动到下一个数据条目
+@@ b024
+我们不打算使用实例化渲染（instanced rendering），所以只用逐顶点数据。
+@@ b025
+属性描述
+@@ b026
+第二个描述如何处理顶点输入的结构体是 `vk::VertexInputAttributeDescription`。我们会在 `Vertex` 里再添加一个辅助函数来填充这些结构体。
+@@ b028
+正如函数原型所示，这样的结构体会有两个。属性描述（attribute description）结构体描述了如何从来自某个绑定描述的一块顶点数据中提取出一个顶点属性。我们有两个属性——位置和颜色，所以需要两个属性描述结构体。
+@@ b029
+`location` 参数是顶点着色器中该输入的索引。我们的 Slang 着色器没有写任何显式的 location 注解；编译器会按照字段在 `VSInput` 中声明的顺序隐式地分配顶点输入的 location。于是 `inPosition` 的 location 是 `0`，它是一个 `float2`，包含两个 32 位浮点分量；`inColor` 的 location 则是 `1`。如果你在着色器里调整字段的顺序，location 也会随之改变，因此 C++ 中的属性描述必须与之匹配。如果你更希望显式指定 location，可以用 `[[vk::location(N)]]` 来注解一个字段，例如 `[[vk::location(0)]] float2 inPosition;`。`binding` 参数告诉 Vulkan 逐顶点数据来自哪个绑定。
+@@ b030
+`format` 参数描述该属性的数据类型。有点让人困惑的是，这些格式使用的枚举和颜色格式是同一个。下面这些着色器类型和格式通常搭配使用：
+@@ b031
+`float`：`vk::Format::eR32Sfloat`
+@@ b032
+`float2`：`vk::Format::eR32G32Sfloat`
+@@ b033
+`float3`：`vk::Format::eR32G32B32Sfloat`
+@@ b034
+`float4`：`vk::Format::eR32G32B32A32Sfloat`
+@@ b035
+可以看到，你应该选择颜色通道数量与着色器数据类型分量数量一致的格式。允许使用比着色器分量数更多的通道，但多余的通道会被静默丢弃。如果通道数少于分量数，那么 G、B、A 分量会使用默认值 `(0, 0, 1)`。颜色类型（`Sfloat`、`Uint`、`Sint`）和位宽也应该与着色器输入的类型匹配。请看下面的例子：
+@@ b036
+`int2`：`vk::Format::eR32G32Sint`，32 位有符号整数的 2 分量向量
+@@ b037
+`uint4`：`vk::Format::eR32G32B32A32Uint`，32 位无符号整数的 4 分量向量
+@@ b038
+`double`：`vk::Format::eR64Sfloat`，双精度（64 位）浮点数
+@@ b039
+`format` 参数隐式地定义了属性数据的字节大小，`offset` 参数则指定了从逐顶点数据开头算起、开始读取的字节偏移量。这个绑定每次加载一个 `Vertex`，位置属性（`pos`）位于这个结构体开头偏移 `0` 字节处。这是用 `offsetof` 宏自动计算出来的。
+@@ b040
+颜色属性的描述方式也基本相同。
+@@ b041
+管线的顶点输入
+@@ b042
+现在我们需要设置图形管线，让它接受这种格式的顶点数据，方法是在 `createGraphicsPipeline` 里引用这些结构体。找到 `vertexInputInfo` 结构体，修改它来引用这两个描述：
+@@ b044
+管线现在已经可以接受 `vertices` 容器格式的顶点数据，并把它传给我们的顶点着色器了。[下一步](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/01_Vertex_buffer_creation.html)是创建顶点缓冲区，并把顶点数据移进去，让 GPU 能够访问它。
+@@ b045
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/19_vertex_buffer.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/19_shader_vertexbuffer.frag)

@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SIGGRAPH 2025: Hands-on Vulkan Ray Tracing with Dynamic Rendering :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">SIGGRAPH 2025: Hands-on Vulkan Ray Tracing with Dynamic Rendering</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_overview">Overview</a></li><li data-level="1"><a href="#_chapters_in_this_series">Chapters in this series</a></li><li data-level="1"><a href="#_build_and_run">Build and run</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_overview"><a class="anchor" href="#_overview"></a>Overview</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Welcome! In this series, we enhance a Vulkan renderer with ray tracing features to implement real-time pixel-perfect shadows (with and without transparency) and a bonus reflection effect. You will work with provided scaffolded code (based on the Vulkan Tutorial) and fill in key shader functions following step-by-step instructions.</p>
+</div>
+<hr>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Slides available</strong>: <a href="../../_attachments/Vulkan%20Ray%20Tracing%20With%20Dynamic%20Rendering.pdf">here</a>.</p>
+</li>
+<li>
+<p><strong>Source code available</strong>: <a href="https://github.com/KhronosGroup/Vulkan-Tutorial/blob/main/attachments/38_ray_tracing.cpp">here</a>.</p>
+</li>
+</ul>
+</div>
+<hr>
+<div class="paragraph">
+<p>By the end, you’ll learn how to:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use Vulkan <strong>dynamic rendering</strong> (no pre-defined render passes) and verify it with <strong>RenderDoc</strong>.</p>
+</li>
+<li>
+<p>Create bottom-level and top-level <strong>Acceleration Structures</strong> (BLAS and TLAS) for ray tracing.</p>
+</li>
+<li>
+<p>Implement ray query based <strong>shadow rays</strong> (first with all-opaque geometry, then with alpha-test <strong>transparency</strong>).</p>
+</li>
+<li>
+<p>Debug/inspect the acceleration structures in <strong>Nsight Graphics</strong>.</p>
+</li>
+<li>
+<p>(Bonus) Implement ray query based <strong>reflections</strong>.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Prerequisites</strong>:
+This series targets intermediate Vulkan programmers. We assume you have completed the basic Vulkan Tutorial (graphics pipeline, descriptor sets, etc.). If not, you can still follow along conceptually. A Windows machine with up-to-date Vulkan SDK (1.4.311), a GPU supporting ray tracing (Vulkan Ray Query), plus RenderDoc and Nsight Graphics is provided.</p>
+</div>
+<div class="paragraph">
+<p><strong>Mobile Best-Practice Notes</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We use <code>VK_KHR_dynamic_rendering</code> (core in Vulkan 1.3) instead of traditional render passes. This not only simplifies the API but also, with the <code>VK_KHR_dynamic_rendering_local_read</code> extension, enables tile-local storage reads similar to subpasses, a big deal for mobile tile-based GPUs to save bandwidth.</p>
+</li>
+<li>
+<p>We use Ray Queries (from <code>VK_KHR_ray_query</code>) within fragment shaders instead of a separate ray tracing pipeline. On mobile, ray queries are far more widely supported and often (depending on the use case) more efficient than the full ray tracing pipeline. Ray queries integrate nicely into fragment shading, benefiting from on-chip compression and avoiding context switches.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Provided Code</strong>:
+The provided code is a Vulkan renderer that already implements a basic graphics pipeline with dynamic rendering. It is based on the Vulkan Tutorial and consists of a single C++ source file, the GLFW guard header shared by all chapters, and a Slang shader file:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../_attachments/38_ray_tracing.cpp">38_ray_tracing.cpp</a></p>
+</li>
+<li>
+<p><a href="../../_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</li>
+<li>
+<p><a href="../../_attachments/38_ray_tracing.slang">38_ray_tracing.slang</a></p>
+</li>
+<li>
+<p>If you get stuck on shader tasks, you can refer to the provided reference solution: <a href="../../_attachments/38_ray_tracing_complete.slang">38_ray_tracing_complete.slang</a></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The source code is structured to guide you through the steps, with hints and boilerplate provided. It also sets up all the required extensions and features, including <code>VK_KHR_acceleration_structure</code> and <code>VK_KHR_ray_query</code>.
+You will find sections of code marked with <code>// TASKxx</code> which we reference in each chapter.</p>
+</div>
+<div class="paragraph">
+<p>At the top of the C++ file, note the following variable:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 1</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>At certain intervals, you will be instructed to update this variable and re-build to verify the effect of key changes, no need to write new code.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<code>LAB_TASK_LEVEL</code> only gates setup on the <strong>C++ side</strong> (acceleration structure
+building/binding, TLAS animation, and similar host-side scaffolding). It does not select or
+switch shaders. Shadows, transparency, and reflections only appear once you’ve filled in the
+corresponding <code>// TASKxx</code> sections in <code>38_ray_tracing.slang</code> yourself, following each chapter’s
+instructions - raising <code>LAB_TASK_LEVEL</code> alone won’t change what you see on screen. If you’d
+rather see the finished result first, <code>38_ray_tracing_complete.slang</code> is the reference solution;
+copy it over <code>38_ray_tracing.slang</code> (the build always compiles the latter) to build the
+fully-featured shader without writing any of the tasks.
+</td>
+</tr>
+</tbody></table>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_chapters_in_this_series"><a class="anchor" href="#_chapters_in_this_series"></a>Chapters in this series</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="00_Overview.html" class="xref page">Overview</a></p>
+</li>
+<li>
+<p><a href="01_Dynamic_rendering.html" class="xref page">Dynamic rendering</a></p>
+</li>
+<li>
+<p><a href="02_Acceleration_structures.html" class="xref page">Acceleration structures</a></p>
+</li>
+<li>
+<p><a href="03_Ray_query_shadows.html" class="xref page">Ray query shadows</a></p>
+</li>
+<li>
+<p><a href="04_TLAS_animation.html" class="xref page">TLAS animation</a></p>
+</li>
+<li>
+<p><a href="05_Shadow_transparency.html" class="xref page">Shadow transparency</a></p>
+</li>
+<li>
+<p><a href="06_Reflections.html" class="xref page">Reflections</a></p>
+</li>
+<li>
+<p><a href="07_Conclusion.html" class="xref page">Conclusion</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_build_and_run"><a class="anchor" href="#_build_and_run"></a>Build and run</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>You can build and run the provided sample either from Visual Studio (set 38_ray_tracing as the start-up project) or via command line:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-shell hljs" data-lang="shell" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">cmake --build build --target 38_ray_tracing --parallel; start .\build\38_ray_tracing\Debug\38_ray_tracing.exe -wo .\build\38_ray_tracing\</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">shell</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SHELL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note that the above hasn’t changed from the base tutorial, and you may continue to build on other platforms as you have for the rest of the tutorial.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Next: <a href="01_Dynamic_rendering.html" class="xref page">Dynamic rendering</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,79 @@
+# Building_a_Simple_Engine/Advanced_Topics/Direct_To_Display 译文
+
+@@ b001
+使用 VK_KHR_display 直接渲染到显示器
+
+@@ b002
+到目前为止，我们一直用 GLFW 来创建一个可供渲染的窗口。这意味着 GLFW 和窗口管理器（window manager）或合成器（compositor）一直在悄悄替我们完成大量工作，才让渲染成为可能：它们决定窗口在屏幕上的位置，与显示器协商像素格式，把输入事件交给我们，并把我们的输出与机器上运行的其他一切合成到一起。`VK_KHR_display` 是 Vulkan 对另一种情形的回答：如果根本没有窗口管理器，你的应用程序是唯一会碰这块屏幕的东西呢？这对于自助服务终端（kiosk）、嵌入式设备、数字标牌、工业控制面板，或者 VR 运行时在任何类似桌面的东西出现之前绘制第一帧的场景来说，是再正常不过的情况。在这种情形下，你要的不是窗口，而是直接与物理显示器打交道，而 `VK_KHR_display` 加上 `VK_KHR_display_swapchain` 正是 Vulkan 为此提供的机制。
+
+@@ b003
+这种直接性的代价是：窗口管理器过去替你做的一切，现在都成了你自己的问题。没有办法调整大小，因为没有窗口可调。没有办法让两个应用程序并排运行，因为这个扩展会把一台显示器扫描输出（scanout）硬件的独占控制权交给一个应用程序。而且，正如你马上会看到的，你不能像平常那样先挑选一个物理设备（physical device）、再向它要一个表面（surface）——显示器**就是**表面，这个词在这里比用在窗口上要字面得多。
+
+@@ b004
+为什么引擎把它当作又一个 Platform 实现
+
+@@ b005
+在本章前面我们介绍过引擎的 `Platform` 抽象：一个接口，多个实现，每一种“把像素送上屏幕、把输入从键盘读回”的方式对应一个实现。`DesktopPlatform` 封装 GLFW，`AndroidPlatform` 封装 NDK 的窗口 API。直接显示器渲染同样符合这个形状——它同样需要把一个 `VkSurfaceKHR` 交给渲染器，同样需要报告宽度和高度，同样需要对“我该不该继续运行”有个说法——所以它成为第三个实现 `DirectDisplayPlatform`，而不是硬接在渲染器上的特例。这也正是当初要有这个抽象的意义所在：往屏幕上显示图像的一种根本不同的新方式，完全不需要触碰渲染代码，只需要改 `CreatePlatform()`。
+
+@@ b006
+由于这种模式必须与普通的窗口构建共存而不是取代它，引擎在启动时而不是编译时在两者之间做选择。启动二进制文件之前设置环境变量 `SIMPLE_ENGINE_DIRECT_DISPLAY=1` 就足够了：`CreatePlatform()` 会检查它，并构造一个 `DirectDisplayPlatform` 而不是 `DesktopPlatform`。同一个标志还要再检查一次，而且位置比你预期的更靠前——就在创建 Vulkan 实例（instance）的时候。窗口构建会询问 GLFW 需要哪些实例扩展（`glfwGetRequiredInstanceExtensions()`），在 Linux 上这通常意味着 `VK_KHR_surface`，再加上 `VK_KHR_xcb_surface` 或 `VK_KHR_wayland_surface` 中与你当前会话匹配的那一个。这些在这里都不适用，因为直接显示器模式完全不用 GLFW。取而代之的是，只要环境变量已设置，`Renderer::createInstance()` 就会直接请求 `VK_KHR_surface` 和 `VK_KHR_display`。
+
+@@ b007
+让这个 Platform 实现与众不同的顺序问题
+
+@@ b008
+你要写的其他所有 `Platform` 实现都遵循同一个顺序：创建窗口，把它的原生句柄交给窗口 API 的表面创建函数，拿回一个 `VkSurfaceKHR`，而渲染器要**在这之后**才枚举物理设备，并逐个询问“你能向这个表面呈现吗？”这个顺序之所以成立，是因为窗口表面属于窗口系统，而不属于任何特定的 GPU——任何支持呈现（present）的物理设备都是候选。
+
+@@ b009
+`VK_KHR_display` 表面打破了这一假设，因为在你的应用程序和 GPU 之间没有窗口系统隔着。表面是根据某个特定物理设备对连接在它身上的显示器所做的枚举来创建的，用的是 `vkGetPhysicalDeviceDisplayPropertiesKHR`。这意味着物理设备必须作为创建表面过程的一部分被选定，而不是像其他所有后端那样放在之后。`DirectDisplayPlatform::CreateVulkanSurface()` 得做一件平时由渲染器代劳的事：遍历实例能看到的每一个物理设备，并逐个询问它到底有没有接显示器。大多数环境只会在一个设备上找到显示器——通常是实际插着线的那块 GPU——而直接显示器模式会选定第一个报出非零显示器数量的设备来使用。
+
+@@ b010
+找到至少带一台显示器的设备之后，代码还要做三个决定才能调用 `vkCreateDisplayPlaneSurfaceKHR`，每一个决定都因实实在在的理由而存在，而不是 API 硬性坚持的武断过场。
+
+@@ b011
+第一个是用哪种**模式**来驱动显示器。一台物理显示器可以通过 `vkGetDisplayModePropertiesKHR` 报告多组受支持的分辨率和刷新率组合，就像显示器的屏显菜单（OSD）让你在 1080p60 和 4K30 之间挑选一样。`CreateVulkanSurface()` 遍历这个列表，保留像素数最多的那个模式，实际上也就是落在显示器的原生分辨率上——如果这里有合成器存在，你也会指望它替你选同样的默认值。
+
+@@ b012
+第二个是通过哪个**平面（plane）**来呈现。显示硬件会暴露一个或多个覆盖层/扫描输出平面（overlay/scanout plane），而且并非每个平面都接到了每台显示器上——如果你的目标是主输出，为辅助输出准备的平面帮不了你。`vkGetPhysicalDeviceDisplayPlanePropertiesKHR` 列出这些平面；`vkGetDisplayPlaneSupportedDisplaysKHR` 告诉你，对于给定平面，它实际能驱动哪些显示器。代码会用已经选定的显示器去查这个列表，跳过所有不支持它的平面，而不是假定 0 号平面总能用。
+
+@@ b013
+第三个是 **alpha 混合**。`vkGetDisplayPlaneCapabilitiesKHR` 会报告给定的平面/模式组合实际支持不透明（opaque）、全局 alpha 和逐像素 alpha 中的哪几种，而且它们并非普遍可用——有的平面可能根本不支持不透明混合，这种情况下要求不透明只会让表面创建直接失败。代码先请求不透明，因为对于背后空无一物的全屏应用程序来说，这几乎总是你想要的；只有在不透明确实不可得时，才退而使用全局或逐像素 alpha。
+
+@@ b014
+显示器、模式、平面和 alpha 模式都确定之后，填写 `VkDisplaySurfaceCreateInfoKHR` 并调用 `vkCreateDisplayPlaneSurfaceKHR` 就是简单的部分了——之前的一切都是为了确保这次调用拿到的参数组合是驱动程序真正会接受的。
+
+@@ b015
+还有一个值得一提的区别：`DesktopPlatform::ProcessEvents()` 每帧都调用 `glfwPollEvents()`，因为 GLFW 需要定期泵送事件，窗口和输入事件才能送达。这里没有对应物——没有窗口系统可供轮询——所以 `DirectDisplayPlatform::ProcessEvents()` 什么都不做，只检查一个标志。这个标志由 `Initialize()` 期间安装的 `SIGINT`/`SIGTERM` 处理器设置，这是这种模式被告知要干净关闭的唯一途径，因为既没有关闭按钮，也没有窗口管理器来发送关闭事件。
+
+@@ b016
+为什么你坐在正常桌面前它呈现不出任何东西，以及为什么这是正确的
+
+@@ b017
+`VK_KHR_display` 背后的原则在所有支持它的平台上都一样：使用它的应用程序是在请求成为一台显示器扫描输出硬件的唯一所有者，而操作系统一次只会把这份所有权授予一个进程。已经在绘制你桌面的那个东西——Linux 上的 Wayland 或 X11 合成器、Windows 上的桌面合成器、macOS 上的窗口服务器（就这个扩展在那里究竟受不受支持而言）——已经握着这份所有权了，理由很简单：眼下把像素放到你显示器上的正是它。没有任何一个操作系统允许第二个不相干的应用程序插进来，从正在驱动显示器的进程手里把显示器抢走；如果这可行，任何应用程序都能把你的屏幕从你正在做的事情那里劫走，而这正是每个桌面操作系统的显示模型设计出来要防止的事情。
+
+@@ b018
+Linux 让这套机制的细节特别容易看清，所以尽管底层原理并非 Linux 独有，也值得具体点出：内核的 DRM/KMS 子系统对每台显示器只发放一份“master”租约（lease），无论谁持有它——正常情况下就是你的合成器——都是唯一被允许更改显示模式或直接向硬件呈现的进程。在 Linux 上测试这个实现时，效果以两种不同的方式显现，取决于驱动程序：专有 NVIDIA 驱动在 Wayland 合成器持有会话期间根本不导出 `vkGetPhysicalDeviceDisplayPropertiesKHR` 这个入口点（entry point），而 Mesa 的 Intel 驱动正常导出了这个函数，却出于同样的底层原因报告零台显示器。无论是哪种情况，枚举物理设备、显示器、模式和平面都不需要拥有显示器，一般也仍然可用；失败的是表面创建调用本身，以及它之后本该发生的一切——交换链（swapchain）创建、呈现——因为坐在你面前的合成器不会因为第二个应用程序开口请求，就把你显示器的控制权交出去。
+
+@@ b019
+弄清这套机制在 Windows 上的具体表现也很重要，所以值得专门讲讲同样的故事在那里如何上演，因为机制看起来不同，结局却是一样的。从 Windows 8 起，Windows 就不再允许禁用它的桌面合成器 DWM——不像 Windows 7 那样可以关掉 Aero，没有任何面向用户的方法能让标准的 Windows 桌面版、专业版或企业版会话达到“没有任何东西在合成这块显示器”的状态，而 Linux 控制台可以让你彻底离开合成器。在那些版本上，DWM 就是永远占有你显示器的那个东西。正因如此，想要严密控制显示器呈现的 Windows 开发者几乎总是选择 `VK_EXT_full_screen_exclusive` 而不是 `VK_KHR_display`：这是与 DWM 的一场协商，你的交换链请求独占全屏访问权，DWM 为它让路，而不像 `VK_KHR_display` 那样试图攫取对扫描输出的原始控制权。`VK_KHR_display` 本身在 Vulkan 规范里并不绑定任何特定平台，所以 Windows 驱动可以自由地暴露它，但在普通的 Windows 桌面会话里，你会撞上上面这段代码在 Wayland 合成器面前撞上的同一堵墙——DWM 先到一步，它不会因为第二个应用程序礼貌地请求就放弃你屏幕的所有权。`VK_KHR_display` 在 Windows 上真正适用的场景更接近那些根本不运行完整桌面外壳的嵌入式和 IoT 部署，而这在 Windows 世界里所占的比重要比对应的“无头 Linux”故事小得多。
+
+@@ b020
+Android 值得点名的原因恰好相反：不是碰巧有个合成器在运行挡路，而是 Android 的显示模型从一开始就没有可以切换的“无合成器”模式。任何 Android 应用产生的每一个像素，无论全屏与否，在到达屏幕之前都要经过 SurfaceFlinger 的合成，而 Android 暴露的唯一 Vulkan 表面类型是 `VK_KHR_android_surface`，它绑定在一个端到端归 SurfaceFlinger 所有的 `ANativeWindow` 上。在原版 Android 上，没有任何代码路径能让应用程序像本章的 `CreateVulkanSurface()` 那样申请对显示平面的原始访问。这正是 `DirectDisplayPlatform` 在 `platform.h` 里与 `DesktopPlatform` 待在同一个 `#else` 分支、只在**未**定义 `PLATFORM_ANDROID` 时才编译的原因——这不是疏忽，也不是留待日后补上的缺失功能，而是如实反映了 `VK_KHR_display` 在那个平台上真的无处可挂。
+
+@@ b021
+这不是一个你应该从引擎内部设法绕开的 bug，这就是机制按设计运转的表现。要真正看到这段代码呈现一帧，你需要把它跑在一个没有其他东西持有显示器独占所有权的地方。在 Linux 工作站上，这意味着一个不运行合成器的裸虚拟终端。现实世界中远为常见的情形是那类本来就不会运行桌面环境的单板硬件——刷入精简的无头（headless）Linux 镜像、并设置成开机直接启动你的应用程序的树莓派（Raspberry Pi）或 NVIDIA Jetson，就是这种模式的教科书式目标，无论是 Pi 4 或 5 上的 Mesa V3D 驱动，还是 Jetson 上 NVIDIA 自家的 Tegra/L4T 驱动。在这种环境里，从头到尾就没有什么东西启动过合成器，所以没有会话要跟它争：这段代码对 `vkCreateDisplayPlaneSurfaceKHR` 的第一次调用，也是有史以来第一个向这台显示器提出请求的东西，而它要什么就得到什么。
+
+@@ b022
+代码在哪里
+
+@@ b023
+`DirectDisplayPlatform` 类和选中它的运行时开关位于 `platform.h` 和 `platform.cpp`，与 `DesktopPlatform` 和 `AndroidPlatform` 并排。把 GLFW 的扩展列表换成 `VK_KHR_surface` 加 `VK_KHR_display` 的实例扩展分支位于 `renderer_core.cpp` 的 `Renderer::createInstance()`。
+
+@@ b024
+接下来可以往哪里走
+
+@@ b025
+引擎在表面创建之后的交换链设置，目前走的是每个 `Platform` 实现共享的同一条通用路径；一个更完整的实现会加入一个感知 `VK_KHR_display_swapchain` 的呈现模式（presentation mode）协商步骤，因为显示器交换链在呈现模式上的取舍与窗口交换链不同。让环境变量开关能承载更多东西而不只是一个开/关标志，也会很有价值，这样多显示器的自助终端设备就可以指定目标显示器和目标模式，而不是总是在找到的第一台显示器上取分辨率最高的模式。而且由于枚举步骤即便在合成器占有显示器时也能安全运行，它们可以成为一个合理的独立持续集成（CI）检查，与完整的引擎二进制分开，至少能确认 `VK_KHR_display` 代码路径在构建所运行的任何硬件上都能编译并运行而不崩溃——即使在实际呈现一帧永远不会成为可能的机器上也是如此。
+
+@@ b026
+关于本页所基于的 `Platform` 抽象的大致形态，见[架构模式](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Engine_Architecture/02_architectural_patterns.html)；关于引擎适配一种截然不同的平台表面的另一个例子，见[移动开发](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Mobile_Development/01_introduction.html)。

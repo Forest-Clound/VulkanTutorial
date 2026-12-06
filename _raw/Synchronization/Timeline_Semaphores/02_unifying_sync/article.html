@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Unifying Synchronization: Replacing Fences and Binary Semaphores :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Unifying Synchronization: Replacing Fences and Binary Semaphores</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_simplification">The Simplification</a></li><li data-level="1"><a href="#_handling_cpu_waits">Handling CPU Waits</a></li><li data-level="1"><a href="#_handling_gpu_waits">Handling GPU Waits</a></li><li data-level="1"><a href="#_simple_engine_the_roadmap_to_timeline">Simple Engine: The Roadmap to Timeline</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_the_simplification"><a class="anchor" href="#_the_simplification"></a>The Simplification</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The most immediate benefit of moving to Timeline Semaphores is that you can effectively delete your code for handling fences and binary semaphores. Instead of maintaining separate sets of primitives, you create a single <code>vk::raii::Semaphore</code> and configure it to be a <strong>Timeline</strong> type.</p>
+</div>
+<div class="paragraph">
+<p>In the RAII context, this configuration happens through the <code>vk::SemaphoreTypeCreateInfo</code> which is passed as the <code>pNext</code> of the standard <code>vk::SemaphoreCreateInfo</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">auto</span> typeCreateInfo = vk::SemaphoreTypeCreateInfo{
+    .semaphoreType = vk::SemaphoreType::eTimeline,
+    .initialValue = <span class="hljs-number">0</span>
+};
+
+<span class="hljs-keyword">auto</span> createInfo = vk::SemaphoreCreateInfo{
+    .pNext = &amp;typeCreateInfo
+};
+
+<span class="hljs-keyword">auto</span> timelineSemaphore = vk::raii::Semaphore(device, createInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_cpu_waits"><a class="anchor" href="#_handling_cpu_waits"></a>Handling CPU Waits</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Wait operations on the CPU, which used to require a <code>vk::Fence</code>, now use the <code>vk::Device::waitSemaphores</code> function. This function can wait for multiple semaphores simultaneously and will return as soon as all specified values have been reached.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">auto</span> waitInfo = vk::SemaphoreWaitInfo{
+    .semaphoreCount = <span class="hljs-number">1</span>,
+    .pSemaphores = &amp;(*timelineSemaphore),
+    .pValues = &amp;targetValue
+};
+
+<span class="hljs-comment">// Wait for the GPU to reach targetValue (equivalent to vkWaitForFences)</span>
+<span class="hljs-keyword">auto</span> result = device.waitSemaphores(waitInfo, timeoutInNanoseconds);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The beauty here is that we can now query the current value of the semaphore at any time using <code>device.getSemaphoreCounterValue</code>. This allows for much more flexible engine logic than the binary "is it done yet?" state of a fence.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_gpu_waits"><a class="anchor" href="#_handling_gpu_waits"></a>Handling GPU Waits</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>GPU-to-GPU synchronization, which used to require binary semaphores, now happens within the <code>vk::SubmitInfo2</code> (part of Synchronization 2). You specify the timeline semaphore and the specific value that the queue must wait for before beginning execution.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-keyword">auto</span> waitSemaphoreInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *timelineSemaphore,
+    .value = requiredValue,
+    .stageMask = vk::PipelineStageFlagBits2::eAllCommands
+};
+
+<span class="hljs-keyword">auto</span> submitInfo = vk::SubmitInfo2{
+    .waitSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreInfos = &amp;waitSemaphoreInfo,
+    <span class="hljs-comment">// ...</span>
+};
+
+<span class="hljs-built_in">queue</span>.submit2(submitInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By using the same primitive for both, we eliminate the need to synchronize between fences and semaphores. The GPU signals the timeline, and both the CPU and other GPU queues can respond to that same signal by waiting for the appropriate value.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_the_roadmap_to_timeline"><a class="anchor" href="#_simple_engine_the_roadmap_to_timeline"></a>Simple Engine: The Roadmap to Timeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Currently, <code>Simple Engine</code> uses the legacy combination of <code>inFlightFences</code> (for CPU-to-GPU sync) and <code>imageAvailableSemaphores</code> / <code>renderFinishedSemaphores</code> (for GPU-to-GPU sync). This requires us to carefully manage <code>MAX_FRAMES_IN_FLIGHT</code> sets of each primitive, leading to the "ping-pong" logic you’ve likely seen in <code>Renderer::Render</code>.</p>
+</div>
+<div class="paragraph">
+<p>Our next major architectural update will replace these with a single <code>Renderer::frameTimeline</code> semaphore. This will allow us to unify our wait logic. Instead of <code>device.waitForFences</code>, we will use <code>device.waitSemaphores</code> to wait for the specific frame index value. This significantly simplifies our <code>Renderer::Render</code> function and makes the frame loop much easier to reason about, especially as we introduce more complex asynchronous tasks.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_monotonic_counter.html" class="xref page">The Monotonic Counter</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

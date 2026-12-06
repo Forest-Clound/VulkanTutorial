@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shared Memory (LDS): High-Speed Data Exchange :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Shared Memory (LDS): High-Speed Data Exchange</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_shared_memory">Why Shared Memory?</a></li><li data-level="1"><a href="#_using_shared_memory_in_slang">Using Shared Memory in Slang</a><ul><li data-level="2"><a href="#_breaking_down_the_cryptic_name">Breaking Down the Cryptic Name</a></li><li data-level="2"><a href="#_glsl_shared_and_barrier">GLSL: shared and barrier()</a></li></ul></li><li data-level="1"><a href="#_bank_conflicts_the_speed_trap">Bank Conflicts: The Speed Trap</a></li><li data-level="1"><a href="#_lifecycle_and_scope">Lifecycle and Scope</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>The GPU’s main memory (VRAM) is large but relatively slow. For many compute tasks, fetching data from VRAM is the primary bottleneck. To solve this, GPUs provide a small, ultra-fast memory that is local to each workgroup.</p>
+</div>
+<div class="paragraph">
+<p>In Vulkan, this is called <strong>Shared Memory</strong>. On physical hardware, it is often referred to as <strong>LDS (Local Data Store)</strong> or <strong>Scratchpad Memory</strong> (a fast, temporary memory for local data).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_shared_memory"><a class="anchor" href="#_why_shared_memory"></a>Why Shared Memory?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Shared memory is your most powerful tool for optimizing memory-bound kernels. It is typically used for:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Manual Caching</strong>: Reading a block of data from VRAM once, storing it in shared memory, and then having all threads in the workgroup read from that fast local copy multiple times.</p>
+</li>
+<li>
+<p><strong>Data Exchange</strong>: Passing data between threads in the same workgroup (e.g., for calculating a <strong>prefix sum</strong>—where each element is the sum of all previous elements—or a <strong>reduction</strong>).</p>
+</li>
+<li>
+<p><strong>Workgroup-Level Reductions</strong>: Finding the maximum or minimum value in a large dataset by first reducing it (combining multiple values into one) within each workgroup.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_shared_memory_in_slang"><a class="anchor" href="#_using_shared_memory_in_slang"></a>Using Shared Memory in Slang</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In Slang (and HLSL), you declare shared memory using the <code>groupshared</code> keyword. Because it is physically local to a Compute Unit, it is shared by all threads in a workgroup but is invisible to other workgroups.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">groupshared</span> <span class="hljs-type">float</span> sharedData<span class="hljs-meta">[256]</span>;
+
+<span class="hljs-meta">[numthreads(256, 1, 1)]</span>
+<span class="hljs-keyword">void</span> main(<span class="hljs-type">uint3</span> tid : <span class="hljs-built_in">SV_GroupThreadID</span>) {
+    <span class="hljs-comment">// Each thread initializes its own slot in shared memory</span>
+    sharedData<span class="hljs-meta">[tid.x]</span> = someBuffer<span class="hljs-meta">[tid.x]</span>;
+
+    <span class="hljs-comment">// CRITICAL: We must wait for all threads to finish writing AND make those writes visible!</span>
+    <span class="hljs-comment">// GroupMemoryBarrier: Ensures all previous memory writes are complete and visible.</span>
+    <span class="hljs-comment">// WithGroupSync: Acts as an execution barrier, waiting for all threads in the group to arrive.</span>
+    <span class="hljs-built_in">GroupMemoryBarrierWithGroupSync</span>();
+
+    <span class="hljs-comment">// Now it is safe to read data written by our neighbors</span>
+    <span class="hljs-type">float</span> neighborValue = sharedData<span class="hljs-meta">[(tid.x + 1) % 256]</span>;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect2">
+<h3 id="_breaking_down_the_cryptic_name"><a class="anchor" href="#_breaking_down_the_cryptic_name"></a>Breaking Down the Cryptic Name</h3>
+<div class="paragraph">
+<p>The function <code>GroupMemoryBarrierWithGroupSync()</code> might seem like a mouthful, but its name tells you exactly what it’s doing across two different types of synchronization:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>GroupMemoryBarrier</strong>: This is a <strong>Memory Barrier</strong>. It ensures that any writes a thread has made to <code>groupshared</code> memory are "pushed" out and made visible to all other threads in the workgroup. Without this, a neighbor might read an old or uninitialized value from your slot in shared memory.</p>
+</li>
+<li>
+<p><strong>WithGroupSync</strong>: This is an <strong>Execution Barrier</strong>. It forces every thread in the workgroup to stop and wait at this exact line. No thread can proceed to the next instruction until <strong>every</strong> thread in the group has reached this point.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By combining them, you guarantee that when a thread moves past this line, all its neighbors have finished their work and their data is ready to be read.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_glsl_shared_and_barrier"><a class="anchor" href="#_glsl_shared_and_barrier"></a>GLSL: shared and barrier()</h3>
+<div class="paragraph">
+<p>In GLSL, you use the <code>shared</code> keyword to declare your workgroup-local memory. The synchronization is handled by the <code>barrier()</code> function, which acts as both an execution barrier and a memory barrier for <code>shared</code> memory.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-glsl hljs" data-lang="glsl" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">shared</span> <span class="hljs-type">float</span> sharedData[<span class="hljs-number">256</span>];
+
+<span class="hljs-keyword">layout</span>(<span class="hljs-keyword">local_size_x</span> = <span class="hljs-number">256</span>) <span class="hljs-keyword">in</span>;
+<span class="hljs-type">void</span> main() {
+    <span class="hljs-type">uint</span> tid = <span class="hljs-built_in">gl_LocalInvocationID</span>.x;
+
+    <span class="hljs-comment">// Each thread initializes its own slot in shared memory</span>
+    sharedData[tid] = someBuffer[tid];
+
+    <span class="hljs-comment">// Wait for all threads to reach this point and make memory visible</span>
+    <span class="hljs-built_in">barrier</span>();
+
+    <span class="hljs-comment">// Now it is safe to read</span>
+    <span class="hljs-type">float</span> neighborValue = sharedData[(tid + <span class="hljs-number">1</span>) % <span class="hljs-number">256</span>];
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">glsl</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy GLSL code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The main difference here is Slang’s <code>GroupMemoryBarrierWithGroupSync()</code>, which is a more descriptive name for the common pattern of combining a memory barrier with an execution sync.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_bank_conflicts_the_speed_trap"><a class="anchor" href="#_bank_conflicts_the_speed_trap"></a>Bank Conflicts: The Speed Trap</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Shared memory is organized into <strong>Banks</strong> (parallel memory modules, typically 32 banks). Each bank can handle one request per clock cycle. If your threads access memory in a way that maps to different banks, the operation is performed in parallel at full speed.</p>
+</div>
+<div class="paragraph">
+<p>However, if two or more threads in a bundle (subgroup) try to access different addresses that fall within the <strong>same bank</strong>, you get a <strong>Bank Conflict</strong>. The hardware must then serialize these requests, which can double or triple the execution time of that instruction.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text">// NO CONFLICT (Fast)
+Thread 0 -&gt; Bank 0
+Thread 1 -&gt; Bank 1
+Thread 2 -&gt; Bank 2
+
+// BANK CONFLICT (Slow)
+Thread 0 -&gt; Bank 0 (Address 0)
+Thread 1 -&gt; Bank 0 (Address 32)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>To avoid bank conflicts, aim for linear access patterns where <code>thread_id</code> matches <code>index</code>. Using a <strong>stride</strong> of 1 (accessing elements one after another) is usually the safest way to ensure full speed.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_lifecycle_and_scope"><a class="anchor" href="#_lifecycle_and_scope"></a>Lifecycle and Scope</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Shared memory is only valid for the lifetime of a single workgroup. When the workgroup completes, its shared memory is discarded.</p>
+</div>
+<div class="paragraph">
+<p>Crucially, <strong>shared memory is not coherent between workgroups</strong>. If you need to send data from Workgroup A to Workgroup B, you must write it back to global VRAM and use a proper Vulkan memory barrier as described in the previous section.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll see how to balance these barriers to keep your pipeline as full as possible.</p>
+</div>
+<div class="paragraph">
+<p><a href="02_vulkan_memory_model.html" class="xref page">Previous: The Vulkan Memory Model</a> | <a href="04_memory_consistency.html" class="xref page">Next: Memory Consistency</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

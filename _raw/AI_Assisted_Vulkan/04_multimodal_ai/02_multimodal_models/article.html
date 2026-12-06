@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Understanding Multimodal Models: Vision for Graphics :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Understanding Multimodal Models: Vision for Graphics</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_how_it_works">How it works</a></li><li data-level="1"><a href="#_evaluating_a_vlm_for_graphics_work">Evaluating a VLM for graphics work</a></li><li data-level="1"><a href="#_a_few_current_vision_models">A few current vision models</a><ul><li data-level="2"><a href="#_qwen_3_vl">Qwen 3-VL</a></li><li data-level="2"><a href="#_gemma_4">Gemma 4</a></li></ul></li><li data-level="1"><a href="#_picking_a_model">Picking a model</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The models covered in earlier sections, like Qwen 3-Coder, are text-only: strong on C++ and the Vulkan spec, but they can’t look at a screenshot. To debug visually, you need a vision-language model (VLM) — a model that pairs a vision encoder with a language model so it can reason about an image, not just recognize objects in it.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_how_it_works"><a class="anchor" href="#_how_it_works"></a>How it works</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A VLM has two main parts. A vision encoder (often a Vision Transformer) processes the image and extracts features — shapes, depth cues, lighting patterns. That gets passed to the language model, which maps those features onto graphics concepts like "moiré pattern" or "Z-fighting."</p>
+</div>
+<div class="paragraph">
+<p>This is a step beyond OCR, which can read text on screen but has no model of the relationships between pixels. A VLM can look at a flickering triangle and connect it to a likely cause, such as a depth-testing mismatch or precision loss in the projection matrix — again, a hypothesis worth checking, not a verdict.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_evaluating_a_vlm_for_graphics_work"><a class="anchor" href="#_evaluating_a_vlm_for_graphics_work"></a>Evaluating a VLM for graphics work</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A few things matter more than general image-recognition benchmarks:</p>
+</div>
+<div class="paragraph">
+<p><strong>Resolution and detail retention.</strong> Graphics bugs often live in fine detail — a single row of Z-fighting pixels, a subtle moiré pattern. If a model downsamples your 4K screenshot to something like 224x224 before processing, it will miss these. Look for models that support high-resolution or patch-based input.</p>
+</div>
+<div class="paragraph">
+<p><strong>Domain vocabulary.</strong> A general-purpose VLM might describe "lines" on a model; a graphics-aware one distinguishes aliasing, shadow acne, and texture bleeding. A quick test is to show it a clear example of one of these and see whether it names it correctly.</p>
+</div>
+<div class="paragraph">
+<p><strong>Spatial reasoning.</strong> Ask it something like "is the shadow correctly aligned with the light source and the occluder?" A model that can identify a break in the shadow’s projection is more useful for debugging than one that just reports "a dark spot."</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_a_few_current_vision_models"><a class="anchor" href="#_a_few_current_vision_models"></a>A few current vision models</h2>
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="_qwen_3_vl"><a class="anchor" href="#_qwen_3_vl"></a>Qwen 3-VL</h3>
+<div class="paragraph">
+<p>Alibaba’s Qwen 3-VL handles high-resolution technical images reasonably well — identifying artifacts like shadow acne, or reading UI text from a RenderDoc capture. For example, given a 4K screenshot showing banding in a skybox, it can flag that an 8-bit format like <code>B8G8R8A8_UNORM</code> doesn’t have enough precision for a smooth gradient and suggest a 10-bit or 16-bit float format instead.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_gemma_4"><a class="anchor" href="#_gemma_4"></a>Gemma 4</h3>
+<div class="paragraph">
+<p>Google’s Gemma 4 is smaller and faster, which makes it a reasonable choice for quick, local classification — telling apart a culling error from a missing swapchain image, for instance. It runs well on Apple Silicon and recent NVIDIA GPUs.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_picking_a_model"><a class="anchor" href="#_picking_a_model"></a>Picking a model</h2>
+<div class="sectionbody">
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 50%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Priority</th>
+<th class="tableblock halign-left valign-top">Model</th>
+<th class="tableblock halign-left valign-top">Use case</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Local, private</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Gemma 4</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Quick bug classification, visual-adjacent coding.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Detail-sensitive analysis</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Qwen 3-VL</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Diagnosing subtle artifacts like aliasing or banding.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Complex planning</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Claude 4.6 / GPT-5.3</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Working from sketches or whiteboard photos.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Adding a multimodal model to your toolset gives your assistant access to the same pixels you’re looking at, so its suggestions can be grounded in what actually rendered rather than only in your description of it.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="03_visual_bug_diagnosis.html" class="xref page">Visual Bug Diagnosis</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

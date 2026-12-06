@@ -1,0 +1,43 @@
+b001 h1       L10    | Interpolation & Blending
+b002 h2       L12    | Why Interpolation Quality Matters
+b003 p        L14    | In the "Building a Simple Engine" series, we implemented **linear interpolation** for animation keyframes, which is sometimes called **LERP** for positions and **SLERP** for rotations. Linear interpolation is simple and fast: given two keyframe values and a normalized time factor `t` (between 0 and 1), the result is a straight-line blend between them.
+b004 p        L16    | For many applications, this is perfectly adequate. But if you have ever watched a game character whose arm snaps to a different speed at each keyframe, or whose movement feels stiff and mechanical despite clearly having smooth animation curves in the authoring tool, you have witnessed the visual consequence of linear-only interpolation. The velocity of the motion is constant within each keyframe interval but jumps abruptly at the boundary. Animators spend significant time crafting **easing**—the way a motion accelerates into and decelerates out of a pose—and linear interpolation discards all of that work.
+b005 p        L18    | glTF supports three interpolation modes in its animation samplers: `LINEAR`, `STEP`, and `CUBICSPLINE`. We already handle `LINEAR` and `STEP` (which is simply "hold the previous value with no transition"). `CUBICSPLINE` is the mode that preserves the animator’s easing, and it is what we need to implement to achieve professional-quality character animation.
+b006 h2       L20    | Understanding Cubic Spline Interpolation
+b007 p        L22    | A **Cubic Hermite Spline** is a mathematical curve that passes through a set of control points (our keyframes) while also respecting **tangent vectors** at each control point. These tangents define the slope—the velocity—of the curve as it approaches and leaves each keyframe.
+b008 p        L24    | In glTF’s cubic spline format, each keyframe stores three values instead of one:
+b009 li       L26    | An **in-tangent**: the tangent vector as the curve **arrives at** this keyframe
+b010 li       L27    | A **value**: the actual pose value at this keyframe
+b011 li       L28    | An **out-tangent**: the tangent vector as the curve **departs from** this keyframe
+b012 p        L30    | These tangents are set by the artist in their animation software (Blender, Maya, etc.) to control the shape of the motion curves. When the animator says "I want this arm to ease in slowly and snap out quickly," those intentions are encoded in the tangent values.
+b013 p        L32    | The cubic Hermite interpolation formula for a value at time `t` between keyframes `p0` (with out-tangent `m0`) and `p1` (with in-tangent `m1`) is:
+b014 code          L35    (6 lines, kept as is)
+b015 p        L43    | The `delta_time` here is the duration of the keyframe interval (the time difference between `p0` and `p1`). It is necessary to scale the tangents correctly—without it, the curve’s shape depends on the keyframe timing in an uncontrolled way.
+b016 p        L45    | In C++, the implementation for a `glm::vec3` translation channel looks like this:
+b017 code cpp      L48    (21 lines, kept as is)
+b018 p        L71    | For rotations, the process is slightly different. Quaternions cannot be blended by direct arithmetic the way vectors can—you must use **Squad** (Spherical Quadrangle interpolation) or, more commonly in game engines, you blend the tangents as vectors and then normalize the resulting quaternion. The glTF specification recommends normalizing the result after the Hermite blend:
+b019 code cpp      L74    (24 lines, kept as is)
+b020 h2       L100   | Integrating Cubic Splines Into the Animation System
+b021 p        L102   | To support cubic splines, our `AnimationSampler` data structure needs to store three values per keyframe instead of one. When the sampler’s interpolation type is `CUBICSPLINE`, each keyframe in the glTF binary buffer contains `[in_tangent, value, out_tangent]` in that order.
+b022 code cpp      L105   (23 lines, kept as is)
+b023 p        L130   | Our updated sampler loading code must handle this layout:
+b024 code cpp      L133   (34 lines, kept as is)
+b025 h2       L169   | Animation Blending: Cross-Fading Between Clips
+b026 p        L171   | Interpolation improves the quality of motion **within** a single animation clip. But a real character engine needs to transition **between** clips—from a walk to a run, from an idle to an attack, or most critically for our purposes, from a scripted animation to a physics-driven ragdoll.
+b027 p        L173   | **Cross-fading** is the most common technique. When a transition is triggered, we don’t immediately switch to the new clip. Instead, we play both clips simultaneously and blend their output poses together over a short transition period (typically 0.1 to 0.3 seconds). At the start of the transition, the old clip has weight 1.0 and the new clip has weight 0.0. By the end, the weights have reversed. During the transition, both are non-zero and their poses are blended.
+b028 p        L175   | The core of this system is a **Pose Blend** function that takes two poses (sets of joint transforms) and a blend factor, and returns a weighted combination:
+b029 code cpp      L178   (26 lines, kept as is)
+b030 p        L206   | A cross-fade controller manages the transition state:
+b031 code cpp      L209   (20 lines, kept as is)
+b032 h2       L231   | The Ragdoll Blend: From Animation to Physics
+b033 p        L233   | The cross-fade system becomes especially important for the animation-to-ragdoll handoff. This is not merely a cross-fade between two animation clips—it is a transition between the animation system driving the skeleton and the physics system driving it.
+b034 p        L235   | Doing this as an abrupt switch creates a jarring visual artifact: the character instantly snaps from their animated pose into whatever pose the physics engine calculated as its initial state. Even if the physics engine starts from the correct pose, the absence of a smooth transition makes the transition look wrong.
+b035 p        L237   | Instead, we implement a **Physics Blend Weight**. The animation system continues to calculate its pose. The physics system also calculates its pose (ragdoll). We blend between them based on a `ragdoll_weight` value that we ramp from 0.0 to 1.0 over the transition period.
+b036 code cpp      L240   (53 lines, kept as is)
+b037 p        L295   | The `ragdoll_weight * 5.0f` multiplier means the transition completes in 0.2 seconds (`1.0 / 5.0`). You can tune this constant to taste—faster transitions look more like a sudden "drop," while slower transitions make the character look like they are being gently handed off to gravity.
+b038 p        L297   | One critical implementation detail: when `ragdoll_active` becomes true, we must immediately set the physics body’s initial state to match the current animation pose. If the physics simulation starts from an arbitrary or zero pose, the blend will look wrong for the first few frames as the physics system "snaps" to the right starting position. By initializing the physics bodies from the animation pose at the moment of the handoff, the blend begins from a state of near-zero difference, ensuring a seamless transition.
+b039 h2       L299   | Summary
+b040 p        L301   | With cubic spline interpolation, our animation system now faithfully reproduces the subtle easing and velocity curves that animators craft in their authoring tools. Characters no longer feel like they are driven by mechanical, constant-velocity keyframes.
+b041 p        L303   | With cross-fade blending, we can transition smoothly between any two animation clips, and most importantly, we can blend from a scripted animation into a full physics ragdoll simulation in a way that looks natural and responsive.
+b042 p        L305   | These two systems—interpolation quality and blending—are what separate animation that merely "works" from animation that **feels alive**.
+b043 p        L307   | [Previous: Skin Once, Use Everywhere](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/04_shared_vertex_buffer.html) \| [Next: Chapter Conclusion](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/06_conclusion.html)

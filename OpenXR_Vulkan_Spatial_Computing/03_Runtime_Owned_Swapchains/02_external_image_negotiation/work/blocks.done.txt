@@ -1,0 +1,27 @@
+b001 h1       L10    | External Image Negotiation
+b002 p        L12    | In a standard Vulkan application, we use `vkCreateSwapchainKHR` to create a surface-bound swapchain. In OpenXR, we replace this entire mechanism with the `XrSwapchain`. Instead of the operating system’s windowing system managing the buffers, the **XR Runtime** acts as our swapchain provider.
+b003 h2       L14    | Ecosystem Perspective
+b004 p        L16    | This chapter falls under the category: **Using Vulkan with an OpenXR Runtime**.
+b005 p        L18    | Inverting the ownership of the swapchain is a fundamental architectural change required by OpenXR. You must negotiate with the runtime to retrieve the images that your engine will render into.
+b006 h2       L20    | The Inversion of Control: The Swapchain Provider
+b007 p        L22    | To understand this negotiation, you must shift your mindset. In a desktop app, **you** create the swapchain and the OS **consumes** it. In OpenXR, the **Runtime acts as the swapchain provider**, creating the images and "lending" them to you.
+b008 li       L24    | **VRAM Allocation**: The runtime allocates the VRAM and manages the memory layout, ensuring the images are allocated in a memory region visible to both your engine and the compositor process.
+b009 li       L25    | **Memory Tiling and Alignment**: The runtime chooses the optimal tiling and alignment for its internal compositor, ensuring that it can read your frames with maximum bandwidth.
+b010 li       L26    | **Efficiency**: By providing the images directly, the runtime can perform **Zero-Copy** hand-offs. When you finish rendering, the runtime takes that exact same memory and uses it for the final compositor pass.
+b011 h2       L28    | Enumerating Swapchain Formats
+b012 p        L30    | The first step is to query the runtime for its supported `VkFormat` list using `xrEnumerateSwapchainFormats`.
+b013 code cpp      L33    (4 lines, kept as is)
+b014 p        L39    | It is important to note that OpenXR returns these as `int64_t` values, which we must cast to `VkFormat` (or `vk::Format` in our RAII engine). Usually, we want a high-dynamic-range (**HDR**) format like `VK_FORMAT_R16G16B16A16_SFLOAT` or a standard **SRGB** format like `VK_FORMAT_R8G8B8A8_SRGB`.
+b015 p        L41    | **Advanced: Handling Format and Usage Restrictions**: While OpenXR limits the available swapchain formats to a specific enumerated list, Vulkan allows you to go further: \* **Custom Internal Formats**: You can render to a custom internal format (such as a highly optimized compressed format) and perform a final **Image Copy** or **Blit** to the OpenXR-supported swapchain at the last moment. \* **Storage Image Usage**: Some runtimes may not support `VK_IMAGE_USAGE_STORAGE_BIT` for their swapchain images. In these cases, you can use Vulkan to create a separate storage image, perform your compute work, and copy the results into the XR swapchain.
+b016 h2       L43    | Creating the XrSwapchain
+b017 p        L45    | Once we have chosen a format, we fill out an `XrSwapchainCreateInfo` structure using designated initializers.
+b018 code cpp      L48    (13 lines, kept as is)
+b019 h2       L63    | Retrieving the Raw Images
+b020 p        L65    | After creating the `XrSwapchain`, we need to get the actual `VkImage` handles so we can wrap them in our engine’s abstractions. We use `xrEnumerateSwapchainImages` to retrieve an array of `XrSwapchainImageVulkanKHR` structures.
+b021 code cpp      L68    (4 lines, kept as is)
+b022 p        L74    | Each `XrSwapchainImageVulkanKHR` contains a `VkImage` handle. It is these handles that we will feed into our engine’s RAII system.
+b023 h2       L76    | Why "Zero-Copy" Matters: The Compositor Pipeline
+b024 p        L78    | By negotiating the images this way, we ensure a **Zero-Copy** hand-off. When we finish rendering, we don’t copy our frame to a separate buffer. Instead, we simply signal to the runtime that we are done with its image. The runtime then takes that exact same memory and uses it for the final compositor pass (distortion correction, chromatic aberration, etc.).
+b025 p        L80    | This efficiency is the difference between a high-performance 90Hz experience and a laggy, uncomfortable one. In the next section, we’ll see how to wrap these raw Vulkan handles into the engine’s `vk::raii` abstractions.
+b026 p*       L83    | For more details, consult the official [OpenXR Specification](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrEnumerateSwapchainFormats), the [Vulkan Guide](https://docs.vulkan.org/guide/latest/index.html), and our [main tutorial series](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/00_introduction.adoc).
+b027 p        L86    | [Previous](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/01_introduction.html) \| [Next](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/03_raii_resource_integration.html)

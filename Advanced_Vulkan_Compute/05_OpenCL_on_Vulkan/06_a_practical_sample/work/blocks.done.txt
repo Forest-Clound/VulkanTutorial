@@ -1,0 +1,31 @@
+b001 h1       L10    | A Practical Sample: Vulkan Rendering Powered by OpenCL
+b002 p        L12    | The previous sections introduced the two tools in the OpenCL-on-Vulkan toolchain: `clspv` (Ahead-of-Time compilation) and `clvk` (runtime layering). This section ties them together with a real-time, interactive sample.
+b003 p        L14    | It is important to get the framing right. This is **not** "an OpenCL program that happens to run on Vulkan". It is the opposite: a normal **Vulkan application** — window, swapchain, present loop, free-fly camera — that **draws its scene with an OpenCL kernel**. In the default mode the kernel is compiled by `clspv` and runs as the Vulkan engine’s own compute shader, writing the presented buffer directly with no copy. That is the real value of the layered ecosystem: a Vulkan engine can tap into the huge body of existing OpenCL kernels and run them as first-class shaders.
+b004 p        L16    | The complete sources live in `attachments/compute`:
+b005 li       L18    | `05_opencl_on_vulkan.cl` — the OpenCL C kernel (a raymarched **instanced forest**)
+b006 li       L19    | `05_opencl_on_vulkan.cpp` — the windowed Vulkan host application
+b007 li       L20    | `CMakeLists.txt` — wires up the optional `clspv` and OpenCL detection
+b008 p        L22    | The scene is a small lesson in instancing: a **single** tree distance field is repeated across an infinite grid (`round(p.xz / cell)`), and a per-cell hash gives every instance its own height, canopy size, colour, and the occasional clearing. You fly through it in real time with `WASD`/`EQ` and mouse-drag to look around.
+b009 h2       L24    | The Two Backends
+b010 p        L26    | The application can drive the kernel through either backend, chosen at startup (override with `--backend=aot` or `--backend=clvk`):
+b011 row      L28    | Backend | How the OpenCL kernel reaches the screen
+b012 row      L30    | **clspv AOT** (default, zero-copy) | The OpenCL C kernel is compiled by `clspv` to `forest.spv` at build time and run as the Vulkan engine’s **own** compute shader. It writes straight into the Vulkan storage buffer that is presented — the OpenCL kernel is literally "just another shader" in the Vulkan pipeline, with no copies and no second API at run time.
+b013 row      L31    | **clvk runtime** (`--backend=clvk`) | The same `.cl` is compiled and executed at run time by `clvk` (OpenCL 3.0 layered on Vulkan). `clvk` does not implement `cl_khr_external_memory`, so its result is bridged into the Vulkan buffer with a per-frame `clEnqueueReadBuffer`. It showcases the runtime layering tool at the cost of one copy per frame.
+b014 h2       L33    | The Kernel as a Vulkan Shader (zero-copy)
+b015 p        L35    | The default path is the cleanest demonstration of "Vulkan using OpenCL". Because `clspv` turns the OpenCL C kernel into ordinary Vulkan SPIR-V, the Vulkan app loads it like any compute shader and points it at the buffer it is about to present — the kernel writes the final pixels directly into Vulkan-owned memory:
+b016 code cpp      L38    (7 lines, kept as is)
+b017 p        L47    | There is no interop layer, no FD export, no second device: the OpenCL kernel runs inside the same Vulkan command buffer flow as the rest of the engine.
+b018 h2       L49    | The clvk Runtime Path
+b019 p        L51    | Why not share the buffer zero-copy with `clvk` too? Because mainline `clvk` does not expose `cl_khr_external_memory`, so there is no way to import a `VkBuffer` into its OpenCL context. The runtime path therefore computes into an ordinary OpenCL buffer and reads it back into the Vulkan-visible memory each frame:
+b020 code cpp      L54    (3 lines, kept as is)
+b021 p        L59    | This is the state of the tooling today: `clspv` gives you true zero-copy integration, while `clvk` gives you runtime compilation of unmodified OpenCL host code at the cost of a bridge copy.
+b022 h2       L61    | The Portable Kernel
+b023 p        L63    | The kernel still follows the portability rules from the previous sections so its descriptor mapping is deterministic and it runs unchanged on both backends:
+b024 code cpp      L66    (16 lines, kept as is)
+b025 p*       L85    | The raymarch step count is a **compile-time constant**, not a kernel parameter. `clspv` miscompiles a raymarch loop whose bound is loaded from a storage buffer — its structured-control-flow pass cannot prove the loop terminates, and the resulting shader hangs the GPU. A native OpenCL driver compiles the same dynamic bound fine, so this is a portability gotcha worth knowing: keep loop bounds constant in kernels you intend to run through `clspv`/`clvk`.
+b026 li       L88    | **Only buffer arguments** → `clspv` maps the two `__global` pointers to a predictable layout (`set=0,binding=0` = Params, `set=0,binding=1` = output), which the AOT path’s hand-built `VkDescriptorSetLayout` matches exactly.
+b027 li       L89    | **A `uint` output** (packed RGBA8) keeps everything to 32-bit storage access, so no special 8-bit-storage Vulkan feature is needed.
+b028 li       L90    | **A pinned work-group size** plus host round-up keeps the NDRange uniform.
+b029 li       L91    | **No cross-invocation state** — each invocation raymarches one pixel — so the same kernel runs unchanged on both backends (any difference between them is just float rounding between two different GPUs).
+b030 p        L93    | Fly through the forest with `WASD` (move), `E`/`Q` (up/down), mouse-drag (look), `Shift` (boost), `R` (reset), `ESC` (quit). With the default backend every pixel you see was produced by an OpenCL kernel running as the Vulkan engine’s own compute shader — no copies, no second API.
+b031 p        L95    | [Previous: clvk and Layering](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/05_clvk_and_layering.html) \| [Next: Developing with clspv](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/05_OpenCL_on_Vulkan/07_clspv_for_production.html)

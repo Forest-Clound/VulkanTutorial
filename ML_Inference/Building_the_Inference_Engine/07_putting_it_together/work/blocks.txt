@@ -1,0 +1,82 @@
+b001 h1       L10    | Putting It Together
+b002 p        L12    | We’ve covered the pieces: hardcoded execution, layer abstractions, graph representation, model formats. Now we connect them into a complete, working inference engine.
+b003 p        L14    | This chapter walks through the full pipeline—from loading a trained MNIST model to running inference and getting predictions. We’ll point to the working code in attachments while explaining the key concepts.
+b004 h2       L16    | The High-Level Flow
+b005 p        L18    | Here’s what happens when you run inference:
+b006 p        L20    | **Initialization** (once):
+b007 li       L22    | Load model from ONNX file
+b008 li       L23    | Parse into ComputationGraph
+b009 li       L24    | Allocate GPU buffers for all tensors
+b010 li       L25    | Upload learned weights to GPU
+b011 li       L26    | Create pipelines for each operation type
+b012 p        L28    | **Inference** (per input):
+b013 li       L30    | Upload input image to GPU
+b014 li       L31    | Execute operations in dependency order
+b015 li       L32    | Download output probabilities from GPU
+b016 li       L33    | Interpret results (which digit was predicted)
+b017 p        L35    | The initialization happens once at startup. Inference runs many times—potentially thousands of times per second for batch processing.
+b018 h2       L37    | Loading and Parsing
+b019 p        L39    | The entry point looks like this:
+b020 code cpp      L42    (23 lines, kept as is)
+b021 p        L67    | The `buildGraphFromONNX` function does what we described in the previous chapter: iterate ONNX nodes, create Operations, connect Tensors. The result is a ComputationGraph.
+b022 p        L69    | The `computeTopologicalSort` figures out execution order. For MNIST, it’s sequential: layer 1, layer 2, layer 3. For ResNet with skip connections, the topological sort handles the complexity automatically.
+b023 h2       L71    | Buffer Allocation
+b024 p        L73    | Each tensor needs a GPU buffer. For intermediate activations (layer outputs), we allocate fresh buffers. For weights, we allocate buffers and immediately upload the data:
+b025 code cpp      L76    (20 lines, kept as is)
+b026 p        L98    | This is simplified—real code would do memory planning to reuse buffers for non-overlapping tensors, reducing memory usage. But the basic idea stands: every tensor gets a buffer.
+b027 h2       L100   | Creating Pipelines
+b028 p        L102   | Each operation type needs a compute pipeline. We create them upfront:
+b029 code cpp      L105   (24 lines, kept as is)
+b030 p        L131   | Now when we execute a Dense operation, we bind the Dense pipeline. For Conv2D, we bind the Conv2D pipeline. The mapping is automatic.
+b031 h2       L133   | The Inference Loop
+b032 p        L135   | With everything initialized, running inference is straightforward:
+b033 code cpp      L138   (30 lines, kept as is)
+b034 p        L170   | The `executeOperation` function looks at the operation type, binds the appropriate pipeline, sets up descriptors pointing to input/output buffers, pushes parameters, and dispatches:
+b035 code cpp      L173   (16 lines, kept as is)
+b036 p        L191   | Each operation knows its inputs and outputs (the graph connections). We bind those buffers as descriptors, set the parameters, and dispatch.
+b037 h2       L193   | Running MNIST
+b038 p        L195   | Let’s see it in action:
+b039 code cpp      L198   (24 lines, kept as is)
+b040 p        L224   | Output:
+b041 code none     L227   (2 lines, kept as is)
+b042 p        L231   | It works. The model we trained in PyTorch, exported to ONNX, loaded into our engine, and executed on Vulkan compute correctly predicts handwritten digits.
+b043 h2       L233   | Verification Against PyTorch
+b044 p        L235   | How do we know our inference is correct? We compare against the reference implementation:
+b045 code python   L238   (22 lines, kept as is)
+b046 p        L262   | Output:
+b047 code none     L265   (2 lines, kept as is)
+b048 p        L269   | The outputs match within floating-point precision. Our implementation is correct.
+b049 h2       L271   | Performance
+b050 p        L273   | On a mid-range GPU (NVIDIA RTX 3060), MNIST inference takes:
+b051 li       L275   | **First run (cold)**: \~5ms (includes pipeline compilation)
+b052 li       L276   | **Subsequent runs**: \~0.3ms (just execution)
+b053 li       L277   | **Batch of 100**: \~8ms (80 inferences/ms, massive parallelism)
+b054 p        L279   | The GPU is overkill for tiny MNIST networks. But the pattern scales—the same code runs ResNet-50 inference in 15ms, which would take 150ms on CPU.
+b055 h2       L281   | What We’ve Built
+b056 p        L283   | We now have:
+b057 p        L285   | **A working inference engine** that loads ONNX models and executes them on Vulkan compute.
+b058 p        L287   | **Clean abstractions** separating model representation (ComputationGraph), execution (operation dispatching), and resource management (buffers, pipelines).
+b059 p        L289   | **Verifiable correctness** matching PyTorch output to floating-point precision.
+b060 p        L291   | **Extensibility** making it easy to add new layer types—implement the shader, add a case to the factory, done.
+b061 p        L293   | The full implementation is in `attachments/ml_inference`. Key files:
+b062 li       L295   | `vulkan_mnist_inference.cpp`: Main inference engine
+b063 li       L296   | `weight_loader.hpp`: Simple binary weight format (before ONNX parsing)
+b064 li       L297   | `mnist_inference.cpp`: Example using the engine
+b065 li       L298   | `shaders/`: Compute shaders for each layer type
+b066 h2       L300   | Limitations and Future Work
+b067 p        L302   | This is an educational implementation. Production engines would need:
+b068 p        L304   | **More operators**: We support Dense, Conv2D, ReLU, MaxPool. Real models use dozens more (BatchNorm, Softmax, Reshape, Concat, etc.).
+b069 p        L306   | **Optimization**: Operator fusion (combine operations into single shaders), memory planning (reuse buffers), FP16/INT8 quantization.
+b070 p        L308   | **Better error handling**: Validation, graceful failures, helpful error messages.
+b071 p        L310   | **Batching support**: Process multiple inputs in parallel, maximizing GPU utilization.
+b072 p        L312   | But the core architecture is sound. These additions are extensions, not fundamental changes. You have a working foundation to build on.
+b073 h2       L314   | Conclusion
+b074 p        L316   | We started with a hardcoded forward pass, identified patterns, built abstractions, and ended with a flexible inference engine. Along the way, we learned:
+b075 li       L318   | How neural networks execute (forward propagation through layers)
+b076 li       L319   | How to represent networks (graphs with tensors and operations)
+b077 li       L320   | How model formats work (ONNX and TFLite structure)
+b078 li       L321   | How to implement layers as Vulkan compute shaders
+b079 li       L322   | How to orchestrate execution with proper synchronization
+b080 p        L324   | This is the knowledge that lets you understand ML inference at a deep level, whether you’re using ONNX Runtime, building custom solutions, or optimizing performance for specific hardware.
+b081 p        L326   | The code is in the attachments. Compile it, run it, modify it. Add a new layer type. Try a different model. Profile the performance. Break things and fix them. That’s how you truly learn.
+b082 p        L328   | [Previous: NNEF Introduction](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html) \| [Next: Debugging and Performance](https://docs.vulkan.org/tutorial/latest/ML_Inference/Debugging_and_Performance/01_introduction.html)

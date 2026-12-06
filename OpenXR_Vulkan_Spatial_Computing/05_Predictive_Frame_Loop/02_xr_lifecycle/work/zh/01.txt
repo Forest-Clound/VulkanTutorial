@@ -1,0 +1,97 @@
+# OpenXR_Vulkan_Spatial_Computing/05_Predictive_Frame_Loop/02_xr_lifecycle 译文 1/1（b001–b035）
+
+@@ b001
+XR 生命周期
+
+@@ b002
+把引擎的主循环迁移到 OpenXR 生命周期涉及三个主要函数：`xrWaitFrame`、`xrBeginFrame` 和 `xrEndFrame`。这些函数充当空间应用的“心跳”，取代了标准的无节流循环或基于遗留 `glfwPollEvents` 的节奏控制。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于以下类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+要让运动到成像（motion-to-photon）对齐，就必须让引擎的主循环与 OpenXR 生命周期同步。你必须使用运行时提供的预测显示时间，才能确保流畅、稳定的体验。
+
+@@ b006
+时间的悖论：渲染未来
+
+@@ b007
+要理解 XR 生命周期，你必须先接受一个基本事实：**你渲染的永远是一个尚未发生的未来。**
+
+@@ b008
+在桌面游戏里，你渲染的是“现在”正在发生的事情。而在 XR 中，录制命令、把它们提交给 GPU、再真正点亮显示器上的像素都需要时间，所以等用户看到时，“现在”早已成为过去。如果我们渲染“当前”的头部位姿，世界看起来就会“漂移”（swim），或滞后于用户的头部移动。
+
+@@ b009
+XR 生命周期正是为解决这个问题而设计的：它提供一个**预测显示时间**（predicted display time）。
+
+@@ b010
+1. `xrWaitFrame`：控制节奏的心跳
+
+@@ b011
+`xrWaitFrame` 函数是我们引擎的首要同步点。调用它时，运行时可能会阻塞我们的执行，以让我们与头戴设备的刷新率（例如 90Hz）保持同步。
+
+@@ b013
+**预测**：`frameState` 里包含 `predictedDisplayTime`。这就是我们即将渲染的那些像素真正显示在头戴设备屏幕上的精确纳秒时刻。
+
+@@ b014
+**要不要渲染？**：`frameState.shouldRender` 告诉我们运行时是否真的需要一帧。如果头戴设备已关闭，或用户正处于系统菜单里，我们可能仍在“等待”，但会跳过“渲染”工作以省电。
+
+@@ b015
+2. `xrBeginFrame`：打开窗口
+
+@@ b016
+等待结束后，我们调用 `xrBeginFrame`。它标志着这一帧 GPU 工作的开始。
+
+@@ b018
+重要的是让 `xrWaitFrame` 和 `xrBeginFrame` 之间的时间尽可能短，因为正是在这段时间里我们要完成模拟更新和视图预测。
+
+@@ b019
+3. `xrEndFrame`：提交给合成器
+
+@@ b020
+最后一步是 `xrEndFrame`，它是 `vkQueuePresentKHR` 在空间计算中的对应物。
+
+@@ b022
+`xrEndFrame` 接收的不是单张“呈现”的图像，而是一个**合成层**（composition layer）数组。运行时的合成器会在最后一微秒把这些层叠放在一起，如果在你渲染完成之后用户的头部又动了，它甚至可以执行**后期重投影**（Late-Stage Reprojection，LSR）来“微调”你的最终图像。
+
+@@ b023
+进阶：帧内工作负载与延迟监测
+
+@@ b024
+OpenXR 负责帧节奏，而 Vulkan 允许你实现更细粒度的控制：
+
+@@ b025
+**协调帧内工作负载**：你可以用 Vulkan 的**时间线信号量**（timeline semaphore）来实现与主 XR 生命周期异步运行的工作负载。例如，你可以在调用 `xrWaitFrame` 之前启动一个复杂的可见性计算或光照烘焙（light baking）计算通道，确保在 CPU 等待心跳时 GPU 也在忙。
+
+@@ b026
+**预测 GPU 侧延迟**：显示时间由运行时提供，但你可以用 Vulkan 的**查询池**（query pool）来测量自己的 GPU 侧延迟。这些数据让你能动态调整引擎内部的预测偏移量，比对齐到笼统的运行时预测更精确。
+
+@@ b027
+引擎循环小结
+
+@@ b028
+现在，我们引擎的主循环遵循这个精确的节奏：
+
+@@ b029
+**轮询事件**：检查系统消息（比如“头戴设备已连接”）。
+
+@@ b030
+**等待**：与运行时心跳同步，拿到未来的 `displayTime`。
+
+@@ b031
+**开始**：启动这一帧的工作。
+
+@@ b032
+**渲染**：用未来的时间预测位姿、录制 Vulkan 命令并提交。
+
+@@ b033
+**结束**：把完成（或排队）的层交回给运行时去显示。
+
+@@ b034
+更多细节请查阅官方的 [OpenXR 规范](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrWaitFrame)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/05_Predictive_Frame_Loop/00_introduction.adoc)。
+
+@@ b035
+[上一页：预测帧循环与计时数学](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/05_Predictive_Frame_Loop/01_introduction.html) \| [下一页：显示时间预测](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/05_Predictive_Frame_Loop/03_display_time_prediction.html)

@@ -1,0 +1,91 @@
+# OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/04_vulkan_1_3_feature_requirements 译文 1/1（b001–b031）
+
+@@ b001
+Vulkan 1.3 特性要求
+
+@@ b002
+空间握手的最后一步，是确保我们的 `VkDevice` 用正确的特性集合完成初始化。虽然 OpenXR 在技术上可以跑在较旧的 Vulkan 版本上，但 **Vulkan 1.3** 规范是现代空间计算的“黄金标准”。它把几个原本可选的扩展写进了核心 API，提供了一组有保障的高性能工具基线。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于这样一个类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+启用时间线信号量和动态渲染这类现代 Vulkan 特性，是构建一个符合 OpenXR 最佳实践的低延迟空间管线的关键。
+
+@@ b006
+1. 时间线信号量：异步的心跳
+
+@@ b007
+在标准应用程序中，我们用二值信号量同步 GPU。二值信号量就像一次性的“出发”信号。而在 XR 里，CPU 模拟、GPU 渲染和 XR 合成器（它可能在另一个进程中）之间存在复杂的依赖关系，二值信号量就太僵硬了。
+
+@@ b008
+**时间线信号量**提供一个 64 位单调递增的值。可以把它们想象成 GPU 工作的“全局时钟”。XR 运行时用它们来精确通知一帧何时可以合成，并管理 GPU 工作的“全局时钟”，确保重投影发生在尽可能晚的时刻。
+
+@@ b009
+**节奏控制**：只要在一条时间线上到达值 `500`，就能发出“第 500 帧可以合成了”的信号。
+
+@@ b010
+**延迟锁定**：在开始最终的矩阵更新之前，我们可以让 GPU“等到 CPU 发出值 501 的信号”。
+
+@@ b011
+**跨进程同步**：由于时间线信号量可以导出为操作系统句柄，我们的引擎和 XR 运行时可以保持完美同步，而不需要昂贵的 CPU 回读。
+
+@@ b012
+2. 同步 2（Synchronization 2）：掌握队列所有权
+
+@@ b013
+**同步 2**（`VK_KHR_synchronization2`）把管线阶段和访问掩码合并进一个更统一的结构，从而简化了同步。在 XR 中，这对处理**队列所有权转移**至关重要。
+
+@@ b014
+由于 XR 运行时拥有交换链图像，渲染完成后我们必须在自己的队列上执行“释放（Release）”操作，运行时则在它那一侧执行“获取（Acquire）”。借助同步 2，运行时显式地完成这些高性能交接，确保引擎和合成器永远不会同时访问同一块内存。
+
+@@ b015
+3. 动态渲染：极致的灵活性
+
+@@ b016
+直接在 XR 交换链图像上使用 `vkCmdBeginRendering`，我们避免了传统 `VkRenderPass` 对象的沉重开销和僵硬状态。
+
+@@ b017
+**非对称视图**：大多数头戴设备使用“倾斜式显示器（canted display）”，左右眼的视锥并不平行。这通常需要为每只眼睛设置不同的视口和裁剪矩形。
+
+@@ b018
+**动态分辨率**：为了维持稳定的 90Hz，引擎可能需要立即降低周边视图的分辨率。
+
+@@ b019
+**运行时视口管理**：运行时依靠**动态渲染**的灵活性来应对各种各样的头戴设备架构，而不必为每只眼睛重新创建昂贵的帧缓冲区状态。
+
+@@ b020
+在 RAII 中启用 Vulkan 1.3 特性
+
+@@ b021
+Vulkan 1.3 简化了特性的启用。我们不再需要深层嵌套的 `pNext` 链，而是可以用统一的 `VkPhysicalDeviceVulkan13Features`（以及它的前身）配合指定初始化器来开关核心要求。
+
+@@ b023
+进阶：超越 OpenXR 的必选集合
+
+@@ b024
+握手保证了一个基线，而 Vulkan 1.3 还允许你启用 OpenXR 规范尚未强制要求的“下一代”特性：
+
+@@ b025
+**网格着色与光线追踪**：你可以利用 Vulkan 的特性发现机制启用这些强大的管线，实现高保真的空间效果——比如实时空间反射或复杂的几何处理——而不必等 OpenXR 标准跟上。
+
+@@ b026
+**自定义管线缓存**：通过管理你自己的 **VkPipelineCache**，可以确保空间着色器在不同的头戴设备配置下都能瞬时加载，绕过运行时通用的着色器管理。
+
+@@ b027
+想了解更多关于 Vulkan 1.3 和核心特性的信息，请查阅官方的 [Vulkan 规范](https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/00_introduction.adoc)。
+
+@@ b028
+握手小结
+
+@@ b029
+至此，我们已经成功：1. 扩展了 `VulkanContext`，与 OpenXR 协商扩展；2. 让 `VkPhysicalDevice` 的选择与 OpenXR 运行时要求的设备对齐；3. 启用了低延迟空间渲染所需的现代 Vulkan 1.3 特性。
+
+@@ b030
+握手完成后，我们就可以着手解决 XR 引擎中最重大的一项架构变更了：从引擎拥有的交换链转向**运行时拥有的交换链**。
+
+@@ b031
+[上一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/03_hardware_alignment_luid.html) \| [下一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/02_OpenXR_Vulkan_Handshake/05_incorporating_into_the_engine.html)

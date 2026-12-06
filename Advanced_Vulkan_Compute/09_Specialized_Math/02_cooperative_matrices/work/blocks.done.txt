@@ -1,0 +1,29 @@
+b001 h1       L10    | Working with Cooperative Matrices
+b002 p*       L13    | This section requires the `VK_KHR_cooperative_matrix` extension and Vulkan 1.3 or higher. In Vulkan 1.4, this extension is promoted to the core API.
+b003 p        L16    | To understand why **Cooperative Matrices** are so powerful, we need to rethink how we approach matrix multiplication on a GPU. In a traditional "naive" loop, each invocation is responsible for calculating one or more elements of the result matrix. This involves a lot of redundant memory reads and is inherently bound by the hardware’s standard floating-point throughput.
+b004 p        L18    | Cooperative Matrices change the game by introducing a new way for a group of invocations (a **Subgroup**) to work together on a single matrix multiplication and accumulation (the **GEMM** operation). Instead of individual invocations working in isolation, the entire subgroup "cooperates" to perform the operation.
+b005 h2       L20    | The Concept: Matrix Fragments and Subgroup Scope
+b006 p        L22    | The key to cooperative matrices is the concept of a **Fragment**. When you declare a cooperative matrix type, the data is not stored in a single contiguous array that’s accessible to any invocation. Instead, it’s **distributed** across the invocations in the subgroup.
+b007 p        L24    | Each invocation only owns a small piece of the matrix. You can think of it as the hardware "sharding" the matrix across its registers. This allows the GPU to use specialized hardware units (like **Tensor Cores** on NVIDIA or **Matrix Cores** on AMD) to perform the math directly on those registers without the overhead of traditional ALU instructions.
+b008 p        L26    | Crucially, the operation happens at the **Subgroup Scope**. This means every invocation in a subgroup must participate in the load, multiply, and store operations simultaneously. If you try to call a cooperative matrix function inside a divergent branch where some members of the subgroup are inactive, you’ll likely encounter undefined behavior or a GPU hang.
+b009 p        L28    | The standard GEMM operation performed by these units is:
+b010 p        L30    | `⟦D = A \times B + C⟧`
+b011 p        L32    | Where `⟦A⟧` is an `⟦M \times K⟧` matrix, `⟦B⟧` is a `⟦K \times N⟧` matrix, and `⟦C, D⟧` are `⟦M \times N⟧` matrices.
+b012 h2       L34    | Memory Layout: Strides and Majorness
+b013 p        L36    | When loading fragments from memory, you must specify how the matrix is laid out in your buffer.
+b014 li       L38    | **Row-Major vs. Column-Major**: Most Vulkan applications prefer **Row-Major** (where elements of a row are contiguous).
+b015 li       L39    | **Stride**: This is the distance (in elements, not bytes) between the start of one row and the start of the next. For a simple tightly-packed matrix, the stride is equal to the number of columns.
+b016 p        L41    | If your buffer contains a large matrix and you are only loading a small $16 \\times 16$ tile, the stride would be the width of the **entire** large matrix.
+b017 h2       L43    | Slang: Tiled Matrix Multiplication
+b018 p        L45    | Slang treats cooperative matrices as first-class types, allowing for expressive tiled algorithms. Here is how you might implement a block of a larger matrix multiply:
+b019 code slang    L48    (36 lines, kept as is)
+b020 h2       L86    | GLSL: The Low-Level Win
+b021 p        L88    | While Slang makes the code look like standard matrix math, it’s helpful to see the GLSL equivalent to understand the "win" that Vulkan 1.4 provides through the `GL_KHR_cooperative_matrix` extension. Note the explicit "Use" types which hint to the compiler how to optimize register allocation.
+b022 code glsl     L91    (23 lines, kept as is)
+b023 h2       L116   | Hardware Constraints and Capabilities
+b024 p        L118   | The physical dimensions ( `⟦M, N, K⟧` ) are not arbitrary. You must query `VkPhysicalDeviceCooperativeMatrixPropertiesKHR` to find supported combinations.
+b025 li       L120   | **Subgroup Size**: On NVIDIA, these units typically expect a subgroup size of 32. On AMD, it might be 64. Using the wrong subgroup size in your `[numthreads]` will result in a failure to initialize the cooperative matrix types. This matters even more on mobile: a growing number of Arm and Qualcomm parts expose `VK_KHR_cooperative_matrix` for on-device ML, but their subgroup sizes differ from desktop, so always query the supported configurations rather than copying a desktop value (see [Compute on Android](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/02_android_compute.html)).
+b026 li       L121   | **Precision Trade-offs**: It is standard practice to use `float16` for the input matrices (A and B) to maximize throughput and save bandwidth, while using `float32` for the accumulator (C and D). This "Mixed Precision GEMM" provides the best balance of speed and numerical stability.
+b027 li       L122   | **Alignment**: Memory addresses passed to `.load()` and `.store()` usually require specific alignment (e.g., 16 bytes). Loading from a misaligned address can lead to a device lost error.
+b028 p        L124   | By leveraging these specialized units, you can achieve throughput that is often an order of magnitude higher than what’s possible with standard floating-point units. This makes cooperative matrices essential for any performance-critical linear algebra on the GPU.
+b029 p        L126   | [Previous: Introduction](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/09_Specialized_Math/01_introduction.html) \| [Next: Mastering Mixed Precision](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/09_Specialized_Math/03_mixed_precision.html)

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile Mastery: Conquering the Thermal Wall :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Mobile Mastery: Conquering the Thermal Wall</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_concept_tile_based_rendering_tbr">The Concept: Tile-Based Rendering (TBR)</a></li><li data-level="1"><a href="#_application_spacewarp_asw_synthetic_frames">Application SpaceWarp (ASW): Synthetic Frames</a></li><li data-level="1"><a href="#_advanced_tile_local_deferred_shading_and_thread_affinity">Advanced: Tile-Local Deferred Shading and Thread Affinity</a></li><li data-level="1"><a href="#_efficient_spatial_sync">Efficient Spatial Sync</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile spatial computing is an exercise in extreme efficiency. On standalone headsets, we must run the entire engine, tracking, and display on a power budget of roughly 5–10 watts.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>What your OpenXR Runtime is Probably Doing</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Standalone mobile runtimes manage heavy architectural lifting like thermal throttling, direct-to-display scan-out, and synthetic frame generation (SpaceWarp) behind the scenes. You use Vulkan’s tile-based rendering features to align your engine with these runtime behaviors to extract maximum performance.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_concept_tile_based_rendering_tbr"><a class="anchor" href="#_the_concept_tile_based_rendering_tbr"></a>The Concept: Tile-Based Rendering (TBR)</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Most mobile GPUs (like those from Qualcomm, Arm, or Imagination) use a <strong>Tile-Based Rendering</strong> architecture. Instead of rendering the whole screen at once, the GPU splits the screen into tiny tiles (e.g., 16x16 pixels). It processes each tile entirely within high-speed, low-power on-chip memory (<strong>LDS</strong> or <strong>SRAM</strong>) before writing the final result back to main memory.</p>
+</div>
+<div class="paragraph">
+<p>In mobile spatial computing, <strong>Discarding is Winning</strong>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Configuring optimal mobile attachments using designated initializers</span>
+vk::RenderingAttachmentInfo depthAttachment{
+    .imageView = *depthView,
+    .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+    .loadOp = vk::AttachmentLoadOp::eClear,
+    .storeOp = vk::AttachmentStoreOp::eDontCare, <span class="hljs-comment">// CRITICAL: Discard depth after use</span>
+    .clearValue = vk::ClearValue{.depthStencil = {<span class="hljs-number">1.0f</span>, <span class="hljs-number">0</span>}}
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>In Vulkan 1.3, we can use the <strong>Dynamic Rendering Local Read</strong> extension (<code>VK_KHR_dynamic_rendering_local_read</code>) to read back color or depth values within the same tile without hitting main VRAM. This is essential for deferred shading, keeping the entire operation on-chip.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_application_spacewarp_asw_synthetic_frames"><a class="anchor" href="#_application_spacewarp_asw_synthetic_frames"></a>Application SpaceWarp (ASW): Synthetic Frames</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To maintain a smooth 90Hz experience on mobile, we often use <strong>Application SpaceWarp</strong>. This allows the engine to render at half-framerate (e.g., 45 FPS) while the XR runtime generates every second frame synthetically.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>How it works</strong>: The engine provides <strong>Motion Vectors</strong> and a depth map to the runtime.</p>
+</li>
+<li>
+<p><strong>The Result</strong>: The GPU only performs heavy shading for half the frames, allowing for more complex scenes and higher fidelity.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_tile_local_deferred_shading_and_thread_affinity"><a class="anchor" href="#_advanced_tile_local_deferred_shading_and_thread_affinity"></a>Advanced: Tile-Local Deferred Shading and Thread Affinity</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allow us to overcome the mobile "Thermal Wall" beyond standard loops:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Tile-Local Deferred Shading</strong>: Using Vulkan’s <strong>Input Attachments</strong>, you can perform complex lighting and post-processing entirely within high-speed on-chip memory, avoiding the expensive "Main Memory Tax."</p>
+</li>
+<li>
+<p><strong>Real-Time Thread Affinity</strong>: You can use Vulkan’s <strong>Priority Queues</strong> to explicitly request "Real-Time" priority for your engine’s command submission, ensuring spatial rendering is never delayed by background system updates—a level of coordination the standard does not guarantee.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_efficient_spatial_sync"><a class="anchor" href="#_efficient_spatial_sync"></a>Efficient Spatial Sync</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Mobile headsets use <strong>Unified Memory</strong>, where the CPU and GPU share the same physical RAM. While this simplifies zero-copy hand-offs, it also means they compete for <strong>Memory Bandwidth</strong>. Every texture sample and buffer write must be justified.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more information on mobile optimization and tiling, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#renderpass-load-store-ops">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="02_desktop_high_end.html" class="xref page">Previous</a> | <a href="04_incorporating_into_the_engine.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

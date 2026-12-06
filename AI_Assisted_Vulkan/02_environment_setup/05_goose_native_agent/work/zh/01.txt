@@ -1,0 +1,151 @@
+# AI_Assisted_Vulkan/02_environment_setup/05_goose_native_agent 译文 1/2（b001–b053）
+
+@@ b001
+Goose：自主智能体与本地智能
+
+@@ b002
+简介
+
+@@ b003
+集成在 IDE 里的助手（JetBrains AI、Copilot）专注于编辑器内的实时建议。**Goose** 是另一类工具：它是一个能直接对你的项目采取行动的智能体（agent）——运行命令、编辑多个文件、检查构建——而不只是生成代码片段让你自己粘贴进去。
+
+@@ b004
+本章是三条 IDE 路线（CLion、Visual Studio、Xcode）的汇合点——这里的智能体配置与你用哪一个无关。
+
+@@ b005
+它为什么是智能体而不是助手
+
+@@ b006
+实际的区别在于，工具是只给你提议代码，还是真的动手去做。基于聊天的助手会给你一段新建 `VkDescriptorPool` 的代码片段，由你自己复制进去再修修补补。而智能体可以受命把这个池加进 `VulkanContext.cpp`，然后真的跑一遍构建来确认能编译——它会读你的头文件、写代码、打开终端、运行 `cmake`，并针对自己引入的错误反复修正。
+
+@@ b007
+这确实是个有用的能力，但你也要随时掌握它改动了什么，尤其是涉及同步或内存生命周期的地方——前面几章介绍的 IDE 集成式智能体离你的审查流程更近；而像 Goose 这样的系统级智能体作用范围更大（它可以与外部的 RenderDoc 实例通信、调整系统配置），相应的内置监督也更少。
+
+@@ b008
+安装 Goose
+
+@@ b009
+1. 安装
+
+@@ b010
+**macOS 和 Linux：**
+
+@@ b012
+**Windows：**有 PowerShell 安装器可用，但想要更多控制，可以手动安装：
+
+@@ b013
+前往 [goose-docs.ai](https://goose-docs.ai/) 下载 Goose 可执行文件。
+
+@@ b014
+把它解压到一个长期存放的位置（例如 `C:\Programs\Goose`）。
+
+@@ b015
+把 `goose.exe` 固定到你的开始菜单。
+
+@@ b016
+如果需要手动编辑配置，`config.yaml` 通常位于 `C:\Users\[YourUserName]\AppData\Roaming\Block\goose\config\config.yaml`。
+
+@@ b017
+2. 启动会话
+
+@@ b018
+在你的项目根目录下启动会话：
+
+@@ b020
+从这里开始，你可以添加**工具**——经由模型上下文协议（Model Context Protocol，MCP）——让 Goose 读取你的文件系统、运行 shell 命令、搜索 Vulkan 规范。
+
+@@ b021
+文件系统访问（MCP）
+
+@@ b022
+要让 Goose 可靠地访问你的本地文件：
+
+@@ b023
+**安装 Node.js：**用 [nodejs.org](https://nodejs.org/) 上的 LTS 安装包。用 `node --version` 和 `npm --version` 验证安装。
+
+@@ b024
+**在 Goose 里添加扩展：**进入 **Extensions → Add Custom Extension**：
+
+@@ b025
+**扩展名称：**`Filesystem Access`
+
+@@ b026
+**类型：**`STDIO`
+
+@@ b027
+**描述：**`Allows goose to access project files.`
+
+@@ b028
+**命令：**`npx -y @modelcontextprotocol/Filesystem_Access [filepath]`{{tn|MCP 官方的 npm 包名是 @modelcontextprotocol/server-filesystem，此处照原文保留。}}（把 `[filepath]` 换成你的项目路径，用正斜杠，例如 `C:/Users/Dev/VulkanProject`）。
+
+@@ b029
+**超时：**`300`
+
+@@ b030
+**重启 Goose** 以加载扩展。
+
+@@ b031
+在云端模型和本地模型之间分工
+
+@@ b032
+混合方案——规划用云端模型、实现用本地模型——往往比全程只用一种效果更好，因为这两类模型擅长的东西不同，成本也相差悬殊。
+
+@@ b033
+1. 用云端模型做规划
+
+@@ b034
+在最初的会话配置和较难的架构规划上，云端模型（**Claude 4.6**、**GPT-5.3**）一般物有所值——这时模型需要真正对设计进行推理，而不只是产出看起来说得过去的代码。
+
+@@ b035
+在 Goose 里配置云服务商：
+
+@@ b036
+打开 Goose Settings → Models → Configure Providers。
+
+@@ b037
+选择 **Anthropic**。你需要一个来自 [Claude Console](https://platform.claude.com/) 的 API 密钥——粘贴进去并提交。
+
+@@ b038
+2. 用本地模型做实现
+
+@@ b039
+有了计划之后，通过 **Ollama** 切换到本地模型来做实际的实现工作，既免费，代码也留在你自己的机器上。
+
+@@ b040
+**设置 Ollama：**
+
+@@ b041
+从 [ollama.com](https://ollama.com) 下载安装程序。
+
+@@ b042
+选一个剩余空间足够的模型存放位置。
+
+@@ b043
+拉取你需要的模型：
+
+@@ b045
+**连接到 Goose：**在 Goose Settings → Models → Configure Providers 里找到 **Ollama**，从下拉列表里选中你的模型（例如 `qwen3-coder:14b`）。
+
+@@ b046
+3. 组合使用
+
+@@ b047
+实际操作中，这意味着先用云端模型开一个会话起草计划——比如分析你现有的 `VulkanContext`，为阴影贴图功能做准备——然后切换到本地 Ollama 配置，让 Goose 去实现这个计划。这样在云端规划阶段显存是空闲的，而把本地模型（免费，但在正确性上迭代更慢）留给实现阶段——在这个阶段，抓出错误的代价更低。
+
+@@ b048
+VS Code 中的权限
+
+@@ b049
+如果你在 VS Code 里使用 Goose（或其他智能体，比如 Claude Code），通常每条命令都会弹出权限确认。要跳过它：1. 按 `Ctrl + ,` 打开设置。2. 搜索 `permissions`。3. 为你的 AI 扩展把 **Initial Permission Mode** 设为 `bypassPermissions`。4. 启用 **Allow Dangerously Skip Permissions**。**注意：**只在你能承受它未经确认就改动内容的环境里这么做——虚拟机或容器，而不是你的主力机——因为它会让智能体在无人值守的情况下运行脚本、编辑文件。
+
+@@ b050
+显存预算
+
+@@ b051
+本地模型和 Vulkan 应用同时运行，意味着两者要争抢同一块 GPU 内存，所以开始之前值得先算一算账。
+
+@@ b052
+一个粗略的预算
+
+@@ b053
+对一台 16GB 显存的机器来说：现代延迟渲染器在 1440p 下可能用掉 \~4.5GB，操作系统/IDE 的开销再用掉 \~1.5GB，给本地模型剩下大约 10GB（`16 - (4.5 + 1.5) = 10GB`）。

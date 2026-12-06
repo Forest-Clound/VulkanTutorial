@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating ML Inference into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating ML Inference into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_integrating_the_inference_pass">Integrating the Inference Pass</a></li><li data-level="1"><a href="#_managing_ml_weights_in_the_engine">Managing ML Weights in the Engine</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Integrating <strong>ML Inference</strong> allows our <code>simple_game_engine</code> to perform high-level spatial refinement. We implement this by adding a dedicated compute pass to our <code>Renderer</code> that utilizes <strong>Cooperative Matrices</strong> for maximum throughput. <strong>This is currently left as an exercise for the reader to implement.</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_integrating_the_inference_pass"><a class="anchor" href="#_integrating_the_inference_pass"></a>Integrating the Inference Pass</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we introduce a dedicated step within our <code>Renderer::render()</code> loop. This pass must occur after we’ve ingested the latest sensor data but before we use that data for occlusion or physics.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::executeSpatialInference</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmd, <span class="hljs-keyword">uint32_t</span> frameIndex)</span> </span>{
+    <span class="hljs-keyword">if</span> (!xrMode || !mlEnabled) <span class="hljs-keyword">return</span>;
+
+    <span class="hljs-comment">// 1. Bind the specialized ML compute pipeline</span>
+    <span class="hljs-comment">// This pipeline is configured with VK_KHR_cooperative_matrix enabled</span>
+    cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *mlInferencePipeline);
+
+    <span class="hljs-comment">// 2. Bind descriptors for weights, raw sensor data, and refined output</span>
+    cmd.bindDescriptorSets(
+        vk::PipelineBindPoint::eCompute,
+        *mlPipelineLayout,
+        <span class="hljs-number">0</span>,
+        *mlDescriptorSets[frameIndex],
+        <span class="hljs-literal">nullptr</span>
+    );
+
+    <span class="hljs-comment">// 3. Dispatch the ML kernel</span>
+    <span class="hljs-comment">// We dispatch in subgroup-sized tiles (e.g., 16x16 fragments)</span>
+    <span class="hljs-keyword">uint32_t</span> groupsX = (inferenceWidth + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+    <span class="hljs-keyword">uint32_t</span> groupsY = (inferenceHeight + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>;
+    cmd.dispatch(groupsX, groupsY, <span class="hljs-number">1</span>);
+
+    <span class="hljs-comment">// 4. Memory Barrier: Ensure ML results are visible to subsequent vertex/fragment stages</span>
+    vk::MemoryBarrier2 refinementBarrier{
+        .srcStageMask = vk::PipelineStageFlagBits2::eComputeShader,
+        .srcAccessMask = vk::AccessFlagBits2::eShaderWrite,
+        .dstStageMask = vk::PipelineStageFlagBits2::eVertexAttributeInput |
+                         vk::PipelineStageFlagBits2::eFragmentShader,
+        .dstAccessMask = vk::AccessFlagBits2::eAttributeRead |
+                         vk::AccessFlagBits2::eShaderRead
+    };
+
+    vk::DependencyInfo dependencyInfo{ .memoryBarrierCount = <span class="hljs-number">1</span>, .pMemoryBarriers = &amp;refinementBarrier };
+    cmd.pipelineBarrier2(dependencyInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_managing_ml_weights_in_the_engine"><a class="anchor" href="#_managing_ml_weights_in_the_engine"></a>Managing ML Weights in the Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Neural network weights are essentially large static arrays. In <code>resource_manager.cpp</code>, we treat these as a specialized asset type, loading them from disk into a high-performance <code>vk::raii::Buffer</code> with the <code>VK_BUFFER_USAGE_STORAGE_BUFFER_BIT</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// resource_manager.cpp</span>
+<span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">shared_ptr</span>&lt;Buffer&gt; <span class="hljs-title">ResourceManager::loadMLWeights</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; path)</span> </span>{
+    <span class="hljs-keyword">auto</span> rawWeights = loadBinaryFile(path);
+
+    <span class="hljs-comment">// Create a staging buffer and then transfer to GPU-local memory</span>
+    <span class="hljs-comment">// for optimal cooperative matrix loading speed</span>
+    <span class="hljs-keyword">return</span> createGpuLocalBuffer(
+        rawWeights.size(),
+        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress,
+        rawWeights.data()
+    );
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By placing the ML inference pass directly within our <code>Renderer</code> and using <strong>Vulkan 1.3</strong> synchronization (Synchronization 2), we ensure that our spatial refinement happens at the absolute last microsecond before the data is needed. This minimizes the <strong>Motion-to-Photon</strong> gap. Furthermore, by treating weights as standard engine resources, we can hot-reload different ML models (e.g., switching from a high-performance "Mobile" model to a high-fidelity "Desktop" model) without restarting the engine.</p>
+</div>
+<div class="paragraph">
+<p>This integration turns our engine from a simple rasterizer into a context-aware spatial platform capable of understanding and reacting to the user’s physical environment.</p>
+</div>
+<div class="paragraph">
+<p><a href="03_refining_spatial_data.html" class="xref page">Previous</a> | <a href="../18_Semantic_Occlusion/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

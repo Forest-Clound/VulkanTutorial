@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Untitled :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<div class="sect1">
+<h2 id="_gui_setting_up_dear_imgui"><a class="anchor" href="#_gui_setting_up_dear_imgui"></a>GUI: Setting Up Dear ImGui</h2>
+<div class="sectionbody">
+
+</div>
+</div>
+<div class="sect1">
+<h2 id="_setting_up_dear_imgui"><a class="anchor" href="#_setting_up_dear_imgui"></a>Setting Up Dear ImGui</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this section, we’ll set up Dear ImGui in our Vulkan application. Dear ImGui (also known simply as ImGui) is a bloat-free graphical user interface library for C++. It outputs optimized vertex buffers that you can render with your 3D-pipeline-enabled application. It’s particularly well-suited for integration with graphics APIs like Vulkan.</p>
+</div>
+<div class="sect2">
+<h3 id="_adding_imgui_to_your_project"><a class="anchor" href="#_adding_imgui_to_your_project"></a>Adding ImGui to Your Project</h3>
+<div class="paragraph">
+<p>First, we need to add ImGui to our project. There are several ways to do this:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Git Submodule</strong>: Add ImGui as a Git submodule to your project</p>
+</li>
+<li>
+<p><strong>Package Manager</strong>: Use a package manager like vcpkg or Conan</p>
+</li>
+<li>
+<p><strong>Manual Integration</strong>: Download and include the ImGui source files directly</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>For this tutorial, we’ll use the manual integration approach for simplicity:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash"><span class="hljs-comment"># Clone ImGui repository</span>
+git <span class="hljs-built_in">clone</span> https://github.com/ocornut/imgui.git external/imgui
+
+<span class="hljs-comment"># Copy necessary files to your project</span>
+cp external/imgui/imgui.h include/
+cp external/imgui/imgui.cpp src/
+cp external/imgui/imgui_draw.cpp src/
+cp external/imgui/imgui_widgets.cpp src/
+cp external/imgui/imgui_tables.cpp src/
+cp external/imgui/imgui_demo.cpp src/</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Next, update your CMakeLists.txt to include these files:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cmake hljs" data-lang="cmake"># ImGui files
+set(IMGUI_SOURCES
+    src/imgui.cpp
+    src/imgui_draw.cpp
+    src/imgui_widgets.cpp
+    src/imgui_tables.cpp
+    src/imgui_demo.cpp
+)
+
+# Our custom ImGui Vulkan integration
+set(IMGUI_VULKAN_SOURCES
+    src/imgui_vulkan_util.cpp
+)
+
+add_executable(VulkanApp
+    src/main.cpp
+    ${IMGUI_SOURCES}
+    ${IMGUI_VULKAN_SOURCES}
+)
+
+target_include_directories(VulkanApp PRIVATE include)</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cmake</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CMAKE code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_creating_an_imgui_integration"><a class="anchor" href="#_creating_an_imgui_integration"></a>Creating an ImGui Integration</h3>
+<div class="paragraph">
+<p>Let’s implement the ImGuiVulkanUtil class to handle the integration between ImGui and Vulkan.</p>
+</div>
+<div class="paragraph">
+<p>The ImGuiVulkanUtil class serves as the bridge between ImGui’s immediate-mode GUI system and Vulkan’s explicit graphics API. This integration requires careful management of GPU resources, synchronization, and rendering state to efficiently display user interface elements alongside our 3D graphics. Let’s break down the class architecture into logical components to understand how each part contributes to the overall integration.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_imguivulkanutil_architecture_gpu_resource_management_foundation"><a class="anchor" href="#_imguivulkanutil_architecture_gpu_resource_management_foundation"></a>ImGuiVulkanUtil Architecture: GPU Resource Management Foundation</h3>
+<div class="paragraph">
+<p>First, we establish the core Vulkan resources needed to render ImGui’s dynamically generated UI geometry on the GPU.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// ImGuiVulkanUtil.h</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">pragma</span> once</span>
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;vulkan/vulkan_raii.hpp&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">include</span> <span class="hljs-meta-string">&lt;imgui.h&gt;</span></span>
+
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ImGuiVulkanUtil</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Core GPU rendering resources for UI display</span>
+    <span class="hljs-comment">// These objects form the foundation of our ImGui-to-Vulkan rendering pipeline</span>
+    vk::raii::Sampler sampler{<span class="hljs-literal">nullptr</span>};                    <span class="hljs-comment">// Texture sampling configuration for font rendering</span>
+    Buffer vertexBuffer;                                    <span class="hljs-comment">// Dynamic vertex buffer for UI geometry</span>
+    Buffer indexBuffer;                                     <span class="hljs-comment">// Dynamic index buffer for UI triangle connectivity</span>
+    <span class="hljs-keyword">uint32_t</span> vertexCount = <span class="hljs-number">0</span>;                              <span class="hljs-comment">// Current vertex count for draw commands</span>
+    <span class="hljs-keyword">uint32_t</span> indexCount = <span class="hljs-number">0</span>;                               <span class="hljs-comment">// Current index count for draw commands</span>
+    Image fontImage;                                        <span class="hljs-comment">// GPU texture containing ImGui font atlas</span>
+    ImageView fontImageView;                                <span class="hljs-comment">// Shader-accessible view of font texture</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The GPU resource foundation reflects ImGui’s dynamic rendering model, where UI geometry is generated fresh each frame based on the current interface layout. The vertex and index buffers use host-visible memory to enable efficient CPU updates, while the font texture remains static once loaded. This hybrid approach balances the need for dynamic UI updates with the performance benefits of GPU-resident font data.</p>
+</div>
+<div class="paragraph">
+<p>The buffer sizing strategy must accommodate ImGui’s variable geometry output, which can change dramatically based on UI complexity. Unlike static 3D models, ImGui generates different amounts of geometry each frame, requiring our buffers to resize dynamically or be pre-allocated with sufficient capacity for worst-case scenarios.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_imguivulkanutil_architecture_vulkan_pipeline_infrastructure"><a class="anchor" href="#_imguivulkanutil_architecture_vulkan_pipeline_infrastructure"></a>ImGuiVulkanUtil Architecture: Vulkan Pipeline Infrastructure</h3>
+<div class="paragraph">
+<p>Next, we set up the Vulkan pipeline objects that define how UI geometry is processed and rendered by the GPU.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">    <span class="hljs-comment">// Vulkan pipeline infrastructure for UI rendering</span>
+    <span class="hljs-comment">// These objects define the complete GPU processing pipeline for ImGui elements</span>
+    vk::raii::PipelineCache pipelineCache{<span class="hljs-literal">nullptr</span>};        <span class="hljs-comment">// Pipeline compilation cache for faster startup</span>
+    vk::raii::PipelineLayout pipelineLayout{<span class="hljs-literal">nullptr</span>};      <span class="hljs-comment">// Resource binding layout (textures, uniforms)</span>
+    vk::raii::Pipeline pipeline{<span class="hljs-literal">nullptr</span>};                  <span class="hljs-comment">// Complete graphics pipeline for UI rendering</span>
+    vk::raii::DescriptorPool descriptorPool{<span class="hljs-literal">nullptr</span>};      <span class="hljs-comment">// Pool for allocating descriptor sets</span>
+    vk::raii::DescriptorSetLayout descriptorSetLayout{<span class="hljs-literal">nullptr</span>}; <span class="hljs-comment">// Layout defining shader resource bindings</span>
+    vk::raii::DescriptorSet descriptorSet{<span class="hljs-literal">nullptr</span>};        <span class="hljs-comment">// Actual resource bindings for font texture</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline infrastructure creates a specialized graphics pipeline optimized for UI rendering, which differs significantly from typical 3D rendering pipelines. UI rendering typically requires alpha blending for transparency effects, operates in 2D screen space rather than 3D world space, and uses simpler shading models focused on texture sampling rather than complex lighting calculations.</p>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+<div class="paragraph">
+<p>Frames-in-flight safety: If your renderer uses more than one frame in flight and you do not stall the GPU between frames, you must duplicate the dynamic ImGui buffers (vertex/index) per frame-in-flight. Using a single shared vertex/index buffer risks the CPU overwriting data still in use by the GPU from a previous frame. The simple single-buffer members shown above are for conceptual clarity; in production, store vectors of buffers/memories sized to the max frames in flight and update/bind the buffers for the current frame index.</p>
+</div>
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>The descriptor system manages the connection between our CPU-side resources and the GPU shaders. For UI rendering, this primarily involves binding the font atlas texture to the fragment shader, though more complex UI systems might include additional textures for icons, backgrounds, or other visual elements.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_imguivulkanutil_architecture_device_context_and_system_integration"><a class="anchor" href="#_imguivulkanutil_architecture_device_context_and_system_integration"></a>ImGuiVulkanUtil Architecture: Device Context and System Integration</h3>
+<div class="paragraph">
+<p>Then, we maintain references to the Vulkan device context and manage integration with the broader graphics system.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)">    <span class="hljs-comment">// Vulkan device context and system integration</span>
+    <span class="hljs-comment">// These references connect our UI system to the broader Vulkan application context</span>
+    vk::raii::Device* device = <span class="hljs-literal">nullptr</span>;                    <span class="hljs-comment">// Primary Vulkan device for resource creation</span>
+    vk::raii::PhysicalDevice* physicalDevice = <span class="hljs-literal">nullptr</span>;    <span class="hljs-comment">// GPU hardware info for capability queries</span>
+    vk::raii::Queue* graphicsQueue = <span class="hljs-literal">nullptr</span>;              <span class="hljs-comment">// Command submission queue for UI rendering</span>
+    <span class="hljs-keyword">uint32_t</span> graphicsQueueFamily = <span class="hljs-number">0</span>;                      <span class="hljs-comment">// Queue family index for validation</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The device context integration demonstrates the explicit nature of Vulkan’s resource management, where every operation requires specific device and queue references. Unlike higher-level graphics APIs that maintain global state, Vulkan requires explicit specification of which GPU device and command queue should handle each operation.</p>
+</div>
+<div class="paragraph">
+<p>The queue family index enables validation and optimization by ensuring that UI rendering operations use compatible queue types. While UI rendering typically uses the same graphics queue as 3D rendering, some applications might benefit from dedicated queues for different rendering responsibilities.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_imguivulkanutil_architecture_ui_state_and_rendering_configuration"><a class="anchor" href="#_imguivulkanutil_architecture_ui_state_and_rendering_configuration"></a>ImGuiVulkanUtil Architecture: UI State and Rendering Configuration</h3>
+<div class="paragraph">
+<p>After that, we manage UI-specific state including styling, rendering parameters, and dynamic update tracking.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">    <span class="hljs-comment">// UI state management and rendering configuration</span>
+    <span class="hljs-comment">// These members control the visual appearance and dynamic behavior of the UI system</span>
+    ImGuiStyle vulkanStyle;                                 <span class="hljs-comment">// Custom visual styling for Vulkan applications</span>
+
+    <span class="hljs-comment">// Push constants for efficient per-frame parameter updates</span>
+    <span class="hljs-comment">// This structure enables fast updates of transformation and styling data</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PushConstBlock</span> {</span>
+        glm::vec2 scale;                                    <span class="hljs-comment">// UI scaling factors for different screen sizes</span>
+        glm::vec2 translate;                                <span class="hljs-comment">// Translation offset for UI positioning</span>
+    } pushConstBlock;
+
+    <span class="hljs-comment">// Dynamic state tracking for performance optimization</span>
+    <span class="hljs-keyword">bool</span> needsUpdateBuffers = <span class="hljs-literal">false</span>;                        <span class="hljs-comment">// Flag indicating buffer resize requirements</span>
+
+    <span class="hljs-comment">// Modern Vulkan rendering configuration</span>
+    vk::PipelineRenderingCreateInfo renderingInfo{};        <span class="hljs-comment">// Dynamic rendering setup parameters</span>
+    vk::Format colorFormat = vk::Format::eB8G8R8A8Unorm;   <span class="hljs-comment">// Target framebuffer format</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The styling and configuration management reflects ImGui’s flexibility in visual presentation while maintaining compatibility with Vulkan’s explicit rendering model. The push constants provide an efficient mechanism for updating per-frame parameters like screen resolution changes or UI scaling factors without requiring descriptor set updates.</p>
+</div>
+<div class="paragraph">
+<p>The dynamic state tracking optimizes performance by avoiding unnecessary GPU resource updates when the UI layout remains stable between frames. This optimization becomes particularly important in applications with complex UIs where buffer updates could otherwise impact frame rates.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_imguivulkanutil_architecture_public_interface_and_lifecycle_management"><a class="anchor" href="#_imguivulkanutil_architecture_public_interface_and_lifecycle_management"></a>ImGuiVulkanUtil Architecture: Public Interface and Lifecycle Management</h3>
+<div class="paragraph">
+<p>Finally, we define the external interface that applications use to integrate ImGui rendering into their Vulkan rendering pipeline.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// Lifecycle management for proper resource initialization and cleanup</span>
+    ImGuiVulkanUtil(vk::raii::Device&amp; device, vk::raii::PhysicalDevice&amp; physicalDevice,
+                   vk::raii::Queue&amp; graphicsQueue, <span class="hljs-keyword">uint32_t</span> graphicsQueueFamily);
+    ~ImGuiVulkanUtil();
+
+    <span class="hljs-comment">// Core functionality methods for ImGui integration</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">init</span><span class="hljs-params">(<span class="hljs-keyword">float</span> width, <span class="hljs-keyword">float</span> height)</span></span>;                   <span class="hljs-comment">// Initialize ImGui context and configure display</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initResources</span><span class="hljs-params">()</span></span>;                                    <span class="hljs-comment">// Create all Vulkan resources for rendering</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">setStyle</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> index)</span></span>;                          <span class="hljs-comment">// Apply visual styling themes</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateTexture</span><span class="hljs-params">(ImTextureData* tex)</span></span>;                 <span class="hljs-comment">// Dynamically update/create textures (v1.92+)</span>
+
+    <span class="hljs-comment">// Frame-by-frame rendering operations</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">newFrame</span><span class="hljs-params">()</span></span>;                                         <span class="hljs-comment">// Begin new ImGui frame and generate geometry</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">updateBuffers</span><span class="hljs-params">()</span></span>;                                    <span class="hljs-comment">// Upload updated geometry to GPU buffers</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span></span>; <span class="hljs-comment">// Record rendering commands to command buffer</span>
+
+    <span class="hljs-comment">// Input event handling for interactive UI elements</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">handleKey</span><span class="hljs-params">(<span class="hljs-keyword">int</span> key, <span class="hljs-keyword">int</span> scancode, <span class="hljs-keyword">int</span> action, <span class="hljs-keyword">int</span> mods)</span></span>; <span class="hljs-comment">// Process keyboard input events</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">handleMousePos</span><span class="hljs-params">(<span class="hljs-keyword">float</span> x, <span class="hljs-keyword">float</span> y)</span></span>;                  <span class="hljs-comment">// Process mouse movement events (v1.87+)</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">handleMouseButton</span><span class="hljs-params">(<span class="hljs-keyword">int</span> button, <span class="hljs-keyword">bool</span> pressed)</span></span>;       <span class="hljs-comment">// Process mouse button events (v1.87+)</span>
+    <span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">getWantKeyCapture</span><span class="hljs-params">()</span></span>;                               <span class="hljs-comment">// Query if ImGui wants keyboard focus</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">charPressed</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> key)</span></span>;                         <span class="hljs-comment">// Handle character input for text widgets</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The public interface design balances ease of integration with performance considerations, separating one-time setup operations from per-frame rendering tasks. The initialization methods handle the expensive resource creation that should happen once during application startup, while the frame-by-frame methods focus on efficient updates and rendering.</p>
+</div>
+<div class="paragraph">
+<p>The input handling interface enables proper integration with existing input systems, allowing ImGui to capture relevant events while passing through others to the main application. This cooperative approach ensures that UI elements can respond to user interaction without interfering with 3D scene controls or other input handling.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementing_the_imguivulkanutil_class"><a class="anchor" href="#_implementing_the_imguivulkanutil_class"></a>Implementing the ImGuiVulkanUtil Class</h3>
+<div class="paragraph">
+<p>Now let’s implement the methods of our ImGuiVulkanUtil class for the Vulkan implementation.</p>
+</div>
+<div class="sect3">
+<h4 id="_constructor_and_destructor"><a class="anchor" href="#_constructor_and_destructor"></a>Constructor and Destructor</h4>
+<div class="paragraph">
+<p>First, let’s implement the constructor and destructor:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)">ImGuiVulkanUtil::ImGuiVulkanUtil(vk::raii::Device&amp; device, vk::raii::PhysicalDevice&amp; physicalDevice,
+                               vk::raii::Queue&amp; graphicsQueue, <span class="hljs-keyword">uint32_t</span> graphicsQueueFamily)
+    : device(&amp;device), physicalDevice(&amp;physicalDevice),
+      graphicsQueue(&amp;graphicsQueue), graphicsQueueFamily(graphicsQueueFamily),
+      <span class="hljs-comment">// Initialize buffers directly</span>
+      vertexBuffer(*device, <span class="hljs-number">1</span>,
+                 vk::BufferUsageFlagBits::eVertexBuffer,
+                 vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent),
+      indexBuffer(*device, <span class="hljs-number">1</span>,
+                vk::BufferUsageFlagBits::eIndexBuffer,
+                vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent) {
+
+    <span class="hljs-comment">// Set up dynamic rendering info</span>
+    renderingInfo.colorAttachmentCount = <span class="hljs-number">1</span>;
+    vk::Format formats[] = { colorFormat };
+    renderingInfo.pColorAttachmentFormats = &amp;colorFormat;
+}
+
+ImGuiVulkanUtil::~ImGuiVulkanUtil() {
+    <span class="hljs-comment">// Wait for device to finish operations before destroying resources</span>
+    <span class="hljs-comment">// <span class="hljs-doctag">NOTE:</span> waitIdle() is acceptable in destructors/cleanup code but should NEVER be used</span>
+    <span class="hljs-comment">// in the main rendering loop as it causes severe performance issues. For frame</span>
+    <span class="hljs-comment">// synchronization, use fences and semaphores instead.</span>
+    <span class="hljs-keyword">if</span> (device) {
+        device-&gt;waitIdle();
+    }
+
+    <span class="hljs-comment">// All resources are automatically cleaned up by their destructors</span>
+    <span class="hljs-comment">// No manual cleanup needed</span>
+
+    <span class="hljs-comment">// ImGui context is destroyed separately</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_initialization"><a class="anchor" href="#_initialization"></a>Initialization</h4>
+<div class="paragraph">
+<p>Next, let’s implement the initialization methods:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::init</span><span class="hljs-params">(<span class="hljs-keyword">float</span> width, <span class="hljs-keyword">float</span> height)</span> </span>{
+    <span class="hljs-comment">// Initialize ImGui context</span>
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+
+    <span class="hljs-comment">// Configure ImGui</span>
+    ImGuiIO&amp; io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;  <span class="hljs-comment">// Enable keyboard controls</span>
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;      <span class="hljs-comment">// Enable docking</span>
+
+    <span class="hljs-comment">// Inform ImGui that we support the new texture update protocol (v1.92+)</span>
+    <span class="hljs-comment">// This enables support for dynamic font textures and multiple texture atlases</span>
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+
+    <span class="hljs-comment">// Set display size</span>
+    io.DisplaySize = ImVec2(width, height);
+    io.DisplayFramebufferScale = ImVec2(<span class="hljs-number">1.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Set up style</span>
+    vulkanStyle = ImGui::GetStyle();
+    vulkanStyle.Colors[ImGuiCol_TitleBg] = ImVec4(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.6f</span>);
+    vulkanStyle.Colors[ImGuiCol_TitleBgActive] = ImVec4(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.8f</span>);
+    vulkanStyle.Colors[ImGuiCol_MenuBarBg] = ImVec4(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.4f</span>);
+    vulkanStyle.Colors[ImGuiCol_Header] = ImVec4(<span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">0.4f</span>);
+    vulkanStyle.Colors[ImGuiCol_CheckMark] = ImVec4(<span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>, <span class="hljs-number">0.0f</span>, <span class="hljs-number">1.0f</span>);
+
+    <span class="hljs-comment">// Apply default style</span>
+    setStyle(<span class="hljs-number">0</span>);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::setStyle</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> index)</span> </span>{
+    ImGuiStyle&amp; style = ImGui::GetStyle();
+
+    <span class="hljs-keyword">switch</span> (index) {
+        <span class="hljs-keyword">case</span> <span class="hljs-number">0</span>:
+            <span class="hljs-comment">// Custom Vulkan style</span>
+            style = vulkanStyle;
+            <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">1</span>:
+            <span class="hljs-comment">// Classic style</span>
+            ImGui::StyleColorsClassic();
+            <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">2</span>:
+            <span class="hljs-comment">// Dark style</span>
+            ImGui::StyleColorsDark();
+            <span class="hljs-keyword">break</span>;
+        <span class="hljs-keyword">case</span> <span class="hljs-number">3</span>:
+            <span class="hljs-comment">// Light style</span>
+            ImGui::StyleColorsLight();
+            <span class="hljs-keyword">break</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_resource_initialization"><a class="anchor" href="#_resource_initialization"></a>Resource Initialization</h4>
+<div class="paragraph">
+<p>Now let’s implement the method to initialize all Vulkan resources needed for ImGui rendering. This complex process involves several distinct steps that work together to create the GPU resources required for text and UI rendering.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_resource_initialization_core_vulkan_resources"><a class="anchor" href="#_resource_initialization_core_vulkan_resources"></a>Resource Initialization: Core Vulkan Resources</h3>
+<div class="paragraph">
+<p>Now let’s implement the <code>initResources</code> method to initialize the common Vulkan resources needed for ImGui rendering. We’ll start by creating the sampler, descriptor pool, and descriptor set layout.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::initResources</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Configure texture sampling parameters for optimal text rendering</span>
+    <span class="hljs-comment">// These settings directly impact text quality and performance</span>
+    vk::SamplerCreateInfo samplerInfo{};
+    samplerInfo.magFilter = vk::Filter::eLinear;                    <span class="hljs-comment">// Smooth scaling when magnified</span>
+    samplerInfo.minFilter = vk::Filter::eLinear;                    <span class="hljs-comment">// Smooth scaling when minified</span>
+    samplerInfo.mipmapMode = vk::SamplerMipmapMode::eLinear;        <span class="hljs-comment">// Smooth transitions between mip levels</span>
+    samplerInfo.addressModeU = vk::SamplerAddressMode::eClampToEdge;  <span class="hljs-comment">// Prevent texture wrapping</span>
+    samplerInfo.addressModeV = vk::SamplerAddressMode::eClampToEdge;  <span class="hljs-comment">// Clean edge handling</span>
+    samplerInfo.addressModeW = vk::SamplerAddressMode::eClampToEdge;  <span class="hljs-comment">// 3D consistency</span>
+    samplerInfo.borderColor = vk::BorderColor::eFloatOpaqueWhite;   <span class="hljs-comment">// White border for clamped areas</span>
+
+    sampler = device-&gt;createSampler(samplerInfo);                   <span class="hljs-comment">// Create the GPU sampler object</span>
+
+    <span class="hljs-comment">// Create descriptor pool for shader resource binding</span>
+    <span class="hljs-comment">// Descriptors provide the interface between shaders and GPU resources</span>
+    vk::DescriptorPoolSize poolSize{vk::DescriptorType::eCombinedImageSampler, <span class="hljs-number">1</span>};
+
+    vk::DescriptorPoolCreateInfo poolInfo{};
+    poolInfo.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet;     <span class="hljs-comment">// Allow individual descriptor set freeing</span>
+    poolInfo.maxSets = <span class="hljs-number">2</span>;                                                      <span class="hljs-comment">// Maximum number of descriptor sets</span>
+    poolInfo.poolSizeCount = <span class="hljs-number">1</span>;                                                <span class="hljs-comment">// Number of pool size specifications</span>
+    poolInfo.pPoolSizes = &amp;poolSize;                                           <span class="hljs-comment">// Pool size configuration</span>
+
+    descriptorPool = device-&gt;createDescriptorPool(poolInfo);                   <span class="hljs-comment">// Create descriptor pool</span>
+
+    <span class="hljs-comment">// Create descriptor set layout defining shader resource interface</span>
+    <span class="hljs-comment">// This layout must match the binding declarations in the ImGui shaders</span>
+    vk::DescriptorSetLayoutBinding binding{};
+    binding.descriptorType = vk::DescriptorType::eCombinedImageSampler;        <span class="hljs-comment">// Combined texture and sampler</span>
+    binding.descriptorCount = <span class="hljs-number">1</span>;                                               <span class="hljs-comment">// Single texture binding</span>
+    binding.stageFlags = vk::ShaderStageFlagBits::eFragment;                   <span class="hljs-comment">// Used in fragment shader</span>
+    binding.binding = <span class="hljs-number">0</span>;                                                       <span class="hljs-comment">// Shader binding point 0</span>
+
+    vk::DescriptorSetLayoutCreateInfo layoutInfo{};
+    layoutInfo.bindingCount = <span class="hljs-number">1</span>;                                               <span class="hljs-comment">// Number of bindings in layout</span>
+    layoutInfo.pBindings = &amp;binding;                                           <span class="hljs-comment">// Binding configuration array</span>
+
+    descriptorSetLayout = device-&gt;createDescriptorSetLayout(layoutInfo);       <span class="hljs-comment">// Create layout object</span>
+
+    <span class="hljs-comment">// Allocate descriptor set from pool using the defined layout</span>
+    <span class="hljs-comment">// This creates the actual binding that connects GPU resources to shaders</span>
+    vk::DescriptorSetAllocateInfo allocInfo{};
+    allocInfo.descriptorPool = *descriptorPool;                                <span class="hljs-comment">// Source pool for allocation</span>
+    allocInfo.descriptorSetCount = <span class="hljs-number">1</span>;                                          <span class="hljs-comment">// Number of sets to allocate</span>
+    vk::DescriptorSetLayout layouts[] = {*descriptorSetLayout};                <span class="hljs-comment">// Layout template array</span>
+    allocInfo.pSetLayouts = layouts;                                           <span class="hljs-comment">// Layout configuration</span>
+
+    descriptorSet = <span class="hljs-built_in">std</span>::move(device-&gt;allocateDescriptorSets(allocInfo).front()); <span class="hljs-comment">// Allocate and store set</span>
+
+    <span class="hljs-comment">// Update descriptor set with actual font texture and sampler resources</span>
+    <span class="hljs-comment">// This final step connects the physical GPU resources to the shader binding points</span>
+    vk::DescriptorImageInfo imageInfo{};
+    imageInfo.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal;           <span class="hljs-comment">// Expected image layout</span>
+    imageInfo.imageView = fontImageView.getHandle();                           <span class="hljs-comment">// Font texture view</span>
+    imageInfo.sampler = *sampler;                                              <span class="hljs-comment">// Texture sampler</span>
+
+    vk::WriteDescriptorSet writeSet{};
+    writeSet.dstSet = *descriptorSet;                                          <span class="hljs-comment">// Target descriptor set</span>
+    writeSet.descriptorCount = <span class="hljs-number">1</span>;                                              <span class="hljs-comment">// Number of resources to bind</span>
+    writeSet.descriptorType = vk::DescriptorType::eCombinedImageSampler;       <span class="hljs-comment">// Resource type</span>
+    writeSet.pImageInfo = &amp;imageInfo;                                          <span class="hljs-comment">// Image resource information</span>
+    writeSet.dstBinding = <span class="hljs-number">0</span>;                                                   <span class="hljs-comment">// Binding point in shader</span>
+
+    device-&gt;updateDescriptorSets(<span class="hljs-number">1</span>, &amp;writeSet, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>);                   <span class="hljs-comment">// Execute the binding update</span>
+
+    <span class="hljs-comment">// Create pipeline cache</span>
+    vk::PipelineCacheCreateInfo pipelineCacheInfo{};
+    pipelineCache = device-&gt;createPipelineCache(pipelineCacheInfo);
+
+    <span class="hljs-comment">// Create pipeline layout</span>
+    vk::PushConstantRange pushConstantRange{};
+    pushConstantRange.stageFlags = vk::ShaderStageFlagBits::eVertex;
+    pushConstantRange.offset = <span class="hljs-number">0</span>;
+    pushConstantRange.size = <span class="hljs-keyword">sizeof</span>(PushConstBlock);
+
+    vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
+    pipelineLayoutInfo.setLayoutCount = <span class="hljs-number">1</span>;
+    vk::DescriptorSetLayout setLayouts[] = {*descriptorSetLayout};
+    pipelineLayoutInfo.pSetLayouts = setLayouts;
+    pipelineLayoutInfo.pushConstantRangeCount = <span class="hljs-number">1</span>;
+    pipelineLayoutInfo.pPushConstantRanges = &amp;pushConstantRange;
+
+    pipelineLayout = device-&gt;createPipelineLayout(pipelineLayoutInfo);
+
+    <span class="hljs-comment">// Create the graphics pipeline with dynamic rendering</span>
+    <span class="hljs-comment">// ... (shader loading, pipeline state setup, etc.)</span>
+
+    <span class="hljs-comment">// For brevity, we're omitting the full pipeline creation code here</span>
+    <span class="hljs-comment">// In a real implementation, you would:</span>
+    <span class="hljs-comment">// 1. Load the vertex and fragment shaders</span>
+    <span class="hljs-comment">// 2. Set up all the pipeline state (vertex input, input assembly, rasterization, etc.)</span>
+    <span class="hljs-comment">// 3. Include the renderingInfo in the pipeline creation to enable dynamic rendering</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="sect3">
+<h4 id="_dynamic_texture_handling"><a class="anchor" href="#_dynamic_texture_handling"></a>Dynamic Texture Handling</h4>
+<div class="paragraph">
+<p>Modern Dear ImGui (v1.92+) supports dynamic texture updates. Instead of a one-time static upload, we implement a protocol where the renderer backend updates textures as requested by ImGui. We implement the <code>updateTexture</code> method which handles the creation and upload of texture data to the GPU. This method will be called during the rendering phase if ImGui indicates a texture needs an update.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::updateTexture</span><span class="hljs-params">(ImTextureData* tex)</span> </span>{
+    <span class="hljs-keyword">if</span> (tex-&gt;Status == ImTextureStatus_WantCreate || tex-&gt;Status == ImTextureStatus_WantUpdates) {
+        <span class="hljs-keyword">int</span> texWidth = tex-&gt;Width;
+        <span class="hljs-keyword">int</span> texHeight = tex-&gt;Height;
+        <span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>* fontData = (<span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">char</span>*)tex-&gt;Pixels;
+
+        <span class="hljs-keyword">if</span> (!fontData) <span class="hljs-keyword">return</span>;
+
+        vk::DeviceSize uploadSize = texWidth * texHeight * tex-&gt;BytesPerPixel;
+        vk::Format format = (tex-&gt;BytesPerPixel == <span class="hljs-number">4</span>) ? vk::Format::eR8G8B8A8Unorm : vk::Format::eR8Unorm;
+
+        <span class="hljs-keyword">if</span> (tex-&gt;Status == ImTextureStatus_WantCreate) {
+            <span class="hljs-comment">// Create optimized GPU image for texture storage</span>
+            vk::Extent3D extent{<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texWidth), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texHeight), <span class="hljs-number">1</span>};
+            fontImage = Image(*device, extent, format,
+                            vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
+                            vk::MemoryPropertyFlagBits::eDeviceLocal);
+
+            fontImageView = ImageView(*device, fontImage.getHandle(), format,
+                                   vk::ImageAspectFlagBits::eColor);
+        }
+
+        <span class="hljs-comment">// Create staging buffer for efficient CPU-to-GPU data transfer</span>
+        <span class="hljs-function">Buffer <span class="hljs-title">stagingBuffer</span><span class="hljs-params">(*device, uploadSize, vk::BufferUsageFlagBits::eTransferSrc,
+                           vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent)</span></span>;
+
+        <span class="hljs-comment">// Copy data to staging buffer</span>
+        <span class="hljs-keyword">void</span>* data = stagingBuffer.<span class="hljs-built_in">map</span>();
+        <span class="hljs-built_in">memcpy</span>(data, fontData, uploadSize);
+        stagingBuffer.unmap();
+
+        <span class="hljs-comment">// Transition image layout and copy data</span>
+        transitionImageLayout(fontImage.getHandle(), format,
+                             vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+        copyBufferToImage(stagingBuffer.getHandle(), fontImage.getHandle(),
+                         <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texWidth), <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(texHeight));
+        transitionImageLayout(fontImage.getHandle(), format,
+                             vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+
+        <span class="hljs-comment">// Store descriptor set handle as the ImTextureID</span>
+        <span class="hljs-comment">// In this implementation, we use a single descriptor set for the font atlas</span>
+        tex-&gt;SetTexID((ImTextureID)(<span class="hljs-keyword">intptr_t</span>)(VkDescriptorSet)*descriptorSet);
+        tex-&gt;SetStatus(ImTextureStatus_OK);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_frame_management_and_rendering"><a class="anchor" href="#_frame_management_and_rendering"></a>Frame Management and Rendering</h4>
+<div class="paragraph">
+<p>Finally, let’s implement the methods for frame management and rendering:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">ImGuiVulkanUtil::newFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Start a new ImGui frame</span>
+    ImGui::NewFrame();
+
+    <span class="hljs-comment">// Create your UI elements here</span>
+    <span class="hljs-comment">// For example:</span>
+    ImGui::Begin(<span class="hljs-string">"Vulkan ImGui Demo"</span>);
+    ImGui::Text(<span class="hljs-string">"Hello, Vulkan!"</span>);
+    <span class="hljs-keyword">if</span> (ImGui::Button(<span class="hljs-string">"Click me!"</span>)) {
+        <span class="hljs-comment">// Handle button click</span>
+    }
+    ImGui::End();
+
+    <span class="hljs-comment">// End the frame</span>
+    ImGui::EndFrame();
+
+    <span class="hljs-comment">// Render to generate draw data</span>
+    ImGui::Render();
+
+    <span class="hljs-comment">// Check if buffers need updating</span>
+    ImDrawData* drawData = ImGui::GetDrawData();
+    <span class="hljs-keyword">if</span> (drawData &amp;&amp; drawData-&gt;CmdListsCount &gt; <span class="hljs-number">0</span>) {
+        <span class="hljs-keyword">if</span> (drawData-&gt;TotalVtxCount &gt; vertexCount || drawData-&gt;TotalIdxCount &gt; indexCount) {
+            needsUpdateBuffers = <span class="hljs-literal">true</span>;
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        }
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::updateBuffers</span><span class="hljs-params">()</span> </span>{
+    ImDrawData* drawData = ImGui::GetDrawData();
+    <span class="hljs-keyword">if</span> (!drawData || drawData-&gt;CmdListsCount == <span class="hljs-number">0</span>) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Calculate required buffer sizes</span>
+    vk::DeviceSize vertexBufferSize = drawData-&gt;TotalVtxCount * <span class="hljs-keyword">sizeof</span>(ImDrawVert);
+    vk::DeviceSize indexBufferSize = drawData-&gt;TotalIdxCount * <span class="hljs-keyword">sizeof</span>(ImDrawIdx);
+
+    <span class="hljs-comment">// Resize buffers if needed</span>
+    <span class="hljs-keyword">if</span> (drawData-&gt;TotalVtxCount &gt; vertexCount) {
+        <span class="hljs-comment">// Recreate vertex buffer with new size</span>
+        vertexBuffer = Buffer(*device, vertexBufferSize,
+                            vk::BufferUsageFlagBits::eVertexBuffer,
+                            vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        vertexCount = drawData-&gt;TotalVtxCount;
+    }
+
+    <span class="hljs-keyword">if</span> (drawData-&gt;TotalIdxCount &gt; indexCount) {
+        <span class="hljs-comment">// Recreate index buffer with new size</span>
+        indexBuffer = Buffer(*device, indexBufferSize,
+                           vk::BufferUsageFlagBits::eIndexBuffer,
+                           vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+        indexCount = drawData-&gt;TotalIdxCount;
+    }
+
+    <span class="hljs-comment">// Upload data to buffers</span>
+    ImDrawVert* vtxDst = <span class="hljs-keyword">static_cast</span>&lt;ImDrawVert*&gt;(vertexBuffer.<span class="hljs-built_in">map</span>());
+    ImDrawIdx* idxDst = <span class="hljs-keyword">static_cast</span>&lt;ImDrawIdx*&gt;(indexBuffer.<span class="hljs-built_in">map</span>());
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> n = <span class="hljs-number">0</span>; n &lt; drawData-&gt;CmdListsCount; n++) {
+        <span class="hljs-keyword">const</span> ImDrawList* cmdList = drawData-&gt;CmdLists[n];
+        <span class="hljs-built_in">memcpy</span>(vtxDst, cmdList-&gt;VtxBuffer.Data, cmdList-&gt;VtxBuffer.Size * <span class="hljs-keyword">sizeof</span>(ImDrawVert));
+        <span class="hljs-built_in">memcpy</span>(idxDst, cmdList-&gt;IdxBuffer.Data, cmdList-&gt;IdxBuffer.Size * <span class="hljs-keyword">sizeof</span>(ImDrawIdx));
+        vtxDst += cmdList-&gt;VtxBuffer.Size;
+        idxDst += cmdList-&gt;IdxBuffer.Size;
+    }
+
+    vertexBuffer.unmap();
+    indexBuffer.unmap();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_begin_a_rendering_scope"><a class="anchor" href="#_begin_a_rendering_scope"></a>Begin a rendering scope</h4>
+<div class="paragraph">
+<p>Before issuing any UI draw commands, we open a dynamic rendering scope that targets the current framebuffer. This replaces vkCmdBeginRenderPass/EndRenderPass and keeps the UI pass lightweight.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::drawFrame</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; commandBuffer)</span> </span>{
+    ImDrawData* drawData = ImGui::GetDrawData();
+    <span class="hljs-keyword">if</span> (!drawData || drawData-&gt;CmdListsCount == <span class="hljs-number">0</span>) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Process dynamic texture updates (v1.92+ RendererHasTextures protocol)</span>
+    <span class="hljs-comment">// This handles font atlas regeneration and any user-provided textures</span>
+    <span class="hljs-keyword">if</span> (drawData-&gt;Textures) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> n = <span class="hljs-number">0</span>; n &lt; drawData-&gt;Textures-&gt;Size; n++) {
+            ImTextureData* tex = (*drawData-&gt;Textures)[n];
+            <span class="hljs-keyword">if</span> (tex-&gt;Status != ImTextureStatus_OK) {
+                updateTexture(tex);
+            }
+        }
+    }
+
+    <span class="hljs-comment">// Begin dynamic rendering</span>
+    vk::RenderingAttachmentInfo colorAttachment{};
+    <span class="hljs-comment">// Note: In a real implementation, you would set imageView, imageLayout,</span>
+    <span class="hljs-comment">// loadOp, storeOp, and clearValue based on your swapchain image</span>
+
+    vk::RenderingInfo renderingInfo{};
+    renderingInfo.renderArea = vk::Rect2D{{<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}, {<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(drawData-&gt;DisplaySize.x),
+                                                   <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(drawData-&gt;DisplaySize.y)}};
+    renderingInfo.layerCount = <span class="hljs-number">1</span>;
+    renderingInfo.colorAttachmentCount = <span class="hljs-number">1</span>;
+    renderingInfo.pColorAttachments = &amp;colorAttachment;
+
+    commandBuffer.beginRendering(renderingInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>At this point, commands affect the UI overlay only. Next we bind state that doesn’t change per draw.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_bind_pipeline_and_set_viewport"><a class="anchor" href="#_bind_pipeline_and_set_viewport"></a>Bind pipeline and set viewport</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 14 (scrollable)">    <span class="hljs-comment">// Bind the pipeline used for ImGui</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, *pipeline);
+
+    <span class="hljs-comment">// Configure viewport for UI pixel coordinates</span>
+    vk::Viewport viewport{};
+    viewport.width = drawData-&gt;DisplaySize.x;
+    viewport.height = drawData-&gt;DisplaySize.y;
+    viewport.minDepth = <span class="hljs-number">0.0f</span>;
+    viewport.maxDepth = <span class="hljs-number">1.0f</span>;
+    commandBuffer.setViewport(<span class="hljs-number">0</span>, viewport);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The pipeline has blending and raster states tailored for UI. The viewport maps ImGui’s coordinate system to the framebuffer.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_push_per_frame_constants"><a class="anchor" href="#_push_per_frame_constants"></a>Push per-frame constants</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 15 (scrollable)">    <span class="hljs-comment">// Convert from ImGui coordinates into NDC via a simple scale/translate</span>
+    pushConstBlock.scale = glm::vec2(<span class="hljs-number">2.0f</span> / drawData-&gt;DisplaySize.x, <span class="hljs-number">2.0f</span> / drawData-&gt;DisplaySize.y);
+    pushConstBlock.translate = glm::vec2(<span class="hljs-number">-1.0f</span>);
+    commandBuffer.pushConstants(*pipelineLayout, vk::ShaderStageFlagBits::eVertex,
+                              <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(PushConstBlock), &amp;pushConstBlock);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This keeps the shader simple and avoids per-vertex work for coordinate transforms.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_bind_geometry_buffers"><a class="anchor" href="#_bind_geometry_buffers"></a>Bind geometry buffers</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 16 (scrollable)">    <span class="hljs-comment">// We already filled these buffers this frame</span>
+    vk::Buffer vertexBuffers[] = { vertexBuffer.getHandle() };
+    vk::DeviceSize offsets[] = { <span class="hljs-number">0</span> };
+    commandBuffer.bindVertexBuffers(<span class="hljs-number">0</span>, <span class="hljs-number">1</span>, vertexBuffers, offsets);
+    commandBuffer.bindIndexBuffer(indexBuffer.getHandle(), <span class="hljs-number">0</span>, vk::IndexType::eUint16);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_iterate_command_lists_set_scissor_draw"><a class="anchor" href="#_iterate_command_lists_set_scissor_draw"></a>Iterate command lists, set scissor, draw</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 17 (scrollable)">    <span class="hljs-keyword">int</span> vertexOffset = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">int</span> indexOffset = <span class="hljs-number">0</span>;
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; drawData-&gt;CmdListsCount; i++) {
+        <span class="hljs-keyword">const</span> ImDrawList* cmdList = drawData-&gt;CmdLists[i];
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> j = <span class="hljs-number">0</span>; j &lt; cmdList-&gt;CmdBuffer.Size; j++) {
+            <span class="hljs-keyword">const</span> ImDrawCmd* pcmd = &amp;cmdList-&gt;CmdBuffer[j];
+
+            <span class="hljs-comment">// Clip per draw call</span>
+            vk::Rect2D scissor{};
+            scissor.offset.x = <span class="hljs-built_in">std</span>::max(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int32_t</span>&gt;(pcmd-&gt;ClipRect.x), <span class="hljs-number">0</span>);
+            scissor.offset.y = <span class="hljs-built_in">std</span>::max(<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">int32_t</span>&gt;(pcmd-&gt;ClipRect.y), <span class="hljs-number">0</span>);
+            scissor.extent.width = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(pcmd-&gt;ClipRect.z - pcmd-&gt;ClipRect.x);
+            scissor.extent.height = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(pcmd-&gt;ClipRect.w - pcmd-&gt;ClipRect.y);
+            commandBuffer.setScissor(<span class="hljs-number">0</span>, scissor);
+
+            <span class="hljs-comment">// Bind font (and any UI) textures for this draw</span>
+            <span class="hljs-comment">// The TexID now stores the actual descriptor set handle (VkDescriptorSet)</span>
+            VkDescriptorSet texHandle = (VkDescriptorSet)pcmd-&gt;GetTexID();
+            <span class="hljs-keyword">if</span> (texHandle) {
+                commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+                                               *pipelineLayout, <span class="hljs-number">0</span>, {vk::DescriptorSet(texHandle)}, {});
+            } <span class="hljs-keyword">else</span> {
+                <span class="hljs-comment">// Fallback to default font if no specific texture is bound</span>
+                commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+                                               *pipelineLayout, <span class="hljs-number">0</span>, {*descriptorSet}, {});
+            }
+
+            <span class="hljs-comment">// Issue indexed draw for this UI batch</span>
+            commandBuffer.drawIndexed(pcmd-&gt;ElemCount, <span class="hljs-number">1</span>, indexOffset, vertexOffset, <span class="hljs-number">0</span>);
+            indexOffset += pcmd-&gt;ElemCount;
+        }
+
+        vertexOffset += cmdList-&gt;VtxBuffer.Size;
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each ImDrawCmd provides a scissor rect that clips widgets efficiently without extra passes.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="_end_the_rendering_scope"><a class="anchor" href="#_end_the_rendering_scope"></a>End the rendering scope</h4>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">    <span class="hljs-comment">// Close the rendering scope for the UI overlay</span>
+    commandBuffer.endRendering();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_input_handling"><a class="anchor" href="#_input_handling"></a>Input Handling</h3>
+<div class="paragraph">
+<p>Let’s implement the input handling methods using the modern event-based API introduced in ImGui v1.87. This replaces legacy direct state modification (like <code>io.KeysDown[]</code> or <code>io.MousePos</code>) with a robust event queue that properly handles input timing and multiple devices.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 19 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::handleKey</span><span class="hljs-params">(<span class="hljs-keyword">int</span> key, <span class="hljs-keyword">int</span> scancode, <span class="hljs-keyword">int</span> action, <span class="hljs-keyword">int</span> mods)</span> </span>{
+    ImGuiIO&amp; io = ImGui::GetIO();
+
+    <span class="hljs-comment">// Map the platform-specific key action to a boolean state</span>
+    <span class="hljs-comment">// In GLFW: GLFW_RELEASE = 0, GLFW_PRESS = 1, GLFW_REPEAT = 2</span>
+    <span class="hljs-keyword">bool</span> pressed = (action != <span class="hljs-number">0</span>);
+
+    <span class="hljs-comment">// Modern ImGui (v1.87+) uses AddKeyEvent to queue input events.</span>
+    <span class="hljs-comment">// This handles key states, modifiers, and repeat logic internally.</span>
+    <span class="hljs-comment">// Most backends can cast native key codes directly to ImGuiKey.</span>
+    io.AddKeyEvent((ImGuiKey)key, pressed);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::handleMousePos</span><span class="hljs-params">(<span class="hljs-keyword">float</span> x, <span class="hljs-keyword">float</span> y)</span> </span>{
+    ImGuiIO&amp; io = ImGui::GetIO();
+    <span class="hljs-comment">// Modern event API for mouse position</span>
+    io.AddMousePosEvent(x, y);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::handleMouseButton</span><span class="hljs-params">(<span class="hljs-keyword">int</span> button, <span class="hljs-keyword">bool</span> pressed)</span> </span>{
+    ImGuiIO&amp; io = ImGui::GetIO();
+    <span class="hljs-comment">// Modern event API for mouse buttons (0: Left, 1: Right, 2: Middle)</span>
+    io.AddMouseButtonEvent(button, pressed);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">ImGuiVulkanUtil::getWantKeyCapture</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">return</span> ImGui::GetIO().WantCaptureKeyboard;
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">ImGuiVulkanUtil::charPressed</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> key)</span> </span>{
+    ImGuiIO&amp; io = ImGui::GetIO();
+    io.AddInputCharacter(key);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_the_imguivulkanutil_class"><a class="anchor" href="#_using_the_imguivulkanutil_class"></a>Using the ImGuiVulkanUtil Class</h3>
+<div class="paragraph">
+<p>Now that we’ve implemented our ImGuiVulkanUtil class, let’s see how to use it in a Vulkan application:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 20 (scrollable)"><span class="hljs-comment">// In your application class</span>
+ImGuiVulkanUtil imGui;
+
+<span class="hljs-comment">// During initialization</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initImGui</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Initialize ImGui directly</span>
+    imGui = ImGuiVulkanUtil(
+        device,
+        physicalDevice,
+        graphicsQueue,
+        graphicsQueueFamily
+    );
+
+    imGui.init(swapChainExtent.width, swapChainExtent.height);
+    imGui.initResources(); <span class="hljs-comment">// No renderPass needed with dynamic rendering</span>
+}
+
+<span class="hljs-comment">// In your render loop</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... existing frame preparation code ...</span>
+
+    <span class="hljs-comment">// Update ImGui</span>
+    <span class="hljs-keyword">if</span> (imGui.newFrame()) {
+        imGui.updateBuffers();
+    }
+
+    <span class="hljs-comment">// Begin command buffer recording</span>
+    <span class="hljs-comment">// Note: With dynamic rendering, we don't need to begin a render pass</span>
+    <span class="hljs-comment">// The ImGui drawFrame method will handle dynamic rendering internally</span>
+
+    <span class="hljs-comment">// Render scene using dynamic rendering</span>
+    <span class="hljs-comment">// ...</span>
+
+    <span class="hljs-comment">// Render ImGui (in multi-frame renderers, pass the current frame index to bind per-frame buffers)</span>
+    imGui.drawFrame(commandBuffer);
+
+    <span class="hljs-comment">// ... submit command buffer ...</span>
+}
+
+<span class="hljs-comment">// Input handling</span>
+<span class="hljs-comment">// This example shows how to handle input with GLFW, but you can adapt this</span>
+<span class="hljs-comment">// to work with any windowing library's input system</span>
+
+<span class="hljs-comment">// Example key callback function for GLFW</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">keyCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">int</span> key, <span class="hljs-keyword">int</span> scancode, <span class="hljs-keyword">int</span> action, <span class="hljs-keyword">int</span> mods)</span> </span>{
+    <span class="hljs-comment">// First check if ImGui wants to capture this input</span>
+    imGui.handleKey(key, scancode, action, mods);
+
+    <span class="hljs-comment">// If ImGui doesn't want to capture the keyboard, process for your application</span>
+    <span class="hljs-keyword">if</span> (!imGui.getWantKeyCapture()) {
+        <span class="hljs-comment">// Process key for your application</span>
+    }
+}
+
+<span class="hljs-comment">// Example character input callback for GLFW</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">charCallback</span><span class="hljs-params">(GLFWwindow* window, <span class="hljs-keyword">unsigned</span> <span class="hljs-keyword">int</span> codepoint)</span> </span>{
+    imGui.charPressed(codepoint);
+}
+
+<span class="hljs-comment">// With other windowing libraries, you would implement similar callback functions</span>
+<span class="hljs-comment">// using their equivalent APIs and event systems</span>
+
+<span class="hljs-comment">// Cleanup</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">cleanup</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// ... existing cleanup code ...</span>
+
+    <span class="hljs-comment">// ImGui will be automatically cleaned up when the application exits</span>
+    <span class="hljs-comment">// No manual cleanup needed</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_testing_the_integration"><a class="anchor" href="#_testing_the_integration"></a>Testing the Integration</h3>
+<div class="paragraph">
+<p>To verify that our ImGui integration is working correctly, we can use the ImGui demo window, which showcases all of ImGui’s features:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// In your ImGuiVulkanUtil::newFrame method</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">ImGuiVulkanUtil::newFrame</span><span class="hljs-params">()</span> </span>{
+    ImGui::NewFrame();
+
+    <span class="hljs-comment">// Show the demo window</span>
+    ImGui::ShowDemoWindow();
+
+    ImGui::EndFrame();
+    ImGui::Render();
+
+    <span class="hljs-comment">// Check if buffers need updating</span>
+    <span class="hljs-comment">// ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>With this implementation, you have a Vulkan implementation for ImGui that allows you to customize the rendering process to fit your specific needs.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll explore how to handle input for both the GUI and the 3D scene.</p>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous: Introduction</a> | <a href="03_input_handling.html" class="xref page">Next: Input Handling</a></p>
+</div>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

@@ -1,0 +1,65 @@
+b001 h1       L10    | Loading Models
+b002 h2       L12    | Introduction
+b003 p        L14    | Your program is now ready to render textured 3D meshes, but the current geometry in the `vertices` and `indices` arrays is not very interesting yet. In this chapter, we’re going to extend the program to load the vertices and indices from an actual model file to make the graphics card actually do some work.
+b004 p        L16    | Many graphics API tutorials have the reader write their own OBJ loader in a chapter like this. The problem with this is that any remotely interesting 3D application will soon require features that are not supported by this file format, like skeletal animation. We *will* load mesh data from an OBJ model in this chapter, but we’ll focus more on integrating the mesh data with the program itself rather than the details of loading it from a file.
+b005 h2       L18    | Library
+b006 p        L20    | We will use the [tinyobjloader](https://github.com/syoyo/tinyobjloader) library to load vertices and faces from an OBJ file. It’s fast and it’s easy to integrate because it’s a single file library like stb_image. This was mentioned in the [Build and development environment](https://docs.vulkan.org/tutorial/latest/02_Build_and_development_environment.html) chapter and should be part of the dependencies for this portion of the tutorial.
+b007 h2       L22    | Updating the fragment shader
+b008 p        L24    | Back in the [combined image sampler chapter](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/02_Combined_image_sampler.html), we multiplied the sampled texture color by the interpolated per-vertex color to demonstrate that both were being combined:
+b009 code slang    L27    (1 lines, kept as is)
+b010 p        L30    | The model we’re about to load has its lighting baked directly into its texture and doesn’t set any meaningful per-vertex color, so that multiplication would just tint the model an unwanted color. Change the fragment shader’s `fragMain` back to sampling the texture directly, with no per-vertex color involved:
+b011 code slang    L33    (1 lines, kept as is)
+b012 p        L36    | If you skip this step, the model will render with visibly wrong colors once you get to the end of this chapter.
+b013 h2       L38    | Sample mesh
+b014 p        L40    | In this chapter, we won’t be enabling lighting yet, so it helps to use a sample model that has lighting baked into the texture. An easy way to find such models is to look for 3D scans on [Sketchfab](https://sketchfab.com/). Many of the models on that site are available in OBJ format with a permissive license.
+b015 p        L42    | For this tutorial, I’ve decided to go with the [Viking room](https://sketchfab.com/3d-models/viking-room-a49f1b8e4f5c4ecf9e1fe7d81915ad38) model by [nigelgoh](https://sketchfab.com/nigelgoh) ([CC BY 4.0](https://web.archive.org/web/20200428202538/https://sketchfab.com/3d-models/viking-room-a49f1b8e4f5c4ecf9e1fe7d81915ad38)). I tweaked the size and orientation of the model to use it as a drop-in replacement for the current geometry:
+b016 li       L44    | [viking_room.obj](https://docs.vulkan.org/tutorial/latest/_attachments/assets/viking_room.obj)
+b017 li       L45    | [viking_room.png](https://docs.vulkan.org/tutorial/latest/_attachments/assets/viking_room.png)
+b018 p        L47    | Feel free to use your own model, but make sure that it only consists of one material and that is has dimensions of about 1.5 x 1.5 x 1.5 units. If it is larger than that, then you’ll have to change the view matrix. Put the model file in a new `models` directory next to `shaders` and `textures`, and put the texture image in the `textures` directory.
+b019 p        L49    | Put two new configuration variables in your program to define the model and texture paths:
+b020 code cpp      L52    (4 lines, kept as is)
+b021 p        L58    | And update `createTextureImage` to use this path variable:
+b022 code cpp      L61    (1 lines, kept as is)
+b023 h2       L64    | Loading vertices and indices
+b024 p        L66    | We’re going to load the vertices and indices from the model file now, so you should remove the global `vertices` and `indices` arrays now. Replace them with non-const containers as class members:
+b025 code cpp      L69    (6 lines, kept as is)
+b026 p        L77    | You should change the type of the indices from `uint16_t` to `uint32_t`, because there are going to be a lot more vertices than 65535. The somewhat complex construction `vk::IndexTypeValue<decltype(indices)::value_type>::value` automatically gets you the indices' type.
+b027 code cpp      L80    (1 lines, kept as is)
+b028 p        L83    | The tinyobjloader library is included in the same way as STB libraries. Include the `tiny_obj_loader.h` file and make sure to define `TINYOBJLOADER_IMPLEMENTATION` in one source file to include the function bodies and avoid linker errors:
+b029 code cpp      L86    (2 lines, kept as is)
+b030 p        L90    | We’re now going to write a `loadModel` function that uses this library to populate the `vertices` and `indices` containers with the vertex data from the mesh. It should be called somewhere before the vertex and index buffers are created:
+b031 code cpp      L93    (14 lines, kept as is)
+b032 p        L109   | A model is loaded into the library’s data structures by calling the `tinyobj::LoadObj` function:
+b033 code cpp      L112   (12 lines, kept as is)
+b034 p        L126   | An OBJ file consists of positions, normals, texture coordinates and faces. Faces consist of an arbitrary amount of vertices, where each vertex refers to a position, normal and/or texture coordinate by index. This makes it possible to not just reuse entire vertices, but also individual attributes.
+b035 p        L128   | The `attrib` container holds all of the positions, normals and texture coordinates in its `attrib.vertices`, `attrib.normals` and `attrib.texcoords` vectors. The `shapes` container contains all of the separate objects and their faces. Each face consists of an array of vertices, and each vertex contains the indices of the position, normal and texture coordinate attributes. OBJ models can also define a material and texture per face, but we will be ignoring those.
+b036 p        L130   | The `err` string contains errors and the `warn` string contains warnings that occurred while loading the file, like a missing material definition. Loading only really failed if the `LoadObj` function returns `false`. As mentioned above, faces in OBJ files can actually contain an arbitrary number of vertices, whereas our application can only render triangles. Luckily the `LoadObj` has an optional parameter to automatically triangulate such faces, which is enabled by default.
+b037 p        L132   | We’re going to combine all of the faces in the file into a single model, so just iterate over all of the shapes:
+b038 code cpp      L135   (3 lines, kept as is)
+b039 p        L140   | The triangulation feature has already made sure that there are three vertices per face, so we can now directly iterate over the vertices and dump them straight into our `vertices` vector:
+b040 code cpp      L143   (10 lines, kept as is)
+b041 p        L155   | For simplicity, we will assume that every vertex is unique for now, hence the simple auto-increment indices. The `index` variable is of type `tinyobj::index_t`, which contains the `vertex_index`, `normal_index` and `texcoord_index` members. We need to use these indices to look up the actual vertex attributes in the `attrib` arrays:
+b042 code cpp      L158   (12 lines, kept as is)
+b043 p        L172   | Unfortunately the `attrib.vertices` array is an array of `float` values instead of something like `glm::vec3`, so you need to multiply the index by `3`. Similarly, there are two texture coordinate components per entry. The offsets of `0`, `1` and `2` are used to access the X, Y and Z components, or the U and V components in the case of texture coordinates.
+b044 p        L174   | Run your program now and you should see something like the following:
+b045 figure   L176   | inverted texture coordinates
+b046 p        L178   | Great, the geometry looks correct, but what’s going on with the texture? The OBJ format assumes a coordinate system where a vertical coordinate of `0` means the bottom of the image, however we’ve uploaded our image into Vulkan in a top to bottom orientation where `0` means the top of the image. Solve this by flipping the vertical component of the texture coordinates:
+b047 code cpp      L181   (4 lines, kept as is)
+b048 p        L187   | When you run your program again, you should now see the correct result:
+b049 figure   L189   | drawing model
+b050 p        L191   | All that hard work is finally beginning to pay off with a demo like this!
+b051 p>       L193   | As the model rotates you may notice that the rear (backside of the walls) looks a bit funny. This is normal and is simply because the model is not really designed to be viewed from that side.
+b052 h2       L195   | Vertex deduplication
+b053 p        L197   | Unfortunately, we’re not really taking advantage of the index buffer yet. The `vertices` vector contains a lot of duplicated vertex data, because many vertices are included in multiple triangles. We should keep only the unique vertices and use the index buffer to reuse them whenever they come up. A straightforward way to implement this is to use a `map` or `unordered_map` to keep track of the unique vertices and respective indices:
+b054 code cpp      L200   (23 lines, kept as is)
+b055 p        L225   | Every time we read a vertex from the OBJ file, we insert the `{ vertex, index }` pair, where the index is the current size of the `vertices` array. Only if the vertex is actually `inserted`, the index value is set as well. Otherwise the index for the `vertex` is in the map is not changed. And if the vertex is `inserted`, we store it in the `vertices`. In any case, the index of that vertex in the `vertices` vector is added to the `indices` vector.
+b056 p        L227   | The program will fail to compile right now, because using a user-defined type like our `Vertex` struct as key in a hash table requires us to implement two functions: equality test and hash calculation. The former is easy to implement by overriding the `==` operator in the `Vertex` struct:
+b057 code cpp      L230   (4 lines, kept as is)
+b058 p        L236   | A hash function for `Vertex` is implemented by specifying a template specialization for `std::hash<T>`. Hash functions are a complex topic, but [cppreference.com recommends](https://en.cppreference.com/w/cpp/utility/hash) the following approach combining the fields of a struct to create a decent quality hash function:
+b059 code cpp      L239   (10 lines, kept as is)
+b060 p        L251   | This code should be placed outside the `Vertex` struct. The hash functions for the GLM types need to be included using the following header:
+b061 code cpp      L254   (2 lines, kept as is)
+b062 p        L258   | The hash functions are defined in the `gtx` folder, which means that it is technically still an experimental extension to GLM. Therefore, you need to define `GLM_ENABLE_EXPERIMENTAL` to use it. It means that the API could change with a new version of GLM in the future, but in practice the API is very stable.
+b063 p        L260   | You should now be able to successfully compile and run your program. If you check the size of `vertices`, then you’ll see that it has shrunk down from 11,484 to 3,566! That means that each vertex is reused in an average number of \~3 triangles. This definitely saves us a lot of GPU memory.
+b064 p        L262   | In the [next chapter,](https://docs.vulkan.org/tutorial/latest/09_Generating_Mipmaps.html) we’ll learn about a technique to improve texture rendering.
+b065 p        L264   | [C++ code](https://docs.vulkan.org/tutorial/latest/_attachments/28_model_loading.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [slang shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.slang) / [GLSL Vertex shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.vert) / [GLSL Fragment shader](https://docs.vulkan.org/tutorial/latest/_attachments/27_shader_depth.frag)

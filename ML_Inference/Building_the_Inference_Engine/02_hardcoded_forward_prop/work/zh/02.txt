@@ -1,0 +1,89 @@
+@@ b039
+完整的前向传播
+
+@@ b040
+现在我们把三个层串起来：
+
+@@ b041
+从二进制文件把权重加载到 CPU 内存
+
+@@ b042
+创建 Vulkan 缓冲区，上传权重
+
+@@ b043
+分发第 1 层（784 → 128）
+
+@@ b044
+屏障
+
+@@ b045
+分发第 2 层（128 → 64）
+
+@@ b046
+屏障
+
+@@ b047
+分发第 3 层（64 → 10）
+
+@@ b048
+从 GPU 下载输出
+
+@@ b049
+这段代码很重复——描述符、推送常量和分发，我们设置了三遍。但这种重复正是重点所在。看到它跑起来之后，你会注意到层与层之间什么相同、什么不同。正是这种理解，推动我们接下来去构建抽象。
+
+@@ b050
+完整实现见 [vulkan_mnist_inference.cpp](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/vulkan_mnist_inference.cpp)。核心推理循环大约 150 行，其中大部分是 Vulkan 样板代码（boilerplate）。
+
+@@ b051
+这教会我们什么
+
+@@ b052
+这种硬编码的做法揭示了几点认识：
+
+@@ b053
+**推理是顺序执行的**。每一层都依赖上一层的输出。你没法把三个层同时分发出去——它们构成一条依赖链。
+
+@@ b054
+**大部分代码都是准备工作**。创建缓冲区、设置描述符集、配置管线——这些占了代码的大头。真正的计算分发只有一行。
+
+@@ b055
+**数据留在 GPU 上**。中间结果（各层的输出）从不经过 CPU。它们由一个着色器写入、由下一个着色器读取。这对性能至关重要。
+
+@@ b056
+**模式在重复**。每一层都遵循同样的模式：绑定描述符、推送常量、分发、屏障。具体细节（用哪些缓冲区、什么维度）会变，但结构完全一样。
+
+@@ b057
+最后一点是关键。重复意味着我们可以抽象。不用把三个层硬编码出来，我们可以定义一个 Layer 接口，用不同的参数把它实例化三次。
+
+@@ b058
+但在构建这些抽象之前，我们还要弄清一件事：这些权重到底是从哪来的？
+
+@@ b059
+训练与导出
+
+@@ b060
+硬编码的做法假设你已经有了 `mnist_weights.bin`。它是从哪来的？
+
+@@ b061
+你在 PyTorch 或 TensorFlow 里训练一个模型，然后导出权重。训练脚本在 [train_mnist.py](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/train_mnist.py)。它会：
+
+@@ b062
+定义网络架构（与我们硬编码的结构一致）
+
+@@ b063
+在 MNIST 数据集上训练几个轮次（epoch）
+
+@@ b064
+把训练得到的权重导出为二进制格式
+
+@@ b065
+在 CPU 上训练大约要 5 分钟，准确率约 \~98%。做演示够用了。
+
+@@ b066
+导出代码就是我们前面展示的那段 struct.pack 片段。没什么花哨的——只是按已知的顺序把浮点数写进文件。
+
+@@ b067
+下一章：我们识别其中的模式，构建第一批抽象。
+
+@@ b068
+[上一页：构建推理引擎：简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/01_introduction.html) \| [下一页：从硬编码到灵活通用](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/03_from_hardcoded_to_flexible.html)

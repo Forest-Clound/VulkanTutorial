@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The Last-Second Update :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The Last-Second Update</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_gating_the_pipeline_the_wait_before_submit_pattern">Gating the Pipeline: The Wait-Before-Submit Pattern</a></li><li data-level="1"><a href="#_stage_mask_selection_where_to_wait">Stage Mask Selection: Where to Wait?</a></li><li data-level="1"><a href="#_advanced_real_time_scheduling_and_uniform_updates">Advanced: Real-Time Scheduling and Uniform Updates</a></li><li data-level="1"><a href="#_why_this_kills_swim">Why This Kills "Swim"</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>To implement late latching, we need a mechanism that allows the GPU to sit in a "ready state" for as long as possible. In Vulkan 1.3, the combination of <strong>Timeline Semaphores</strong> and <strong>Synchronization 2</strong> provides the perfect toolset.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Beyond the OpenXR Standard</strong>.</p>
+</div>
+<div class="paragraph">
+<p>While OpenXR provides the poses, the specific low-latency synchronization technique of "Late Latching" is implemented using Vulkan’s core synchronization features. This is a powerful optimization that you implement with Vulkan to achieve better results than a standard integration.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_gating_the_pipeline_the_wait_before_submit_pattern"><a class="anchor" href="#_gating_the_pipeline_the_wait_before_submit_pattern"></a>Gating the Pipeline: The Wait-Before-Submit Pattern</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Think of a timeline semaphore as a <strong>Digital Gate</strong>. In a "Late Latching" loop, we change the standard order of operations to minimize the time between pose sampling and pixel display:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>CPU Records Commands</strong>: We record our entire command buffer using a placeholder matrix or "stale" data from the start of the frame.</p>
+</li>
+<li>
+<p><strong>CPU Submits Work</strong>: We submit the command buffer to the GPU using <code>vkQueueSubmit2</code>.</p>
+</li>
+<li>
+<p><strong>GPU Waits</strong>: We tell the GPU to <strong>WAIT</strong> at the very beginning of the pipeline (usually the Vertex Shader stage) until a specific timeline semaphore reaches a target value.</p>
+</li>
+<li>
+<p><strong>CPU Polls</strong>: While the GPU is sitting at the gate, the CPU is free to keep polling OpenXR for the absolute latest head pose.</p>
+</li>
+<li>
+<p><strong>The Signal</strong>: Only at the last possible microsecond, the CPU updates the matrix in memory and <strong>Signals</strong> the semaphore. The GPU gate opens, and the draw calls begin with the freshest possible data.</p>
+</li>
+</ol>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Configure the timeline semaphore wait info using designated initializers</span>
+vk::TimelineSemaphoreSubmitInfo timelineSubmitInfo{
+    .waitSemaphoreValueCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreValues = &amp;nextValue
+};
+
+<span class="hljs-comment">// Define the semaphore wait at the Vertex Shader stage</span>
+vk::SemaphoreSubmitInfo waitSemaphoreInfo{
+    .pNext = &amp;timelineSubmitInfo,
+    .semaphore = *lateLatchingSemaphore,
+    .value = nextValue,
+    .stageMask = vk::PipelineStageFlagBits2::eVertexShader
+};
+
+<span class="hljs-comment">// Submit the command buffer</span>
+vk::SubmitInfo2 submitInfo{
+    .waitSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pWaitSemaphoreInfos = &amp;waitSemaphoreInfo,
+    .commandBufferInfoCount = <span class="hljs-number">1</span>,
+    .pCommandBufferInfos = &amp;commandBufferInfo
+};
+
+<span class="hljs-comment">// The GPU will now stall at the vertex shader until the CPU signals the semaphore</span>
+<span class="hljs-built_in">queue</span>.submit2(submitInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_stage_mask_selection_where_to_wait"><a class="anchor" href="#_stage_mask_selection_where_to_wait"></a>Stage Mask Selection: Where to Wait?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>A critical performance decision is <strong>where</strong> the GPU should wait. In <code>vk::SemaphoreSubmitInfo</code>, we specify a <code>stageMask</code>.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Top of Pipe</strong>: If we wait here, the GPU does nothing.</p>
+</li>
+<li>
+<p><strong>Vertex Shader</strong>: If we wait here, the GPU can still perform "Top of Pipe" work like command parsing or index fetching. It only stalls when it needs the actual vertex data.</p>
+</li>
+<li>
+<p><strong>Fragment Shader</strong>: This is usually too late for late latching, as the geometry has already been rasterized based on the vertex positions.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>By waiting at the <strong>Vertex Shader</strong> stage, we maximize hardware utilization while ensuring our projection and view matrices are as fresh as the hardware allows.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_real_time_scheduling_and_uniform_updates"><a class="anchor" href="#_advanced_real_time_scheduling_and_uniform_updates"></a>Advanced: Real-Time Scheduling and Uniform Updates</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan allows us to implement level of late-binding that the OpenXR standard does not natively facilitate:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Late-Binding Uniform Updates</strong>: Using Vulkan’s <strong>External Host Memory</strong> and <strong>Coherent Mapping</strong>, you can map the buffer containing your transformation matrices directly to CPU-visible memory. This enables the CPU to update the head pose even after the command buffer has been submitted.</p>
+</li>
+<li>
+<p><strong>High-Priority Queues</strong>: While the runtime’s compositor is high priority, your application typically is not. You can use Vulkan’s <strong>Priority Queues</strong> to request a "High Priority" graphics queue for your late-latching work, ensuring your updates are never preempted by lower-priority background tasks.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_this_kills_swim"><a class="anchor" href="#_why_this_kills_swim"></a>Why This Kills "Swim"</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>"Swim" is the nauseating effect where virtual objects seem to float or slide slightly when you move your head. It happens because of the <strong>Latency Gap</strong>—the time between when your engine sampled the head pose and when the pixels were actually shown.</p>
+</div>
+<div class="paragraph">
+<p>By using the wait-before-submit pattern, we reduce that gap from ~10-15ms down to ~1-2ms. The virtual world feels "anchored" to the physical space because the view matrices being used by the GPU were updated only microseconds before the first vertex was processed.</p>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details on synchronization, consult the official <a href="https://registry.khronos.org/vulkan/specs/1.3-extensions/html/vkspec.html#synchronization">Vulkan Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_implementation.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

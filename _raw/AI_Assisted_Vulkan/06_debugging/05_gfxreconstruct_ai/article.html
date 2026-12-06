@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AI-Assisted Trace Analysis: GFXReconstruct :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">AI-Assisted Trace Analysis: GFXReconstruct</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_why_pair_ai_with_gfxreconstruct">Why pair AI with GFXReconstruct</a></li><li data-level="1"><a href="#_the_trace_audit_workflow">The trace audit workflow</a></li><li data-level="1"><a href="#_building_a_gfxreconstruct_mcp_server">Building a GFXReconstruct MCP server</a></li><li data-level="1"><a href="#_example_a_layout_hazard_that_only_shows_up_on_one_driver">Example: a layout hazard that only shows up on one driver</a><ul><li data-level="2"><a href="#_checking_manually">Checking manually</a></li><li data-level="2"><a href="#_using_the_trace">Using the trace</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>RenderDoc is built around a single frozen frame, which means it can miss bugs that only show up across multiple frames — synchronization hazards, resource lifecycle issues, and driver-specific regressions during initialization, for example.</p>
+</div>
+<div class="paragraph">
+<p><strong>GFXReconstruct</strong> captures and replays a full stream of Vulkan API calls, from the first <code>vkCreateInstance</code> to the final <code>vkDestroyDevice</code>. Feeding that stream to an AI assistant turns a multi-gigabyte trace file into something you can actually query, instead of scrolling through by hand.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_pair_ai_with_gfxreconstruct"><a class="anchor" href="#_why_pair_ai_with_gfxreconstruct"></a>Why pair AI with GFXReconstruct</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>GFXReconstruct gives you the raw call data; the AI helps you search it. A trace can run to millions of calls, and an assistant can scan that stream for things like:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Initialization hazards.</strong> Did you enable an extension unsupported on the target hardware? The assistant can cross-reference <code>gfxrecon-info</code> output against your <code>vk.xml</code> registry context.</p>
+</li>
+<li>
+<p><strong>Resource lifecycle issues.</strong> Are you destroying a buffer before its last use in a command buffer? The assistant can parse a JSON-converted trace to find the exact call sequence where the object became invalid.</p>
+</li>
+<li>
+<p><strong>Driver regression comparisons.</strong> If a trace works on one driver but not another, the assistant can look for undefined behavior that one driver happens to tolerate and another doesn’t.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_trace_audit_workflow"><a class="anchor" href="#_the_trace_audit_workflow"></a>The trace audit workflow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To let an agent like Goose reason over a GFXReconstruct trace, convert the binary capture to JSON first.</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Capture the trace.</strong>
+Run your application with the GFXReconstruct layer enabled.</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment"># On Windows/Linux</span>
+vkconfig <span class="hljs-comment"># Use the GUI to enable GFXReconstruct</span>
+<span class="hljs-comment"># OR use environment variables</span>
+VK_INSTANCE_LAYERS=VK_LAYER_LUNARG_gfxreconstruct ./VulkanApp</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This generates a file like <code>vulkan_capture_20260313_174700.gfxr</code>.</p>
+</div>
+</li>
+<li>
+<p><strong>Convert to JSON.</strong>
+Use <code>gfxrecon-convert</code> to turn the binary trace into structured text. For long traces, filter to a specific frame range so you don’t blow past the model’s context window.</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-bash hljs" data-lang="bash" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment"># Convert frames 100 to 110 to JSON</span>
+gfxrecon-convert --to-json --frames 100-110 capture.gfxr capture_frames.json</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">bash</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy BASH code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+<li>
+<p><strong>Ask the agent to audit it.</strong>
+In your Goose session, ask it to check the JSON for specific hazards.</p>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-text hljs" data-lang="text" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)">Goose, I have converted a GFXReconstruct trace to JSON.
+Analyze 'capture_frames.json' and find all 'vkCmdPipelineBarrier' calls.
+Compare the 'oldLayout' and 'newLayout' of the 'GBuffer_Diffuse' image.
+Is there any point where we are transitioning FROM 'UNDEFINED'
+after the first frame? If so, this is a redundant clear hazard.</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">text</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy TEXT code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_building_a_gfxreconstruct_mcp_server"><a class="anchor" href="#_building_a_gfxreconstruct_mcp_server"></a>Building a GFXReconstruct MCP server</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want your assistant to query trace files without you running the CLI by hand each time, you can wrap the GFXReconstruct CLI in a small MCP server.</p>
+</div>
+<div class="paragraph">
+<p>Here’s a minimal Python implementation using the MCP SDK:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-python hljs" data-lang="python" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-keyword">import</span> subprocess
+<span class="hljs-keyword">import</span> json
+<span class="hljs-keyword">from</span> mcp.server <span class="hljs-keyword">import</span> McpServer
+
+<span class="hljs-comment"># Initialize the server</span>
+server = McpServer(<span class="hljs-string">"GFXReconstruct-Connector"</span>)
+
+<span class="hljs-meta">@server.tool()</span>
+<span class="hljs-function"><span class="hljs-keyword">def</span> <span class="hljs-title">get_trace_info</span><span class="hljs-params">(file_path: str)</span>:</span>
+    <span class="hljs-string">"""Prints hardware and extension requirements for a .gfxr trace."""</span>
+    result = subprocess.run(
+        [<span class="hljs-string">"gfxrecon-info"</span>, file_path],
+        capture_output=<span class="hljs-literal">True</span>, text=<span class="hljs-literal">True</span>
+    )
+    <span class="hljs-keyword">return</span> result.stdout
+
+<span class="hljs-meta">@server.tool()</span>
+<span class="hljs-function"><span class="hljs-keyword">def</span> <span class="hljs-title">extract_frame_json</span><span class="hljs-params">(file_path: str, frame_range: str)</span>:</span>
+    <span class="hljs-string">"""Extracts a range of frames (e.g., '10-15') from a trace to JSON."""</span>
+    output_file = <span class="hljs-string">"temp_audit.json"</span>
+    subprocess.run([
+        <span class="hljs-string">"gfxrecon-convert"</span>, <span class="hljs-string">"--to-json"</span>,
+        <span class="hljs-string">"--frames"</span>, frame_range,
+        file_path, output_file
+    ])
+    <span class="hljs-keyword">with</span> open(output_file, <span class="hljs-string">"r"</span>) <span class="hljs-keyword">as</span> f:
+        <span class="hljs-keyword">return</span> f.read(<span class="hljs-number">50000</span>) <span class="hljs-comment"># Return the first 50k chars for reasoning</span>
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">"__main__"</span>:
+    server.run()</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">python</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy PYTHON code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Once this server is registered in your <code>goose/config.yaml</code>, you can ask things like: <strong>"Goose, analyze the hardware requirements of 'crash.gfxr' and tell me if it uses any extensions that are missing on the M4 Max GPU."</strong></p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_example_a_layout_hazard_that_only_shows_up_on_one_driver"><a class="anchor" href="#_example_a_layout_hazard_that_only_shows_up_on_one_driver"></a>Example: a layout hazard that only shows up on one driver</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Say you’re porting your engine from Windows (NVIDIA) to Android (Qualcomm). It works fine on Windows, but you see flickering in the shadow maps on Android.</p>
+</div>
+<div class="sect2">
+<h3 id="_checking_manually"><a class="anchor" href="#_checking_manually"></a>Checking manually</h3>
+<div class="paragraph">
+<p>You spend a day going over your barriers by hand. Everything looks correct, and you suspect a driver difference, but you don’t have proof yet.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_using_the_trace"><a class="anchor" href="#_using_the_trace"></a>Using the trace</h3>
+<div class="paragraph">
+<p>You capture a trace and ask the agent: <strong>"Analyze the trace for any 'VkImageMemoryBarrier' that uses 'VK_IMAGE_LAYOUT_UNDEFINED' as the 'oldLayout' on a resource that already contains valid data."</strong></p>
+</div>
+<div class="paragraph">
+<p>Scanning the calls, it finds that your cascaded shadow map pass resets the layout to <code>UNDEFINED</code> for the second cascade — discarding the first cascade’s data in the process. NVIDIA’s driver happened to tolerate the undefined transition; Qualcomm’s tile-based renderer correctly discarded the tile memory instead, which is why the bug only showed up there.</p>
+</div>
+<div class="paragraph">
+<p>The agent points to the exact line in <code>ShadowRenderer.cpp</code> and proposes the fix: <code>oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL</code>.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>GFXReconstruct gives you the full timeline instead of a single frame, and an AI assistant makes that timeline searchable rather than something you scroll through by hand. It’s a useful tool for cross-driver bugs and multi-frame hazards that RenderDoc alone won’t catch.</p>
+</div>
+<div class="paragraph">
+<p>Next: <a href="../07_advanced_mcp/01_introduction.html" class="xref page">Advanced MCP Tooling &amp; Automation</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

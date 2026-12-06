@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Synchronization 2 and frame pacing in this engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Synchronization 2 and frame pacing in this engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_moving_parts">The moving parts</a></li><li data-level="1"><a href="#_barriers_we_rely_on">Barriers we rely on</a></li><li data-level="1"><a href="#_descriptor_updates_at_the_safe_point">Descriptor updates at the safe point</a></li><li data-level="1"><a href="#_takeaways">Takeaways</a></li><li data-level="1"><a href="#_where_to_look_in_the_code">Where to look in the code</a></li><li data-level="1"><a href="#_future_work_ideas">Future work ideas</a></li><li data-level="1"><a href="#_what_to_read_next">What to read next</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan Synchronization 2 makes barriers and submissions easier to read. This sample uses it to keep uploads and rendering in step without stalls.</p>
+</div>
+<div class="paragraph">
+<p>The goal here isn’t “maximum cleverness.” It’s predictable ordering:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>the transfer queue moves data onto the GPU</p>
+</li>
+<li>
+<p>the graphics queue draws using whatever is ready</p>
+</li>
+<li>
+<p>the CPU only mutates per-frame resources when it knows the GPU is done with them</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_moving_parts"><a class="anchor" href="#_the_moving_parts"></a>The moving parts</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Timeline semaphore on the transfer queue — batches of texture uploads signal increasing values.</p>
+</li>
+<li>
+<p>Graphics submit waits on the latest uploads value — by the time we draw, textures are ready to sample.</p>
+</li>
+<li>
+<p>Frame fences — each frame‑in‑flight has a fence we wait on at the start of the next frame’s CPU work.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_barriers_we_rely_on"><a class="anchor" href="#_barriers_we_rely_on"></a>Barriers we rely on</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Uploads path:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>UNDEFINED → TRANSFER_DST_OPTIMAL</code> (dstStage: TRANSFER, dstAccess: TRANSFER_WRITE)</p>
+</li>
+<li>
+<p>After copy: <code>TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL</code> (srcStage: TRANSFER, dstStage: FRAGMENT_SHADER)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Render path:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Attachment images transition outside active dynamic rendering blocks using <code>vkCmdPipelineBarrier2</code>.</p>
+</li>
+<li>
+<p>Swapchain transitions: to <code>COLOR_ATTACHMENT_OPTIMAL</code> before composite/transparent, to <code>PRESENT_SRC_KHR</code> after ending the last rendering pass.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_updates_at_the_safe_point"><a class="anchor" href="#_descriptor_updates_at_the_safe_point"></a>Descriptor updates at the safe point</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>At the start of a frame, after waiting on the frame fence, we refresh only this frame’s descriptor sets. That avoids “update‑after‑bind” pitfalls and frame‑to‑frame flicker during streaming.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_takeaways"><a class="anchor" href="#_takeaways"></a>Takeaways</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Keep transitions outside active <code>beginRendering</code>/<code>endRendering</code> scopes.</p>
+</li>
+<li>
+<p>Use clear stage/access pairs; prefer Synchronization 2 for readability.</p>
+</li>
+<li>
+<p>Pair timeline semaphores with fences: timelines coordinate queues; fences bound the CPU turn.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Upload submission and timeline semaphore signaling:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_resources.cpp</code></p>
+</li>
+<li>
+<p><code>renderer_utils.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Graphics submit waits (including “latest upload value”):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Image barriers for the render path (attachments + swapchain):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Swapchain and present integration:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>swap_chain.h</code></p>
+</li>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_future_work_ideas"><a class="anchor" href="#_future_work_ideas"></a>Future work ideas</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to experiment with pacing and latency:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Add a UI toggle for the frames-in-flight count and measure input latency vs throughput.</p>
+</li>
+<li>
+<p>Add a “fixed camera path” mode (development-only) to produce repeatable GPU timing comparisons.</p>
+</li>
+<li>
+<p>Add GPU timestamp queries around the big passes to visualize where time goes.</p>
+</li>
+<li>
+<p>Add async compute experiments (if your device supports it) for things like Forward+ light list building.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next"><a class="anchor" href="#_what_to_read_next"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="Synchronization_and_Streaming.html" class="xref page">Synchronization and Streaming</a></p>
+</li>
+<li>
+<p><a href="Descriptor_Indexing_UpdateAfterBind.html" class="xref page">Descriptor Indexing UpdateAfterBind</a></p>
+</li>
+<li>
+<p><a href="Rendering_Pipeline_Overview.html" class="xref page">Rendering Pipeline Overview</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

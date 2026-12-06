@@ -1,0 +1,91 @@
+# 03_Drawing_a_triangle/00_Setup/01_Instance 译文 1/1（b001–b041）
+
+@@ b001
+实例
+
+@@ b002
+创建实例
+
+@@ b003
+你需要做的第一件事，就是通过创建一个**实例**（instance）来初始化 Vulkan 库。实例是你的应用程序与 Vulkan 库之间的连接，创建它时需要向驱动程序指定一些关于你的应用程序的细节。
+
+@@ b004
+首先，添加一个 `createInstance` 函数，并在 `initVulkan` 函数中调用它。
+
+@@ b006
+另外，添加一个数据成员，用来保存实例的句柄（handle）和 RAII 上下文（raii context）：
+
+@@ b008
+现在，要创建一个实例，我们首先得填写一个结构体，写入一些关于我们应用程序的信息。这些数据严格来说是可选的，但它可以为驱动程序提供一些有用的信息，帮助它针对我们这个特定的应用程序做优化（例如，因为它使用了某个带有某些特殊行为的知名图形引擎）。这个结构体叫作 `vk::ApplicationInfo`：
+
+@@ b010
+虽然 vk::ApiVersion10 或 Vulkan 1.0 确实存在，但其中一些功能比较老旧，与 RAII 配合得不好，或者——正如我们[稍后会讲到的](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/02_Graphics_pipeline_basics/01_Shader_modules.html)——与 Slang 语言配合得不好，所以我们以 1.4 作为基线。如果我们用的是 C API，就需要指定 stype 和 pnext，会写得非常啰嗦。在其他使用 C API 的 Vulkan 项目里，你很可能会见到这种写法。而使用这个现代 C++ 模块，这些都已经替你处理好了。
+
+@@ b011
+Vulkan 中的很多信息都是通过结构体而不是函数参数来传递的，我们还需要再填写一个结构体，为创建实例提供足够的信息。接下来的这个结构体则是必填的，它会告诉 Vulkan 驱动程序，我们想使用哪些全局扩展（global extension）和验证层（validation layer）。这里的“全局”是指它们作用于整个程序，而不是某个特定的设备——这一点在接下来几章里会变得清晰。
+
+@@ b013
+这个结构体有一个名为 flags 的成员，我们会在本章后面处理它。成员 pApplicationInfo 指向我们刚刚创建的 appInfo。再下一个成员是所请求层的数组，最后一个成员是所需全局扩展的数组。正如概述一章所说，Vulkan 是一个与平台无关的 API，这意味着你需要一个扩展来与窗口系统打交道。GLFW 有一个很方便的内置函数，会返回它做这件事所需的扩展，我们可以把这些扩展传给这个结构体：
+
+@@ b015
+另一块缺失的内容是要启用的层（Layers）。正是要在这一点上，我们来谈谈如何启用验证层——对任何项目来说，验证层都是最实用、最重要的层之一。我们会在下一章更深入地讨论这个话题，所以现在先把它留空。
+
+@@ b016
+现在，创建实例所需的全部信息都已指定完毕，我们终于可以创建 vk::raii::Instance 了：
+
+@@ b018
+你会看到，Vulkan 中对象创建函数的参数一般遵循这样的模式：
+
+@@ b019
+指向构造函数所依赖的设备、实例或上下文的指针
+
+@@ b020
+指向包含创建信息的结构体的指针
+
+@@ b021
+指向自定义分配器回调的指针，本教程总是忽略它，因为如果你用的是默认分配器，这个参数是可选的。
+
+@@ b022
+返回指向以 RAII 方式构造的对象的指针。
+
+@@ b023
+如果一切顺利，就会返回实例的句柄。我们可以借助 C++ 异常来检查一切是否正常。如果你不能使用 C++ 异常，可以通过定义 VULKAN_HPP_NO_EXCEPTIONS 来关闭它们。这样一来，调用将返回一个 std::tuple，其中包含一个 VKResult 和返回的对象。下面是在 Vulkan 调用中检查错误的一个例子：
+
+@@ b025
+或者使用元组：
+
+@@ b027
+这个例子来自本教程后面的部分，它只是演示如何在你所有的调用中检查错误。
+
+@@ b028
+遇到 vk::Result::eErrorIncompatibleDriver 时：
+
+@@ b029
+如果在 macOS 上使用最新的 MoltenVK SDK，你可能会遇到 `vk::Result::eErrorIncompatibleDriver`，它由 `vk::raii::createInstance` 或 vk::raii::Instance 构造函数抛出。根据[入门说明](https://vulkan.lunarg.com/doc/sdk/1.3.216.0/mac/getting_started.html)，从 1.3.216 版 Vulkan SDK 开始，`VK_KHR_PORTABILITY_subset` 扩展是必需的。
+
+@@ b030
+要解决这个错误，先把 `vk::InstanceCreateFlagBits::eEnumeratePortabilityKHR` 这个位加到 `vk::InstanceCreateInfo` 结构体的 flags 里，再把 `vk::KHRPortabilityEnumerationExtensionName` 加到实例的已启用扩展列表中。
+
+@@ b031
+通常，代码会像这样：
+
+@@ b033
+检查扩展支持
+
+@@ b034
+如果你去看 `vkCreateInstance` 的文档，就会看到其中一个可能的错误代码是 `VK_ERROR_EXTENSION_NOT_PRESENT`。我们本可以简单地指定所需的扩展，然后在返回这个错误代码时直接终止。对于窗口系统集成这样必不可少的扩展来说，这样做是合理的，但如果我们想检查的是可选功能怎么办？
+
+@@ b035
+要在创建实例之前获取受支持扩展的列表，可以使用 `vk::raii::Context::enumerateInstanceExtensionProperties` 函数。它返回一个由可用扩展组成的 vector，这样我们就能按某个特定的验证层来过滤扩展——不过这一点我们现在先不管。
+
+@@ b037
+每个 `vk::ExtensionProperties` 结构体都包含一个扩展的名称和版本。我们可以用一个简单的 for 循环把它们列出来（`\t` 是用来缩进的制表符）：
+
+@@ b039
+如果你想展示一些关于 Vulkan 支持情况的细节，可以把这段代码添加到 `createInstance` 函数中。
+
+@@ b040
+在继续实例创建之后那些更复杂的步骤之前，是时候去了解一下[验证层](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/02_Validation_layers.html)，评估一下我们的调试选项了。
+
+@@ b041
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/01_instance_creation.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

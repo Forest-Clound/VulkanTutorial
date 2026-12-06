@@ -1,0 +1,73 @@
+# OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/02_external_image_negotiation 译文 1/1（b001–b027）
+
+@@ b001
+外部图像协商
+
+@@ b002
+在标准的 Vulkan 应用程序中，我们用 `vkCreateSwapchainKHR` 创建绑定到表面的交换链。在 OpenXR 中，我们用 `XrSwapchain` 取代这整套机制。管理缓冲区的不再是操作系统的窗口系统，而是由 **XR 运行时**充当我们的交换链提供者。
+
+@@ b003
+生态视角
+
+@@ b004
+本章属于这样一个类别：**在 OpenXR 运行时中使用 Vulkan**。
+
+@@ b005
+倒转交换链的所有权是 OpenXR 要求的一项根本性架构变更。你必须与运行时协商，取回你的引擎将要渲染进去的那些图像。
+
+@@ b006
+控制权的反转：交换链提供者
+
+@@ b007
+要理解这种协商，你必须转变思维方式。在桌面应用里，**你**创建交换链，操作系统**消费**它。在 OpenXR 里，**运行时充当交换链的提供者**，由它创建图像并“出借”给你。
+
+@@ b008
+**显存分配**：运行时分配显存并管理内存布局，确保图像被分配在你的引擎和合成器进程都可见的内存区域里。
+
+@@ b009
+**内存平铺与对齐**：运行时为它内部的合成器选择最优的平铺和对齐方式，确保它能以最大带宽读取你的帧。
+
+@@ b010
+**效率**：由于图像是运行时直接提供的，它可以进行**零拷贝**交接。你渲染完之后，运行时直接拿走这块相同的内存，用于最终的合成通道。
+
+@@ b011
+枚举交换链格式
+
+@@ b012
+第一步是用 `xrEnumerateSwapchainFormats` 向运行时查询它支持的 `VkFormat` 列表。
+
+@@ b014
+需要注意的是，OpenXR 把它们作为 `int64_t` 值返回，我们必须把它们转型为 `VkFormat`（在我们的 RAII 引擎里是 `vk::Format`）。通常我们想要一个高动态范围（**HDR**）格式，比如 `VK_FORMAT_R16G16B16A16_SFLOAT`，或者标准的 **SRGB** 格式，比如 `VK_FORMAT_R8G8B8A8_SRGB`。
+
+@@ b015
+**进阶：处理格式与用途限制**：虽然 OpenXR 把可用的交换链格式限制在一个特定的枚举列表里，但 Vulkan 让你能走得更远：\* **自定义内部格式**：你可以先渲染到一个自定义的内部格式（比如高度优化的压缩格式），在最后一刻再执行一次**图像复制**或 **Blit**，转到 OpenXR 支持的交换链上。\* **存储图像用途**：有些运行时可能不支持给它们的交换链图像加 `VK_IMAGE_USAGE_STORAGE_BIT`。这种情况下，你可以用 Vulkan 另行创建一个存储图像，在上面做计算工作，再把结果复制进 XR 交换链。
+
+@@ b016
+创建 XrSwapchain
+
+@@ b017
+选好格式之后，我们用指定初始化器填写一个 `XrSwapchainCreateInfo` 结构体。
+
+@@ b019
+取回原始图像
+
+@@ b020
+创建好 `XrSwapchain` 之后，我们需要拿到实际的 `VkImage` 句柄，才能把它们包装进引擎的抽象。我们用 `xrEnumerateSwapchainImages` 取回一个 `XrSwapchainImageVulkanKHR` 结构体数组。
+
+@@ b022
+每个 `XrSwapchainImageVulkanKHR` 都包含一个 `VkImage` 句柄。我们正是要把这些句柄喂给引擎的 RAII 系统。
+
+@@ b023
+“零拷贝”为什么重要：合成器管线
+
+@@ b024
+通过这种方式协商图像，我们保证了**零拷贝**交接。渲染完成时，我们不会把帧复制到另一个缓冲区，只是通知运行时我们用完了它的图像。运行时随后拿走这块完全相同的内存，用于最终的合成通道（畸变校正、色差等）。
+
+@@ b025
+这种效率正是高性能的 90Hz 体验与卡顿不适的体验之间的差别。下一节我们将看到如何把这些原始的 Vulkan 句柄包装进引擎的 `vk::raii` 抽象。
+
+@@ b026
+更多细节请查阅官方的 [OpenXR 规范](https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrEnumerateSwapchainFormats)、[Vulkan 指南](https://docs.vulkan.org/guide/latest/index.html)以及我们的[主教程系列](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/00_introduction.adoc)。
+
+@@ b027
+[上一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/01_introduction.html) \| [下一页](https://docs.vulkan.org/tutorial/latest/OpenXR_Vulkan_Spatial_Computing/03_Runtime_Owned_Swapchains/03_raii_resource_integration.html)

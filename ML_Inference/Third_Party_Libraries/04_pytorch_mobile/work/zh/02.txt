@@ -1,0 +1,139 @@
+# PyTorch Mobile 页译文（b051–b100）
+
+@@ b051
+与 Vulkan 应用的集成
+
+@@ b052
+把 PyTorch Mobile 集成到 Vulkan 应用里，遵循的模式和 TensorFlow Lite 类似，但有一些 PyTorch 特有的注意事项。
+
+@@ b053
+基本方法：彼此独立的上下文
+
+@@ b054
+和 TensorFlow Lite 一样，最简单的集成方式是把 PyTorch Mobile 和 Vulkan 当作两个独立的系统：
+
+@@ b055
+你的 Vulkan 应用渲染帧并管理 GPU 资源
+
+@@ b056
+需要推理时，把数据从 GPU 复制到 CPU 内存
+
+@@ b057
+运行 PyTorch Mobile 推理（它内部可能用上 GPU）
+
+@@ b058
+在 CPU 上处理结果
+
+@@ b059
+需要的话把结果复制回 GPU
+
+@@ b060
+这种方法简单直接，对大多数应用效果不错。只要推理不是每帧都发生，开销就是可以接受的。
+
+@@ b061
+GPU 加速：Vulkan 后端
+
+@@ b062
+PyTorch Mobile 通过多个后端（backend）支持 GPU 加速：
+
+@@ b063
+**Metal**（iOS）：用 Apple 的 Metal API 做 GPU 加速。这是 iOS 上推荐的做法，在 Apple GPU 上性能出色。
+
+@@ b064
+**Vulkan**（Android）：PyTorch Mobile 为 Android 提供实验性的 Vulkan 后端支持。这对基于 Vulkan 的应用特别有吸引力，因为你的渲染和机器学习推理可以都用 Vulkan。
+
+@@ b065
+**OpenGL ES**（Android）：给不支持 Vulkan 的设备提供的回退选项。
+
+@@ b066
+Vulkan 后端仍处于实验阶段，而且有局限。并非所有算子都受支持，性能可能比不上 iOS 上的 Metal 后端，也比不上 Android 上 TensorFlow Lite 的 GPU 委托。但它改进得很快，而且对基于 Vulkan 的应用来说，它带来了更紧密集成的可能。
+
+@@ b067
+要使用 Vulkan 后端：
+
+@@ b069
+关键是 `.to(torch::kVulkan)` 这个调用，它把模型和张量转移到由 Vulkan 支撑的内存上。
+
+@@ b070
+内存共享：可行但复杂
+
+@@ b071
+和 TensorFlow Lite 不同，PyTorch Mobile 的 Vulkan 后端在设计时就考虑了内存共享的可能性。理论上，你可以在自己的渲染上下文和 PyTorch Mobile 的推理上下文之间共享 Vulkan 内存。
+
+@@ b072
+实际上，这件事很复杂，文档也不完善。Vulkan 后端是实验性的，用于内存共享的 API 也不稳定。对生产应用来说，独立上下文的方式更可靠。
+
+@@ b073
+如果你需要紧密集成，可以考虑：
+
+@@ b074
+**自定义算子**：把关键的运算实现为直接使用你的 Vulkan 上下文的自定义 PyTorch 算子。这给你完全的控制权，但需要相当可观的实现工作量。
+
+@@ b075
+**混合方案**：大多数运算用 PyTorch Mobile，但把性能关键或需要紧密集成的运算实现为自定义 Vulkan 计算着色器。这在便利性和性能之间取得了平衡。
+
+@@ b076
+跨平台注意事项
+
+@@ b077
+PyTorch Mobile 的跨平台表现很扎实：
+
+@@ b078
+**iOS**：支持出色。用 Metal 后端做 GPU 加速。运行时与 iOS 应用集成良好，工具也很成熟。
+
+@@ b079
+**Android**：支持良好。用 Vulkan 或 OpenGL ES 后端做 GPU 加速。运行时工作良好，不过 Vulkan 后端仍处于实验阶段。
+
+@@ b080
+**桌面**：完整版 PyTorch 可以在桌面上运行，所以同一个模型既能用于桌面部署也能用于移动部署。这对测试和开发很有用。
+
+@@ b081
+同一个模型能在所有平台上使用，这是一大优势。你可以在桌面上开发、在手机上测试，然后放心地部署到任何地方，确信行为会保持一致。
+
+@@ b082
+实战示例：实时风格迁移
+
+@@ b083
+我们来完整过一遍示例：把 PyTorch Mobile 风格迁移（style transfer）集成进一个基于 Vulkan 的移动应用。
+
+@@ b084
+场景设定
+
+@@ b085
+你在开发一款移动应用，实时地对相机帧应用艺术风格迁移。用户会看到自己的相机画面变成名画的风格。你需要在中端设备上以 15+ FPS 处理帧。
+
+@@ b086
+模型选择与训练
+
+@@ b087
+你从基于 Johnson 等人架构的快速风格迁移模型入手，在桌面 GPU 上用 PyTorch 训练它：
+
+@@ b089
+训练完成后，把它转换成 TorchScript 以便部署到移动端：
+
+@@ b091
+`.ptl` 格式为移动端做了优化：文件更小，加载更快。
+
+@@ b092
+Android 集成
+
+@@ b093
+在 Android 应用里，你这样集成 PyTorch Mobile：
+
+@@ b095
+Vulkan 集成
+
+@@ b096
+你的 Vulkan 渲染管线负责捕获相机帧。要集成风格迁移：
+
+@@ b097
+**捕获帧**：Vulkan 把相机画面渲染到一个纹理上
+
+@@ b098
+**读回**：用 `vkCmdCopyImageToBuffer` 把纹理复制到暂存缓冲区（staging buffer）里
+
+@@ b099
+**映射内存**：把暂存缓冲区映射到 CPU 内存
+
+@@ b100
+**预处理**：缩放到 360×640，归一化到 \[-1, 1\]

@@ -1,0 +1,56 @@
+@@ b001
+全局屏障与局部屏障：精度与性能
+
+@@ b002
+选择的两难
+
+@@ b003
+Vulkan 给了我们两种同步内存的方式：**全局内存屏障（global memory barrier）** 和 **特定资源屏障（specific resource barrier）**（图像屏障和缓冲区屏障）。什么都用全局屏障往往很诱人——写起来更简单、需要记录的状态更少，还能把所有情况都覆盖到。然而，这种便利是有代价的。
+
+@@ b004
+全局屏障会影响整个 GPU 上 **所有** 指定类型的内存访问。如果你只需要转换一张纹理，却用了全局内存屏障，GPU 最终可能会把它的整个 L1 和 L2 缓存统统刷新一遍，让原本运行得好好的其他无关工作也跟着停顿。
+
+@@ b005
+什么时候用全局屏障
+
+@@ b006
+全局屏障并不是“邪恶”的，它们只是一件大而泛的工具。在你即将执行一次同时影响许多资源的大型状态切换时，它们非常出色。
+
+@@ b007
+例如，如果你要从 G-Buffer 通道切换到一个会读取多个纹理和缓冲区的复杂光照通道，那么用单个全局屏障可能比录制十个单独的图像屏障和缓冲区屏障更高效。合并成单个全局屏障可以减少驱动程序处理 `vk::DependencyInfo` 的开销，而且在许多资源都在相似的阶段之间转换时，有时还能带来更好的硬件利用率。
+
+@@ b009
+什么时候用资源屏障
+
+@@ b010
+特定资源的屏障（`vk::ImageMemoryBarrier2` 和 `vk::BufferMemoryBarrier2`）是你的“手术刀”。只要依赖关系局限于某个特定资源，就应该用它们——尤其是当该资源正在布局之间转换时。
+
+@@ b011
+图像屏障的主要优势在于，它让驱动程序能够做针对布局的优化。全局内存屏障 **不能** 转换图像布局。如果你需要把一张图像从 `eColorAttachmentOptimal` 改成 `eShaderReadOnlyOptimal`，就 **必须** 用图像内存屏障。
+
+@@ b012
+黄金法则：批量合并
+
+@@ b013
+无论你选择全局屏障还是局部屏障，Vulkan 同步性能最重要的法则都是 **批量合并（batching）**。
+
+@@ b014
+避免连续多次调用 `pipelineBarrier2`。每次调用 `pipelineBarrier2` 都有不小的开销。正确的做法是把所有屏障（全局、图像和缓冲区）收集进单个 `vk::DependencyInfo`，一次性提交。
+
+@@ b016
+把屏障批量合并后，驱动程序就有机会把缓存刷新和阶段停顿整合到一起，确保 GPU 花在等待上的时间尽可能少、花在渲染上的时间尽可能多。
+
+@@ b017
+简单引擎：优化
+
+@@ b018
+在 `Simple Engine` 里，我们主要使用 **图像内存屏障（image memory barrier）**，因为我们大部分同步都涉及布局转换（比如从 `eColorAttachmentOptimal` 到 `eShaderReadOnlyOptimal`）。不过，我们的 `ComputeSystem` 里确实会用到 **全局内存屏障**（比如 `physics_system.cpp` 中），用来确保之前所有的计算写入——无论写到哪个存储缓冲区——对后续的着色器阶段都可见。
+
+@@ b019
+`Simple Engine` 还有进一步优化的空间，那就是把这些屏障合并起来。目前，我们的一些系统各自独立地发出自己的屏障。在未来的更新中，我们计划转向 **渲染图（render graph）** 架构。这将让引擎为一整帧收集所有系统的全部必要屏障，把它们批量合并成单个高度优化的 `vkCmdPipelineBarrier2` 调用，进一步降低驱动程序开销并提高 GPU 占用率。
+
+@@ b020
+导航
+
+@@ b021
+上一页：[队列族所有权](https://docs.vulkan.org/tutorial/latest/Synchronization/Pipeline_Barriers_Transitions/03_queue_family_ownership.html) \| 下一页：[时间线信号量：主时钟](https://docs.vulkan.org/tutorial/latest/Synchronization/Timeline_Semaphores/01_introduction.html)

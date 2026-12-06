@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Resource Lifetimes: Safe Reuse Without deviceWaitIdle() :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Resource Lifetimes: Safe Reuse Without deviceWaitIdle()</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_tagging_and_reclamation">Tagging and Reclamation</a></li><li data-level="1"><a href="#_integrating_with_submissions">Integrating With Submissions</a></li><li data-level="1"><a href="#_simple_engine_garbage_collection">Simple Engine: Garbage Collection</a></li><li data-level="1"><a href="#_pitfalls_and_best_practices">Pitfalls and Best Practices</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_tagging_and_reclamation"><a class="anchor" href="#_tagging_and_reclamation"></a>Tagging and Reclamation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the biggest challenges in Vulkan is knowing when it’s safe to reuse or destroy a resource. With timeline semaphores, we treat destruction and reuse as a function of the global counter: a resource becomes eligible for reclamation when the counter exceeds the value at which it was last used.</p>
+</div>
+<div class="paragraph">
+<p>We maintain a small allocator or freelist for transient resources (command buffers, staging buffers, descriptor sets). Each allocation is tagged with a <code>retireValue</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">TrackedResource</span> {</span>
+    ResourceHandle handle{}; <span class="hljs-comment">// your wrapper around vk objects</span>
+    <span class="hljs-keyword">uint64_t</span>       retireValue = <span class="hljs-number">0</span>; <span class="hljs-comment">// timeline value when last submitted use completes</span>
+};
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">destroyWhenSafe</span><span class="hljs-params">(TrackedResource res)</span> </span>{
+    deferredDeletes.push_back(res);
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">gc</span><span class="hljs-params">(vk::raii::Device <span class="hljs-keyword">const</span>&amp; device, vk::raii::Semaphore <span class="hljs-keyword">const</span>&amp; timeline)</span> </span>{
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint64_t</span> now = device.getSemaphoreCounterValue(*timeline);
+    <span class="hljs-keyword">auto</span> it = <span class="hljs-built_in">std</span>::remove_if(deferredDeletes.begin(), deferredDeletes.end(), [&amp;](TrackedResource <span class="hljs-keyword">const</span>&amp; r){
+        <span class="hljs-keyword">if</span> (now &gt;= r.retireValue) { destroy(r.handle); <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>; }
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+    });
+    deferredDeletes.erase(it, deferredDeletes.end());
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_integrating_with_submissions"><a class="anchor" href="#_integrating_with_submissions"></a>Integrating With Submissions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Whenever you submit work that references a resource, tag it with the same value you signal on the timeline for that submission.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-keyword">const</span> <span class="hljs-keyword">uint64_t</span> submissionValue = nextSubmitValue++;
+submitCommands(cmd, <span class="hljs-comment">/*signals*/</span> submissionValue);
+
+TrackedResource tex = createTexture(<span class="hljs-comment">/*...*/</span>);
+tex.retireValue = submissionValue; <span class="hljs-comment">// safe to reuse/destroy once reached</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This pattern scales to complex graphs. You can attach `retireValue`s to entire resource sets created for a frame, or to individual allocations in sub-systems like upload managers.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_garbage_collection"><a class="anchor" href="#_simple_engine_garbage_collection"></a>Simple Engine: Garbage Collection</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we currently handle deferred resource destruction using a simple "frames since destroy" counter in our <code>pendingASDeletions</code> queue (found in <code>renderer_rendering.cpp</code>). This system waits for a fixed number of frames (<code>MAX_FRAMES_IN_FLIGHT + 1</code>) before deleting an acceleration structure. While safe, it is imprecise and can lead to resources staying in memory longer than necessary if the GPU is running fast.</p>
+</div>
+<div class="paragraph">
+<p>By moving to a timeline-based <strong>Garbage Collection (GC)</strong> system, we can be much more efficient. We will tag each <code>pendingASDeletion</code> (and any other transient resource, like our staging buffers) with the exact <code>frameTimelineValue</code> at which it was last used. Our <code>Renderer::ProcessDeferredDeletions</code> function will then query the current <code>frameTimeline</code> value. If the GPU has already reached or passed the tagged value, we can delete the resource immediately. This ensures that memory is reclaimed as soon as the GPU is done with it, regardless of the current frame rate or CPU/GPU load.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_pitfalls_and_best_practices"><a class="anchor" href="#_pitfalls_and_best_practices"></a>Pitfalls and Best Practices</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Don’t leak values: keep <code>nextSubmitValue</code> monotonic but bounded in meaning (e.g., encode frame and pass indices) to aid debugging.</p>
+</li>
+<li>
+<p>Batch deletions in <code>gc()</code> to avoid per-frame spikes.</p>
+</li>
+<li>
+<p>Avoid mixing fences and timeline for the same lifetime decision to prevent contradictory states.</p>
+</li>
+<li>
+<p>For external queues/devices (e.g., interop), convert their completion signals into your timeline domain where possible.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="02_managing_concurrent_frames.html" class="xref page">Managing Concurrent Frames</a> | Next: <a href="../Async_Compute_Overlap/01_introduction.html" class="xref page">Asynchronous Compute &amp; Execution Overlap - Introduction</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

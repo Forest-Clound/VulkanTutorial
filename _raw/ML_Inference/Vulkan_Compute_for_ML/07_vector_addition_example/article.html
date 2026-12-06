@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vector Addition Example :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Vector Addition Example</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_the_problem">The Problem</a></li><li data-level="1"><a href="#_the_compute_shader">The Compute Shader</a></li><li data-level="1"><a href="#_the_c_implementation">The C++ Implementation</a><ul><li data-level="2"><a href="#_setup_vulkan_initialization">Setup: Vulkan Initialization</a></li><li data-level="2"><a href="#_creating_the_descriptor_set_layout">Creating the Descriptor Set Layout</a></li><li data-level="2"><a href="#_creating_the_pipeline">Creating the Pipeline</a></li><li data-level="2"><a href="#_creating_buffers">Creating Buffers</a></li><li data-level="2"><a href="#_filling_input_buffers">Filling Input Buffers</a></li><li data-level="2"><a href="#_recording_the_command_buffer">Recording the Command Buffer</a></li><li data-level="2"><a href="#_executing_the_compute_shader">Executing the Compute Shader</a></li><li data-level="2"><a href="#_verifying_results">Verifying Results</a></li></ul></li><li data-level="1"><a href="#_running_the_example">Running the Example</a></li><li data-level="1"><a href="#_understanding_the_flow">Understanding the Flow</a></li><li data-level="1"><a href="#_key_takeaways">Key Takeaways</a></li><li data-level="1"><a href="#_extending_to_ml_operations">Extending to ML Operations</a></li><li data-level="1"><a href="#_common_pitfalls">Common Pitfalls</a></li><li data-level="1"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’ve covered a lot of theory: compute pipelines, operations, data management, and synchronization. Now it’s time to put it all together with a complete, working example that you can compile, run, and understand from start to finish.</p>
+</div>
+<div class="paragraph">
+<p>Vector addition might seem trivial—it’s just adding corresponding elements from two arrays. But this simplicity is exactly why it’s the perfect first example. It demonstrates the entire Vulkan compute pipeline without the complexity of actual ML operations obscuring the fundamentals. Once you understand this pattern, scaling to convolutions, matrix multiplications, and full neural networks is straightforward.</p>
+</div>
+<div class="paragraph">
+<p>This chapter walks through a complete vector addition implementation: Vulkan initialization, buffer allocation, shader creation, command buffer recording, execution, and result verification. By the end, you’ll have a working template you can adapt for any ML operation.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_problem"><a class="anchor" href="#_the_problem"></a>The Problem</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We want to compute: <code>C[i] = A[i] + B[i]</code> for all elements in vectors A and B.</p>
+</div>
+<div class="paragraph">
+<p>For example:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>A = [1.0, 2.0, 3.0, 4.0]</p>
+</li>
+<li>
+<p>B = [5.0, 6.0, 7.0, 8.0]</p>
+</li>
+<li>
+<p>C = [6.0, 8.0, 10.0, 12.0]</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This is embarrassingly parallel—each output element is independent. Element C[0] doesn’t depend on C[1], so we can compute all elements simultaneously on the GPU.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_compute_shader"><a class="anchor" href="#_the_compute_shader"></a>The Compute Shader</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s start with the shader, since it’s the heart of the computation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-meta">#version 450</span>
+
+layout(local_size_x = <span class="hljs-number">256</span>) <span class="hljs-keyword">in</span>;
+
+layout(binding = <span class="hljs-number">0</span>) readonly buffer InputA {
+    <span class="hljs-type">float</span> data<span class="hljs-meta">[]</span>;
+} inputA;
+
+layout(binding = <span class="hljs-number">1</span>) readonly buffer InputB {
+    <span class="hljs-type">float</span> data<span class="hljs-meta">[]</span>;
+} inputB;
+
+layout(binding = <span class="hljs-number">2</span>) writeonly buffer Output {
+    <span class="hljs-type">float</span> data<span class="hljs-meta">[]</span>;
+} output;
+
+layout(push_constant) <span class="hljs-keyword">uniform</span> PushConstants {
+    <span class="hljs-type">uint</span> elementCount;
+} pc;
+
+<span class="hljs-keyword">void</span> main() {
+    <span class="hljs-type">uint</span> index = gl_GlobalInvocationID.x;
+
+    <span class="hljs-keyword">if</span> (index &lt; pc.elementCount) {
+        output.data<span class="hljs-meta">[index]</span> = inputA.data<span class="hljs-meta">[index]</span> + inputB.data<span class="hljs-meta">[index]</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Let’s break this down:</p>
+</div>
+<div class="paragraph">
+<p><strong>Work Group Size</strong>: <code>local_size_x = 256</code> means each work group has 256 threads. This is a good default for most GPUs—large enough to utilize the hardware well, small enough to not exhaust resources.</p>
+</div>
+<div class="paragraph">
+<p><strong>Descriptor Bindings</strong>: Three storage buffers—two inputs (readonly) and one output (writeonly). The readonly/writeonly qualifiers help the compiler optimize.</p>
+</div>
+<div class="paragraph">
+<p><strong>Push Constants</strong>: We pass the element count as a push constant. This is more efficient than a uniform buffer for small amounts of data.</p>
+</div>
+<div class="paragraph">
+<p><strong>Bounds Checking</strong>: <code>if (index &lt; pc.elementCount)</code> ensures we don’t write past the end of the buffer when the element count isn’t a multiple of 256.</p>
+</div>
+<div class="paragraph">
+<p><strong>Global Invocation ID</strong>: <code>gl_GlobalInvocationID.x</code> gives each thread a unique index. Thread 0 processes element 0, thread 1 processes element 1, and so on.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_c_implementation"><a class="anchor" href="#_the_c_implementation"></a>The C++ Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Now let’s implement the host-side code. We’ll break it into logical sections.</p>
+</div>
+<div class="sect2">
+<h3 id="_setup_vulkan_initialization"><a class="anchor" href="#_setup_vulkan_initialization"></a>Setup: Vulkan Initialization</h3>
+<div class="paragraph">
+<p>First, we need basic Vulkan setup. This is standard Vulkan initialization—nothing ML-specific yet.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">VectorAddition</span> {</span>
+<span class="hljs-keyword">private</span>:
+    vk::raii::Context context;
+    vk::raii::Instance instance;
+    vk::raii::PhysicalDevice physicalDevice;
+    vk::raii::Device device;
+    vk::raii::Queue computeQueue;
+    <span class="hljs-keyword">uint32_t</span> queueFamilyIndex;
+
+    vk::raii::CommandPool commandPool;
+    vk::raii::CommandBuffer commandBuffer;
+
+    vk::raii::DescriptorPool descriptorPool;
+    vk::raii::DescriptorSetLayout descriptorSetLayout;
+    vk::raii::DescriptorSet descriptorSet;
+
+    vk::raii::PipelineLayout pipelineLayout;
+    vk::raii::Pipeline pipeline;
+
+    vk::raii::Buffer bufferA, bufferB, bufferC;
+    vk::raii::DeviceMemory memoryA, memoryB, memoryC;
+
+    <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span> ELEMENT_COUNT = <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>;  <span class="hljs-comment">// 1M elements</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initialize</span><span class="hljs-params">()</span> </span>{
+        createInstance();
+        selectPhysicalDevice();
+        createDevice();
+        createCommandPool();
+        createDescriptorSetLayout();
+        createPipeline();
+        createBuffers();
+        createDescriptorSet();
+        createCommandBuffer();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">run</span><span class="hljs-params">()</span> </span>{
+        fillInputBuffers();
+        executeCompute();
+        verifyResults();
+    }
+
+    <span class="hljs-comment">// RAII handles cleanup automatically - no explicit cleanup needed!</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_creating_the_descriptor_set_layout"><a class="anchor" href="#_creating_the_descriptor_set_layout"></a>Creating the Descriptor Set Layout</h3>
+<div class="paragraph">
+<p>The descriptor set layout describes what resources the shader expects:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createDescriptorSetLayout</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;vk::DescriptorSetLayoutBinding, 3&gt; bindings{{
+        <span class="hljs-comment">// Binding 0: Input A (readonly)</span>
+        {
+            .binding = <span class="hljs-number">0</span>,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .descriptorCount = <span class="hljs-number">1</span>,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute
+        },
+        <span class="hljs-comment">// Binding 1: Input B (readonly)</span>
+        {
+            .binding = <span class="hljs-number">1</span>,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .descriptorCount = <span class="hljs-number">1</span>,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute
+        },
+        <span class="hljs-comment">// Binding 2: Output C (writeonly)</span>
+        {
+            .binding = <span class="hljs-number">2</span>,
+            .descriptorType = vk::DescriptorType::eStorageBuffer,
+            .descriptorCount = <span class="hljs-number">1</span>,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute
+        }
+    }};
+
+    vk::DescriptorSetLayoutCreateInfo layoutInfo{
+        .bindingCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(bindings.size()),
+        .pBindings = bindings.data()
+    };
+
+    descriptorSetLayout = vk::raii::DescriptorSetLayout(device, layoutInfo);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_creating_the_pipeline"><a class="anchor" href="#_creating_the_pipeline"></a>Creating the Pipeline</h3>
+<div class="paragraph">
+<p>The compute pipeline combines the shader with the descriptor set layout:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createPipeline</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Load shader (assume we have compiled SPIR-V from slang)</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt; shaderCode = loadShaderCode(<span class="hljs-string">"vector_add.comp.spv"</span>);
+
+    vk::ShaderModuleCreateInfo shaderInfo{
+        .codeSize = shaderCode.size() * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>),
+        .pCode = shaderCode.data()
+    };
+
+    vk::<span class="hljs-function">raii::ShaderModule <span class="hljs-title">shaderModule</span><span class="hljs-params">(device, shaderInfo)</span></span>;
+
+    <span class="hljs-comment">// Push constant range for element count</span>
+    vk::PushConstantRange pushConstantRange{
+        .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        .offset = <span class="hljs-number">0</span>,
+        .size = <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>)
+    };
+
+    <span class="hljs-comment">// Pipeline layout</span>
+    vk::PipelineLayoutCreateInfo layoutInfo{
+        .setLayoutCount = <span class="hljs-number">1</span>,
+        .pSetLayouts = &amp;*descriptorSetLayout,
+        .pushConstantRangeCount = <span class="hljs-number">1</span>,
+        .pPushConstantRanges = &amp;pushConstantRange
+    };
+
+    pipelineLayout = vk::raii::PipelineLayout(device, layoutInfo);
+
+    <span class="hljs-comment">// Compute pipeline</span>
+    vk::PipelineShaderStageCreateInfo stageInfo{
+        .stage = vk::ShaderStageFlagBits::eCompute,
+        .<span class="hljs-keyword">module</span> = *shaderModule,
+        .pName = <span class="hljs-string">"main"</span>
+    };
+
+    vk::ComputePipelineCreateInfo pipelineInfo{
+        .stage = stageInfo,
+        .layout = *pipelineLayout
+    };
+
+    pipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, pipelineInfo);
+    <span class="hljs-comment">// Shader module is automatically cleaned up by RAII</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_creating_buffers"><a class="anchor" href="#_creating_buffers"></a>Creating Buffers</h3>
+<div class="paragraph">
+<p>We need three buffers: two for input, one for output.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createBuffers</span><span class="hljs-params">()</span> </span>{
+    vk::DeviceSize bufferSize = ELEMENT_COUNT * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>);
+
+    <span class="hljs-comment">// Create buffer A</span>
+    bufferA = createBuffer(bufferSize,
+                           vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst,
+                           vk::MemoryPropertyFlagBits::eDeviceLocal,
+                           memoryA);
+
+    <span class="hljs-comment">// Create buffer B</span>
+    bufferB = createBuffer(bufferSize,
+                           vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferDst,
+                           vk::MemoryPropertyFlagBits::eDeviceLocal,
+                           memoryB);
+
+    <span class="hljs-comment">// Create buffer C</span>
+    bufferC = createBuffer(bufferSize,
+                           vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eTransferSrc,
+                           vk::MemoryPropertyFlagBits::eDeviceLocal,
+                           memoryC);
+}
+
+vk::<span class="hljs-function">raii::Buffer <span class="hljs-title">createBuffer</span><span class="hljs-params">(vk::DeviceSize size, vk::BufferUsageFlags usage,
+                               vk::MemoryPropertyFlags properties,
+                               vk::raii::DeviceMemory&amp; memory)</span> </span>{
+    vk::BufferCreateInfo bufferInfo{
+        .size = size,
+        .usage = usage,
+        .sharingMode = vk::SharingMode::eExclusive
+    };
+
+    vk::<span class="hljs-function">raii::Buffer <span class="hljs-title">buffer</span><span class="hljs-params">(device, bufferInfo)</span></span>;
+
+    <span class="hljs-keyword">auto</span> memReqs = buffer.getMemoryRequirements();
+
+    vk::MemoryAllocateInfo allocInfo{
+        .allocationSize = memReqs.size,
+        .memoryTypeIndex = findMemoryType(memReqs.memoryTypeBits, properties)
+    };
+
+    memory = vk::raii::DeviceMemory(device, allocInfo);
+    buffer.bindMemory(*memory, <span class="hljs-number">0</span>);
+
+    <span class="hljs-keyword">return</span> buffer;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_filling_input_buffers"><a class="anchor" href="#_filling_input_buffers"></a>Filling Input Buffers</h3>
+<div class="paragraph">
+<p>We need to upload data to the GPU. We’ll use a staging buffer for this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">fillInputBuffers</span><span class="hljs-params">()</span> </span>{
+    vk::DeviceSize bufferSize = ELEMENT_COUNT * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>);
+
+    <span class="hljs-comment">// Create staging buffer</span>
+    vk::raii::DeviceMemory stagingMemory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::Buffer stagingBuffer = createBuffer(bufferSize,
+                                                   vk::BufferUsageFlagBits::eTransferSrc,
+                                                   vk::MemoryPropertyFlagBits::eHostVisible |
+                                                   vk::MemoryPropertyFlagBits::eHostCoherent,
+                                                   stagingMemory);
+
+    <span class="hljs-comment">// Fill buffer A</span>
+    <span class="hljs-keyword">float</span>* data = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>*&gt;(stagingMemory.mapMemory(<span class="hljs-number">0</span>, bufferSize));
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; ELEMENT_COUNT; i++) {
+        data[i] = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(i);
+    }
+    stagingMemory.unmapMemory();
+    copyBuffer(stagingBuffer, bufferA, bufferSize);
+
+    <span class="hljs-comment">// Fill buffer B</span>
+    data = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>*&gt;(stagingMemory.mapMemory(<span class="hljs-number">0</span>, bufferSize));
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; ELEMENT_COUNT; i++) {
+        data[i] = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(i * <span class="hljs-number">2</span>);
+    }
+    stagingMemory.unmapMemory();
+    copyBuffer(stagingBuffer, bufferB, bufferSize);
+
+    <span class="hljs-comment">// RAII handles cleanup automatically</span>
+}
+
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">copyBuffer</span><span class="hljs-params">(vk::raii::Buffer&amp; src, vk::raii::Buffer&amp; dst, vk::DeviceSize size)</span> </span>{
+    vk::CommandBufferAllocateInfo allocInfo{
+        .commandPool = *commandPool,
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = <span class="hljs-number">1</span>
+    };
+
+    vk::<span class="hljs-function">raii::CommandBuffers <span class="hljs-title">cmdBuffers</span><span class="hljs-params">(device, allocInfo)</span></span>;
+    vk::raii::CommandBuffer&amp; cmdBuffer = cmdBuffers[<span class="hljs-number">0</span>];
+
+    vk::CommandBufferBeginInfo beginInfo{
+        .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+    };
+
+    cmdBuffer.begin(beginInfo);
+
+    vk::BufferCopy copyRegion{.size = size};
+    cmdBuffer.copyBuffer(*src, *dst, copyRegion);
+
+    cmdBuffer.end();
+
+    vk::SubmitInfo submitInfo{
+        .commandBufferCount = <span class="hljs-number">1</span>,
+        .pCommandBuffers = &amp;*cmdBuffer
+    };
+
+    computeQueue.submit(submitInfo);
+    computeQueue.waitIdle();
+
+    <span class="hljs-comment">// Command buffer automatically freed when cmdBuffers goes out of scope</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_recording_the_command_buffer"><a class="anchor" href="#_recording_the_command_buffer"></a>Recording the Command Buffer</h3>
+<div class="paragraph">
+<p>Now we record the actual compute work:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createCommandBuffer</span><span class="hljs-params">()</span> </span>{
+    vk::CommandBufferAllocateInfo allocInfo{
+        .commandPool = *commandPool,
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = <span class="hljs-number">1</span>
+    };
+
+    vk::<span class="hljs-function">raii::CommandBuffers <span class="hljs-title">cmdBuffers</span><span class="hljs-params">(device, allocInfo)</span></span>;
+    commandBuffer = <span class="hljs-built_in">std</span>::move(cmdBuffers[<span class="hljs-number">0</span>]);
+
+    vk::CommandBufferBeginInfo beginInfo;
+
+    commandBuffer.begin(beginInfo);
+
+    <span class="hljs-comment">// Bind pipeline</span>
+    commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
+
+    <span class="hljs-comment">// Bind descriptor set</span>
+    commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute,
+                                     *pipelineLayout, <span class="hljs-number">0</span>, *descriptorSet, <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-comment">// Push constants (element count)</span>
+    commandBuffer.pushConstants(*pipelineLayout,
+                                vk::ShaderStageFlagBits::eCompute,
+                                <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">uint32_t</span>), &amp;ELEMENT_COUNT);
+
+    <span class="hljs-comment">// Dispatch compute work</span>
+    <span class="hljs-comment">// Work groups = ceil(ELEMENT_COUNT / 256)</span>
+    <span class="hljs-keyword">uint32_t</span> workGroupCount = (ELEMENT_COUNT + <span class="hljs-number">255</span>) / <span class="hljs-number">256</span>;
+    commandBuffer.dispatch(workGroupCount, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+    commandBuffer.end();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_executing_the_compute_shader"><a class="anchor" href="#_executing_the_compute_shader"></a>Executing the Compute Shader</h3>
+<div class="paragraph">
+<p>Submit the command buffer and wait for completion:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">executeCompute</span><span class="hljs-params">()</span> </span>{
+    vk::SubmitInfo submitInfo{
+        .commandBufferCount = <span class="hljs-number">1</span>,
+        .pCommandBuffers = &amp;*commandBuffer
+    };
+
+    vk::FenceCreateInfo fenceInfo;
+    vk::<span class="hljs-function">raii::Fence <span class="hljs-title">fence</span><span class="hljs-params">(device, fenceInfo)</span></span>;
+
+    computeQueue.submit(submitInfo, *fence);
+    <span class="hljs-keyword">auto</span> result = device.waitForFences(*fence, VK_TRUE, UINT64_MAX);
+
+    <span class="hljs-comment">// Fence automatically cleaned up by RAII</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_verifying_results"><a class="anchor" href="#_verifying_results"></a>Verifying Results</h3>
+<div class="paragraph">
+<p>Finally, read back the results and verify correctness:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">verifyResults</span><span class="hljs-params">()</span> </span>{
+    vk::DeviceSize bufferSize = ELEMENT_COUNT * <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>);
+
+    <span class="hljs-comment">// Create staging buffer for readback</span>
+    vk::raii::DeviceMemory stagingMemory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::Buffer stagingBuffer = createBuffer(bufferSize,
+                                                   vk::BufferUsageFlagBits::eTransferDst,
+                                                   vk::MemoryPropertyFlagBits::eHostVisible |
+                                                   vk::MemoryPropertyFlagBits::eHostCoherent,
+                                                   stagingMemory);
+
+    <span class="hljs-comment">// Copy result from GPU to staging buffer</span>
+    copyBuffer(bufferC, stagingBuffer, bufferSize);
+
+    <span class="hljs-comment">// Map and verify</span>
+    <span class="hljs-keyword">float</span>* results = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>*&gt;(stagingMemory.mapMemory(<span class="hljs-number">0</span>, bufferSize));
+
+    <span class="hljs-keyword">bool</span> allCorrect = <span class="hljs-literal">true</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; ELEMENT_COUNT; i++) {
+        <span class="hljs-keyword">float</span> expected = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(i) + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">float</span>&gt;(i * <span class="hljs-number">2</span>);
+        <span class="hljs-keyword">float</span> actual = results[i];
+
+        <span class="hljs-keyword">if</span> (<span class="hljs-built_in">std</span>::<span class="hljs-built_in">abs</span>(expected - actual) &gt; <span class="hljs-number">0.001f</span>) {
+            <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"Mismatch at index "</span> &lt;&lt; i
+                      &lt;&lt; <span class="hljs-string">": expected "</span> &lt;&lt; expected
+                      &lt;&lt; <span class="hljs-string">", got "</span> &lt;&lt; actual &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+            allCorrect = <span class="hljs-literal">false</span>;
+            <span class="hljs-keyword">break</span>;
+        }
+    }
+
+    <span class="hljs-keyword">if</span> (allCorrect) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cout</span> &lt;&lt; <span class="hljs-string">"Success! All "</span> &lt;&lt; ELEMENT_COUNT
+                  &lt;&lt; <span class="hljs-string">" elements computed correctly."</span> &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+    }
+
+    stagingMemory.unmapMemory();
+    <span class="hljs-comment">// RAII handles cleanup automatically</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_running_the_example"><a class="anchor" href="#_running_the_example"></a>Running the Example</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The main function ties everything together:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-function"><span class="hljs-keyword">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">try</span> {
+        VectorAddition app;
+        app.initialize();
+        app.run();
+        <span class="hljs-comment">// No cleanup needed - RAII handles everything!</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+    } <span class="hljs-keyword">catch</span> (<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::exception&amp; e) {
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">cerr</span> &lt;&lt; <span class="hljs-string">"Error: "</span> &lt;&lt; e.what() &lt;&lt; <span class="hljs-built_in">std</span>::<span class="hljs-built_in">endl</span>;
+        <span class="hljs-keyword">return</span> <span class="hljs-number">1</span>;
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_understanding_the_flow"><a class="anchor" href="#_understanding_the_flow"></a>Understanding the Flow</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s trace through what happens when you run this program:</p>
+</div>
+<div class="paragraph">
+<p><strong>Initialization Phase</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Create Vulkan instance and device</p>
+</li>
+<li>
+<p>Create command pool for allocating command buffers</p>
+</li>
+<li>
+<p>Create descriptor set layout describing shader resources</p>
+</li>
+<li>
+<p>Load and compile shader, create compute pipeline</p>
+</li>
+<li>
+<p>Allocate three buffers on GPU (A, B, C)</p>
+</li>
+<li>
+<p>Create descriptor set binding buffers to shader bindings</p>
+</li>
+<li>
+<p>Record command buffer with compute dispatch</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p><strong>Execution Phase</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Upload input data (A and B) to GPU via staging buffer</p>
+</li>
+<li>
+<p>Submit command buffer to compute queue</p>
+</li>
+<li>
+<p>GPU executes shader: 4096 work groups × 256 threads = 1,048,576 threads</p>
+</li>
+<li>
+<p>Each thread computes one element: C[i] = A[i] + B[i]</p>
+</li>
+<li>
+<p>Wait for GPU to finish</p>
+</li>
+<li>
+<p>Copy results back to CPU via staging buffer</p>
+</li>
+<li>
+<p>Verify results match expected values</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p><strong>Cleanup Phase</strong>:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Destroy all Vulkan objects</p>
+</li>
+<li>
+<p>Free all memory</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_key_takeaways"><a class="anchor" href="#_key_takeaways"></a>Key Takeaways</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This example demonstrates several important patterns:</p>
+</div>
+<div class="paragraph">
+<p><strong>Staging Buffers</strong>: GPU memory (DEVICE_LOCAL) is fast but not directly accessible from CPU. We use staging buffers (HOST_VISIBLE) to transfer data between CPU and GPU.</p>
+</div>
+<div class="paragraph">
+<p><strong>Work Group Calculation</strong>: With 1M elements and 256 threads per work group, we need 4096 work groups. The formula <code>(elementCount + workGroupSize - 1) / workGroupSize</code> handles non-multiples correctly.</p>
+</div>
+<div class="paragraph">
+<p><strong>Bounds Checking</strong>: The shader checks <code>if (index &lt; elementCount)</code> to handle cases where the total thread count exceeds the element count.</p>
+</div>
+<div class="paragraph">
+<p><strong>Synchronization</strong>: We use <code>vkQueueWaitIdle()</code> for simplicity. In production, you’d use fences or semaphores for more efficient synchronization.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory Management</strong>: We allocate separate memory for each buffer. In production, you’d use a memory allocator to sub-allocate from larger blocks.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_extending_to_ml_operations"><a class="anchor" href="#_extending_to_ml_operations"></a>Extending to ML Operations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This pattern scales to any ML operation:</p>
+</div>
+<div class="paragraph">
+<p><strong>Element-wise operations</strong> (ReLU, sigmoid): Same structure, just change the shader computation.</p>
+</div>
+<div class="paragraph">
+<p><strong>Matrix operations</strong>: Add more dimensions to the dispatch (workGroupsX, workGroupsY), adjust shader to compute matrix indices.</p>
+</div>
+<div class="paragraph">
+<p><strong>Convolutions</strong>: More complex shader logic, but same overall structure—bind inputs/weights/outputs, dispatch work groups, synchronize.</p>
+</div>
+<div class="paragraph">
+<p>The fundamentals remain constant: create buffers, bind them to shaders, dispatch compute work, synchronize, read results. Everything we’ve learned in this chapter applies to implementing full neural network inference.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_common_pitfalls"><a class="anchor" href="#_common_pitfalls"></a>Common Pitfalls</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Forgetting Bounds Checking</strong>: Always check <code>if (index &lt; elementCount)</code> in shaders. Without this, threads beyond the data range write to invalid memory.</p>
+</div>
+<div class="paragraph">
+<p><strong>Incorrect Work Group Count</strong>: Using <code>elementCount / 256</code> instead of <code>(elementCount + 255) / 256</code> fails when elementCount isn’t a multiple of 256.</p>
+</div>
+<div class="paragraph">
+<p><strong>Missing Synchronization</strong>: Forgetting to wait for compute to complete before reading results leads to reading incomplete or garbage data.</p>
+</div>
+<div class="paragraph">
+<p><strong>Wrong Memory Properties</strong>: Using DEVICE_LOCAL memory for staging buffers (can’t map from CPU) or HOST_VISIBLE memory for compute buffers (slower GPU access).</p>
+</div>
+<div class="paragraph">
+<p><strong>Descriptor Set Mismatches</strong>: Binding buffers to wrong descriptor bindings causes shaders to read/write wrong data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This example prioritizes clarity over performance. For production:</p>
+</div>
+<div class="paragraph">
+<p><strong>Persistent Buffers</strong>: Reuse buffers across multiple inferences instead of allocating/deallocating each time.</p>
+</div>
+<div class="paragraph">
+<p><strong>Async Transfers</strong>: Use a separate transfer queue to overlap data uploads with compute.</p>
+</div>
+<div class="paragraph">
+<p><strong>Memory Pooling</strong>: Sub-allocate from large memory blocks instead of individual allocations per buffer.</p>
+</div>
+<div class="paragraph">
+<p><strong>Pipeline Caching</strong>: Cache compiled pipelines to disk to avoid recompilation.</p>
+</div>
+<div class="paragraph">
+<p><strong>Batch Processing</strong>: Process multiple inputs together to amortize overhead.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This vector addition example demonstrates the complete Vulkan compute pipeline for ML operations. We created buffers, loaded a shader, recorded commands, executed on GPU, and verified results. The pattern is simple but powerful—it’s the foundation for implementing any ML operation.</p>
+</div>
+<div class="paragraph">
+<p>The key insight: ML inference is just dispatching compute shaders with proper data management and synchronization. Vector addition uses this pattern. Matrix multiplication uses this pattern. Convolutions use this pattern. Full neural networks are just many of these patterns chained together.</p>
+</div>
+<div class="paragraph">
+<p>With this working example as a template, you’re ready to implement more complex ML operations. The fundamentals remain the same—only the shader logic and buffer layouts change.</p>
+</div>
+<div class="paragraph">
+<p><a href="06_synchronization.html" class="xref page">Previous: Synchronization</a> | <a href="../Building_the_Inference_Engine/05_model_formats_as_input.html" class="xref page">Next: Models and Data</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

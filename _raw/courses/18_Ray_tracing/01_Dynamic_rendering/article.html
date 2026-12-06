@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dynamic Rendering :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Dynamic Rendering</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_task_1_check_the_setup_for_dynamic_rendering">Task 1: Check the setup for dynamic rendering</a><ul><li data-level="2"><a href="#_dynamic_rendering_with_renderdoc">Dynamic rendering with RenderDoc</a></li></ul></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Objective</strong>: Ensure the base project uses <strong>dynamic rendering</strong> and understand how to verify it using RenderDoc.</p>
+</div>
+<div class="paragraph">
+<p>In dynamic rendering, we no longer create a <code>vk::raii::RenderPass</code> or <code>vk::raii::Framebuffer</code>; instead we begin rendering with <code>commandBuffer.beginRendering()</code>, specifying attachments on-the-fly. This makes our code more flexible (no need to predeclare subpasses) and is now the "modern" way to render in Vulkan.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_1_check_the_setup_for_dynamic_rendering"><a class="anchor" href="#_task_1_check_the_setup_for_dynamic_rendering"></a>Task 1: Check the setup for dynamic rendering</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In the provided code base, locate the initialization of the graphics pipeline:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">/* TASK01: Check the setup for dynamic rendering
+ *
+ * This new struct replaces what previously was the render pass in the pipeline creation.
+ * Note how this structure is now linked in .pNext below, and .renderPass is not used.
+ */</span>
+vk::PipelineRenderingCreateInfo pipelineRenderingCreateInfo{
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachmentFormats = &amp;swapChainImageFormat,
+    .depthAttachmentFormat = depthFormat
+};
+
+vk::GraphicsPipelineCreateInfo pipelineInfo{
+    .pNext = &amp;pipelineRenderingCreateInfo,
+    .stageCount = <span class="hljs-number">2</span>,
+    .pStages = shaderStages,
+    .pVertexInputState = &amp;vertexInputInfo,
+    .pInputAssemblyState = &amp;inputAssembly,
+    .pViewportState = &amp;viewportState,
+    .pRasterizationState = &amp;rasterizer,
+    .pMultisampleState = &amp;multisampling,
+    .pDepthStencilState = &amp;depthStencil,
+    .pColorBlendState = &amp;colorBlending,
+    .pDynamicState = &amp;dynamicState,
+    .layout = pipelineLayout,
+    .renderPass = <span class="hljs-literal">nullptr</span>
+};
+
+graphicsPipeline = vk::raii::Pipeline(device, <span class="hljs-literal">nullptr</span>, pipelineInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And later on, the command buffer recording where we begin rendering:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">/* TASK01: Check the setup for dynamic rendering
+ *
+ * With dynamic rendering, we specify the image view and load/store operations directly
+ * in the vk::RenderingAttachmentInfo structure.
+ * This approach eliminates the need for explicit render pass and framebuffer objects,
+ * simplifying the code and providing flexibility to change attachments at runtime.
+ */</span>
+
+vk::RenderingAttachmentInfo colorAttachmentInfo = {
+    .imageView = swapChainImageViews[imageIndex],
+    .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+    .loadOp = vk::AttachmentLoadOp::eClear,
+    .storeOp = vk::AttachmentStoreOp::eStore,
+    .clearValue = clearColor
+};
+
+vk::RenderingAttachmentInfo depthAttachmentInfo = {
+    .imageView = depthImageView,
+    .imageLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+    .loadOp = vk::AttachmentLoadOp::eClear,
+    .storeOp = vk::AttachmentStoreOp::eDontCare,
+    .clearValue = clearDepth
+};
+
+<span class="hljs-comment">// The vk::RenderingInfo structure combines these attachments with other rendering parameters.</span>
+vk::RenderingInfo renderingInfo = {
+    .renderArea = { .offset = { <span class="hljs-number">0</span>, <span class="hljs-number">0</span> }, .extent = swapChainExtent },
+    .layerCount = <span class="hljs-number">1</span>,
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    .pColorAttachments = &amp;colorAttachmentInfo,
+    .pDepthAttachment = &amp;depthAttachmentInfo
+};
+
+<span class="hljs-comment">// Note: .beginRendering replaces the previous .beginRenderPass call.</span>
+commandBuffers[frameIndex].beginRendering(renderingInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>For more context, refer to the previous tutorial <a href="../../03_Drawing_a_triangle/02_Graphics_pipeline_basics/03_Dynamic_rendering.html" class="xref page">chapter</a>.</p>
+</div>
+<div class="sect2">
+<h3 id="_dynamic_rendering_with_renderdoc"><a class="anchor" href="#_dynamic_rendering_with_renderdoc"></a>Dynamic rendering with RenderDoc</h3>
+<div class="paragraph">
+<p>Use RenderDoc to launch the application and capture a frame:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Specify executable path: <code>Vulkan-Tutorial\attachments\build\38_ray_tracing\Debug\38_ray_tracing.exe</code>.</p>
+</li>
+<li>
+<p>Specify working directory: <code>Vulkan-Tutorial\attachments\build\38_ray_tracing</code>.</p>
+</li>
+<li>
+<p>Launch the application.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK01_renderdoc_launch.png" alt="38 TASK01 renderdoc launch">
+</div>
+</div>
+<div class="paragraph">
+<p>In the Event Browser, you should see the calls that confirm that dynamic rendering is set up correctly:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><code>vkCmdBeginRenderingKHR</code> and <code>vkCmdEndRenderingKHR</code>.</p>
+</li>
+<li>
+<p><code>VkRenderingInfoKHR</code> replacing the old render pass/framebuffer concept.</p>
+</li>
+<li>
+<p>Color (and depth) attachments set via <code>VkRenderingAttachmentInfo</code>.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK01_renderdoc_events.png" alt="38 TASK01 renderdoc events">
+</div>
+</div>
+<div class="paragraph">
+<p>In RenderDoc’s Texture Viewer, you can inspect the color and depth attachments at various points:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK01_renderdoc_color.gif" alt="38 TASK01 renderdoc color">
+</div>
+</div>
+<div class="admonitionblock note">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+Dynamic rendering reduces CPU overhead and, with the <code>VK_KHR_dynamic_rendering_local_read</code> extension, lets you do subpass-style tile-local reads without full render passes. This is great for techniques like deferred shading on tilers, where reading from a previous pass’s attachment can be done on-tile without extra memory bandwidth. While we won’t implement a deferred renderer here, be aware of this benefit for mobile.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p>After this step, you should be comfortable that dynamic rendering is set up correctly. We can now move on to ray tracing features.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Previous: <a href="00_Overview.html" class="xref page">Overview</a></p>
+</li>
+<li>
+<p>Next: <a href="02_Acceleration_structures.html" class="xref page">Acceleration structures</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

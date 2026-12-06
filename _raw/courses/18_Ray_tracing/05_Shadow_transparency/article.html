@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Implementing Transparency in Shadows :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Implementing Transparency in Shadows</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_task_7_alpha_cut_transparency">Task 7: Alpha-cut transparency</a></li><li data-level="1"><a href="#_task_8_inspect_the_acceleration_structures_with_nvidia_nsight_graphics">Task 8: Inspect the acceleration structures with NVIDIA Nsight Graphics</a></li><li data-level="1"><a href="#_task_9_bindless_resources_and_instance_look_up_table">Task 9: Bindless resources and instance look-up table</a></li><li data-level="1"><a href="#_task_10_ray_query_with_alpha_test">Task 10: Ray query with alpha test</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Objective</strong>: Add support for transparent objects in the scene. We will implement a simple alpha test to discard fragments with low alpha values, and replicate this in their corresponding ray traced shadows.</p>
+</div>
+<div class="paragraph">
+<p>So far we have treated every geometry as opaque. Note however that the leaves are rendered with a texture that uses the alpha channel to define transparency, and currently that is not taken into account, so that we have some dark pixels around the edges of the leaves:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK08_alphacut_before.png" alt="38 TASK08 alphacut before">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_7_alpha_cut_transparency"><a class="anchor" href="#_task_7_alpha_cut_transparency"></a>Task 7: Alpha-cut transparency</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To implement alpha-cut transparency, we will discard fragments with low alpha values in the fragment shader. This is a common technique to handle transparent textures without needing complex blending or sorting:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)">   <span class="hljs-type">float4</span> baseColor = textures<span class="hljs-meta">[pc.materialIndex]</span>.Sample(textureSampler, vertIn.fragTexCoord);
+
+   <span class="hljs-comment">// Alpha test</span>
+   <span class="hljs-keyword">if</span> (baseColor.a &lt; <span class="hljs-number">0.5</span>) discard;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK08_alphacut_after.png" alt="38 TASK08 alphacut after">
+</div>
+</div>
+<div class="paragraph">
+<p>Note that the shadows remain unchanged for now. The first thing we need to do is to only use the <code>eOpaque</code> flag if the BLAS has no alpha transparency, in <code>createAccelerationStructures()</code>:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)">vk::AccelerationStructureGeometryKHR blasGeometry{
+    .geometryType = vk::GeometryTypeKHR::eTriangles,
+    .geometry = geometryData
+};
+
+blasGeometry.flags = (submesh.alphaCut) ? vk::GeometryFlagsKHR(<span class="hljs-number">0</span>) : vk::GeometryFlagBitsKHR::eOpaque;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Re-build and run using:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 7</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>You will see that the shadows for the leaves are now completely missing! This is because out of all the intersection candidates, only opaque geometry triangles are automatically committed. We need to implement a way to handle transparency in the ray query shadows and conditionally commit the candidate intersection.</p>
+</div>
+<div class="paragraph">
+<p>Before we do that, let’s first inspect the acceleration structures we have built so far, to understand how they are structured and what information is available for each triangle.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_8_inspect_the_acceleration_structures_with_nvidia_nsight_graphics"><a class="anchor" href="#_task_8_inspect_the_acceleration_structures_with_nvidia_nsight_graphics"></a>Task 8: Inspect the acceleration structures with NVIDIA Nsight Graphics</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>RenderDoc does not yet support inspecting Vulkan acceleration structures, but we can use <strong>Nsight Graphics</strong> to verify that our BLAS/TLAS are built correctly. This helps catch mistakes (e.g. wrong geometry counts, offsets) before we rely on them in shaders.</p>
+</div>
+<div class="paragraph">
+<p>To use Nsight:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Specify executable path: <code>C:\Users\nvidia\S2025_LABS\gensubcur_105\Vulkan-Tutorial\attachments\build\38_ray_tracing\Debug\38_ray_tracing.exe</code>.</p>
+</li>
+<li>
+<p>Specify working directory: <code>C:\Users\nvidia\S2025_LABS\gensubcur_105\Vulkan-Tutorial\attachments\build\38_ray_tracing</code>.</p>
+</li>
+<li>
+<p>Launch the application.</p>
+</li>
+</ol>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK04_nsight_launch.png" alt="38 TASK04 nsight launch">
+</div>
+</div>
+<div class="paragraph">
+<p>Then capture a frame and click on "Start Graphics Debugger":</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK04_nsight_capture.png" alt="38 TASK04 nsight capture">
+</div>
+</div>
+<div class="paragraph">
+<p>Similar to RenderDoc, you can inspect the events and find the acceleration structure build commands, which will then take us to the acceleration structure visualization tool:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Use the search function in the Event browser to filter and find the <code>draw</code> calls.</p>
+</li>
+<li>
+<p>Select any of the draw calls, which opens the API Inspector.</p>
+</li>
+<li>
+<p>Select <code>FS</code> to find the resources bound to our fragment shader.</p>
+</li>
+<li>
+<p>Click on the acceleration structure binding (this will be our TLAS), which opens the "Ray Tracing Inspector".</p>
+</li>
+</ol>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK04_nsight_main.png" alt="38 TASK04 nsight main">
+</div>
+</div>
+<div class="paragraph">
+<p>In the new window, you can see the TLAS and its instances:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>You can expand each instance to see the BLAS it references, and inspect the geometry data.</p>
+</li>
+<li>
+<p>You may find the 'Orbit Camera' more comfortable for navigating the scene.</p>
+</li>
+<li>
+<p>You may need to set the "Up Direction" to "Z Axis" to match the coordinate system used in the model.</p>
+</li>
+<li>
+<p>Use filters for 'Opaque' gemoetry (as expected, the leave models will be greyed out).</p>
+</li>
+<li>
+<p>Play with different visualization options like "Color by".</p>
+</li>
+<li>
+<p>Try "Show Mesh Wireframes" and "Show AABB Wireframes".</p>
+</li>
+</ol>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK04_nsight_inspector.png" alt="38 TASK04 nsight inspector">
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_9_bindless_resources_and_instance_look_up_table"><a class="anchor" href="#_task_9_bindless_resources_and_instance_look_up_table"></a>Task 9: Bindless resources and instance look-up table</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Until now, we did not need to know what triangle our ray intersected, we only cared about whether it hit something or not. But to implement transparency, we need to know the alpha value of the texture used to shade the point on the triangle we hit. This way we can determine if we hit a transparent pixel and we need to continue the traversal, in case we hit some other opaque triangle behind it on the way towards the light.</p>
+</div>
+<div class="paragraph">
+<p>Before introducing the ray query logic needed for this, let’s first observe how the renderer binds everything we need in the shader, and implement a simple look-up table to map acceleration structure instances to their geometry and texturing data.</p>
+</div>
+<div class="paragraph">
+<p>Note how the renderer does not bind separate material textures for each submesh. Instead, it binds a single array of textures and uses a material index to look up the texture for each submesh. We use push constants to pass the material index:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)">        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; sub : submeshes) {
+            <span class="hljs-comment">// TASK09: Bindless resources</span>
+            PushConstant pushConstant = {
+                .materialIndex = sub.materialID &lt; <span class="hljs-number">0</span> ? <span class="hljs-number">0u</span> : <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(sub.materialID),
+            };
+            commandBuffers[frameIndex].pushConstants&lt;PushConstant&gt;(pipelineLayout, vk::ShaderStageFlagBits::eFragment, <span class="hljs-number">0</span>, pushConstant);
+
+            commandBuffers[frameIndex].drawIndexed(sub.indexCount, <span class="hljs-number">1</span>, sub.indexOffset, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>);
+        }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Then, in the shader, we use the material index to sample the texture array. They all share the same sampler:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-meta">[[vk::binding(0,1)]</span>]
+<span class="hljs-type">SamplerState</span> textureSampler;
+
+<span class="hljs-meta">[[vk::binding(1,1)]</span>]
+<span class="hljs-type">Texture2D</span>&lt;<span class="hljs-type">float4</span>&gt; textures<span class="hljs-meta">[]</span>;
+
+<span class="hljs-keyword">struct</span> PushConstant {
+    <span class="hljs-type">uint</span> materialIndex;
+};
+<span class="hljs-meta">[push_constant]</span>
+PushConstant pc;
+
+<span class="hljs-meta">[shader("fragment")]</span>
+<span class="hljs-type">float4</span> fragMain(VSOutput vertIn) : <span class="hljs-built_in">SV_TARGET</span> {
+   <span class="hljs-type">float4</span> baseColor = textures<span class="hljs-meta">[pc.materialIndex]</span>.Sample(textureSampler, vertIn.fragTexCoord);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This is a common technique called "bindless resources", which allows us to reduce the number of descriptor sets and bindings needed, and makes it easier to manage materials in a scene with many objects. It requires the descriptor indexing extension, which is core to Vulkan since 1.2.</p>
+</div>
+<div class="paragraph">
+<p>We cannot use push constants in our ray traversal, because our ray may hit any geometry in the scene, not the one we are shading now. We can however tag each acceleration structure instance with a custom index, and later use this index with a look-up table (LUT) to find the geometry and texture for the hit instance.</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK09_instance_lut.png" alt="38 TASK09 instance lut">
+</div>
+</div>
+<div class="paragraph">
+<p>In <code>createAccelerationStructures()</code>, as we iterate over the model submeshes, we need to add a new field to our <code>AccelerationStructureInstanceKHR</code> struct, to hold an unique index for each submesh:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">vk::AccelerationStructureInstanceKHR instance{
+    .transform = identity,
+    .mask = <span class="hljs-number">0xFF</span>,
+    .accelerationStructureReference = blasDeviceAddr
+};
+
+instances.push_back(instance);
+
+instances[i].instanceCustomIndex = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(i);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>If you run the application now and capture it with Nsight Graphics, you will be able to color by "Instance Custom Index" to see the indices assigned to each instance, whereas before they were all the same:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK09_instance_custom_index.png" alt="38 TASK09 instance custom index">
+</div>
+</div>
+<div class="paragraph">
+<p>Then, populate a vector of LUT entries. Using the same submesh index, we need to store the material ID and the index buffer offset for each submesh:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-comment">// TASK09: store the instance look-up table entry</span>
+instanceLUTs.push_back({ <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(submesh.materialID), submesh.indexOffset });</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The rest of the code related to creating the LUT buffer can be found in <code>createDescriptorSets()</code> and <code>createInstanceLUTBuffer()</code>. Note that the corresponding binding was already defined in the shader:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang"><span class="hljs-comment">// TASK09: Instance look-up table</span>
+<span class="hljs-keyword">struct</span> InstanceLUT {
+    <span class="hljs-type">uint</span> materialID;
+    <span class="hljs-type">uint</span> indexBufferOffset;
+};
+<span class="hljs-meta">[[vk::binding(4,0)]</span>]
+<span class="hljs-type">StructuredBuffer</span>&lt;InstanceLUT&gt; instanceLUTBuffer;</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Now we will see how we can use these resources with ray query to handle transparent intersections.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_task_10_ray_query_with_alpha_test"><a class="anchor" href="#_task_10_ray_query_with_alpha_test"></a>Task 10: Ray query with alpha test</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Remember how <code>Proceed()</code> advances the state of the <code>RayQuery</code> object to the next intersection candidate along the ray? This is where we will implement our alpha test logic. We will check the alpha value of the texture used for shading the triangle we hit, and if it is below a certain threshold, we will continue the traversal to find the next opaque triangle. Once we find it, we 'commit' it, and the traversal will end.</p>
+</div>
+<div class="paragraph">
+<p>First, replace the call with a loop, and retrieve the necessary attributes from the candidate hit. We will then pass these over to a helper function, <code>intersection_uv</code>, which will retrieve the texture coordinates for the point we hit within the triangle:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)">    <span class="hljs-keyword">while</span> (sq.Proceed())
+    {
+        <span class="hljs-type">uint</span> instanceID = sq.CandidateRayInstanceCustomIndex();
+        <span class="hljs-type">uint</span> primIndex = sq.CandidatePrimitiveIndex();
+
+        <span class="hljs-type">float2</span> uv = intersection_uv(instanceID, primIndex, sq.CandidateTriangleBarycentrics());
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Here is the definition of this helper function:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-type">float2</span> intersection_uv(<span class="hljs-type">uint</span> instanceID, <span class="hljs-type">uint</span> primIndex, <span class="hljs-type">float2</span> barycentrics) {
+    <span class="hljs-type">uint</span> indexOffset = instanceLUTBuffer<span class="hljs-meta">[NonUniformResourceIndex(instanceID)]</span>.indexBufferOffset;
+
+    <span class="hljs-type">uint</span> i0 = indexBuffer<span class="hljs-meta">[indexOffset + (primIndex * 3 + 0)]</span>;
+    <span class="hljs-type">uint</span> i1 = indexBuffer<span class="hljs-meta">[indexOffset + (primIndex * 3 + 1)]</span>;
+    <span class="hljs-type">uint</span> i2 = indexBuffer<span class="hljs-meta">[indexOffset + (primIndex * 3 + 2)]</span>;
+
+    <span class="hljs-type">float2</span> uv0 = uvBuffer<span class="hljs-meta">[i0]</span>;
+    <span class="hljs-type">float2</span> uv1 = uvBuffer<span class="hljs-meta">[i1]</span>;
+    <span class="hljs-type">float2</span> uv2 = uvBuffer<span class="hljs-meta">[i2]</span>;
+
+    <span class="hljs-type">float</span> w0 = <span class="hljs-number">1.0</span> - barycentrics.x - barycentrics.y;
+    <span class="hljs-type">float</span> w1 = barycentrics.x;
+    <span class="hljs-type">float</span> w2 = barycentrics.y;
+
+    <span class="hljs-keyword">return</span> w0 * uv0 + w1 * uv1 + w2 * uv2;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><code>instanceID</code> allows us to retrieve <code>indexBufferOffset</code> and <code>materialID</code> from the instance LUT.</p>
+</li>
+<li>
+<p><code>indexBufferOffset</code> is used to find the index buffer for the instance. Note that the index buffer contains the indices for all the models in the scene, so we need to narrow it down to the hit model (e.g. leaves).</p>
+</li>
+<li>
+<p><code>primIndex</code> is the index of the triangle within the instance’s portion of the index buffer.</p>
+</li>
+<li>
+<p><code>NonUniformResourceIndex()</code> indicates that a resource index may vary across different shader invocations within a single draw or dispatch call, preventing unwanted compiler optimizations.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Once we have narrowed the hit down to a specific triangle within the model, we can retrieve the texture coordinates for it in the <code>uvBuffer</code>, which contains the UV coordinates for all vertices in the scene.</p>
+</div>
+<div class="paragraph">
+<p>Finally, it interpolates the texture coordinates for the hit triangle based on the barycentric coordinates of the intersection.</p>
+</div>
+<div class="paragraph">
+<p>We can then use these UV coordinates to sample the texture and retrieve the alpha value:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 11 (scrollable)">        <span class="hljs-type">uint</span> materialID = instanceLUTBuffer<span class="hljs-meta">[NonUniformResourceIndex(instanceID)]</span>.materialID;
+        <span class="hljs-type">float4</span> intersection_color = textures<span class="hljs-meta">[NonUniformResourceIndex(materialID)]</span>.SampleLevel(textureSampler, uv, <span class="hljs-number">0</span>);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And based on the alpha value, we can decide whether to continue tracing or commit the hit:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 12 (scrollable)">        <span class="hljs-keyword">if</span> (intersection_color.a &lt; <span class="hljs-number">0.5</span>) {
+            <span class="hljs-comment">// If the triangle is transparent, we continue to trace</span>
+            <span class="hljs-comment">// to find the next opaque triangle.</span>
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// If we hit an opaque triangle, we stop tracing.</span>
+            sq.CommitNonOpaqueTriangleHit();
+        }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>The full <code>Proceed()</code> loop should look like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-slang hljs" data-lang="slang" tabindex="0" role="region" aria-label="Code sample 13 (scrollable)">    <span class="hljs-keyword">while</span> (sq.Proceed())
+    {
+        <span class="hljs-type">uint</span> instanceID = sq.CandidateRayInstanceCustomIndex();
+        <span class="hljs-type">uint</span> primIndex = sq.CandidatePrimitiveIndex();
+
+        <span class="hljs-type">float2</span> uv = intersection_uv(instanceID, primIndex, sq.CandidateTriangleBarycentrics());
+
+        <span class="hljs-type">uint</span> materialID = instanceLUTBuffer<span class="hljs-meta">[NonUniformResourceIndex(instanceID)]</span>.materialID;
+        <span class="hljs-type">float4</span> intersection_color = textures<span class="hljs-meta">[NonUniformResourceIndex(materialID)]</span>.SampleLevel(textureSampler, uv, <span class="hljs-number">0</span>);
+
+        <span class="hljs-keyword">if</span> (intersection_color.a &lt; <span class="hljs-number">0.5</span>) {
+            <span class="hljs-comment">// If the triangle is transparent, we continue to trace</span>
+            <span class="hljs-comment">// to find the next opaque triangle.</span>
+        } <span class="hljs-keyword">else</span> {
+            <span class="hljs-comment">// If we hit an opaque triangle, we stop tracing.</span>
+            sq.CommitNonOpaqueTriangleHit();
+        }
+    }</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">slang</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy SLANG code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Note that opaque hits are committed automatically, and never enter the loop.</p>
+</div>
+<div class="paragraph">
+<p>Re-build and run using:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++"><span class="hljs-meta">#<span class="hljs-meta-keyword">define</span> LAB_TASK_LEVEL 10</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>At this point, you have robust shadows with transparency via ray queries! This is a significant feature, something that would be difficult with traditional shadow mapping for fine alpha details:</p>
+</div>
+<div class="imageblock">
+<div class="content">
+<img src="../../_images/images/38_TASK10_alphacut_shadows.png" alt="38 TASK10 alphacut shadows">
+</div>
+</div>
+<div class="paragraph">
+<p>With everything set in place to support transparency in shadows, implementing other effects like reflections is very straightforward!</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Previous: <a href="04_TLAS_animation.html" class="xref page">TLAS animation</a></p>
+</li>
+<li>
+<p>Next: <a href="06_Reflections.html" class="xref page">Reflections</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

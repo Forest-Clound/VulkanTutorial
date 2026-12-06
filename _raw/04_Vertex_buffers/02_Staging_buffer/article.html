@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Staging buffer :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Staging buffer</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_transfer_queue">Transfer queue</a></li><li data-level="1"><a href="#_abstracting_buffer_creation">Abstracting buffer creation</a></li><li data-level="1"><a href="#_using_a_staging_buffer">Using a staging buffer</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The vertex buffer we have right now works correctly, but the memory type that allows us to access it from the CPU may not be the most optimal memory type for the graphics card itself to read from.
+The most optimal memory has the <code>vk::MemoryPropertyFlagBits::eDeviceLocal</code> flag and is usually not accessible by the CPU on dedicated graphics cards.
+In this chapter, we’re going to create two vertex buffers.
+One <em>staging buffer</em> in CPU accessible memory to upload the data from the vertex array to, and the final vertex buffer in device local memory.
+We’ll then use a buffer copy command to move the data from the staging buffer to the actual vertex buffer.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_transfer_queue"><a class="anchor" href="#_transfer_queue"></a>Transfer queue</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The buffer copy command requires a queue family that supports transfer operations, which is indicated using <code>vk::QueueFlagBits::eTransfer</code>.
+The good news is that any queue family with <code>vk::QueueFlagBits::eGraphics</code> or <code>vk::QueueFlagBits::eCompute</code> capabilities already implicitly support <code>vk::QueueFlagBits::eTransfer</code> operations.
+The implementation is not required to explicitly list it in <code>queueFlags</code> in those cases.</p>
+</div>
+<div class="paragraph">
+<p>If you like a challenge, then you can still try to use a different queue family specifically for transfer operations.
+It will require you to make the following modifications to your program:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Introduce an <code>uint32_t transferQueueIndex</code> in addition to the <code>uint32_t queueIndex</code> (which maybe should be renamed to <code>graphicsQueueIndex</code> now), and explicitly look for a queue family with the <code>vk::QueueFlagBits::eTransfer</code> bit, but not the <code>vk::QueueFlagBits::eGraphics</code>.</p>
+</li>
+<li>
+<p>Modify <code>createLogicalDevice</code> to request a handle to a <code>vk::raii::Queue transferQueue</code> (and maybe rename the <code>queue</code> to <code>graphicsQueue</code>)</p>
+</li>
+<li>
+<p>Create a second command pool for command buffers that are submitted on the transfer queue family</p>
+</li>
+<li>
+<p>Change the <code>sharingMode</code> of resources to be <code>vk::SharingMode::eConcurrent</code> and specify both the graphics and transfer queue families</p>
+</li>
+<li>
+<p>Submit any transfer commands like <code>vk::raii::CommandBuffer::copyBuffer</code> (which we’ll be using in this chapter) to the transfer queue instead of the graphics queue</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>It’s a bit of work, but it’ll teach you a lot about how resources are shared between queue families.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_abstracting_buffer_creation"><a class="anchor" href="#_abstracting_buffer_creation"></a>Abstracting buffer creation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Because we’re going to create multiple buffers in this chapter, it’s a good idea to move buffer creation to a helper function.
+Create a new function <code>createBuffer</code> and move the code in <code>createVertexBuffer</code> (except mapping) to it.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::pair&lt;vk::raii::Buffer, vk::raii::DeviceMemory&gt; <span class="hljs-title">createBuffer</span><span class="hljs-params">(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags properties)</span>
+</span>{
+  vk::BufferCreateInfo   bufferInfo{.size = size, .usage = usage, .sharingMode = vk::SharingMode::eExclusive};
+  vk::raii::Buffer       buffer          = vk::raii::Buffer(device, bufferInfo);
+  vk::MemoryRequirements memRequirements = buffer.getMemoryRequirements();
+  vk::MemoryAllocateInfo allocInfo{.allocationSize = memRequirements.size, .memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, properties)};
+  vk::raii::DeviceMemory bufferMemory = vk::raii::DeviceMemory(device, allocInfo);
+  buffer.bindMemory(*bufferMemory, <span class="hljs-number">0</span>);
+  <span class="hljs-keyword">return</span> {<span class="hljs-built_in">std</span>::move(buffer), <span class="hljs-built_in">std</span>::move(bufferMemory)};
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Make sure to add parameters for the buffer size, memory properties and usage so that we can use this function to create many different types of buffers.
+This function returns both, the generated buffer and the device memory bound to it as a <code>std::pair</code>. As <code>vk::raii</code>-handles can’t be copied, you have to move them out of this function.</p>
+</div>
+<div class="paragraph">
+<p>You can now remove the buffer creation and memory allocation code from <code>createVertexBuffer</code> and just call <code>createBuffer</code> instead:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createVertexBuffer</span><span class="hljs-params">()</span>
+</span>{
+  vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(vertices[<span class="hljs-number">0</span>]) * vertices.size();
+
+  <span class="hljs-keyword">auto</span> [stagingBuffer, stagingBufferMemory] =
+      createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+
+  <span class="hljs-keyword">void</span> *dataStaging = stagingBufferMemory.mapMemory(<span class="hljs-number">0</span>, bufferSize);
+  <span class="hljs-built_in">memcpy</span>(dataStaging, vertices.data(), bufferSize);
+  stagingBufferMemory.unmapMemory();
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_using_a_staging_buffer"><a class="anchor" href="#_using_a_staging_buffer"></a>Using a staging buffer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>We’re now going to change <code>createVertexBuffer</code> to only use a host visible buffer as temporary buffer and use a device local one as actual vertex buffer.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createVertexBuffer</span><span class="hljs-params">()</span>
+</span>{
+  vk::DeviceSize bufferSize = <span class="hljs-keyword">sizeof</span>(vertices[<span class="hljs-number">0</span>]) * vertices.size();
+
+  <span class="hljs-keyword">auto</span> [stagingBuffer, stagingBufferMemory] =
+      createBuffer(bufferSize, vk::BufferUsageFlagBits::eTransferSrc, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+
+  <span class="hljs-keyword">void</span> *dataStaging = stagingBufferMemory.mapMemory(<span class="hljs-number">0</span>, bufferSize);
+  <span class="hljs-built_in">memcpy</span>(dataStaging, vertices.data(), bufferSize);
+  stagingBufferMemory.unmapMemory();
+
+  <span class="hljs-built_in">std</span>::tie(vertexBuffer, vertexBufferMemory) =
+      createBuffer(bufferSize, vk::BufferUsageFlagBits::eVertexBuffer | vk::BufferUsageFlagBits::eTransferDst, vk::MemoryPropertyFlagBits::eDeviceLocal);
+
+  copyBuffer(stagingBuffer, vertexBuffer, bufferSize);
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’re now using a new <code>stagingBuffer</code> with <code>stagingBufferMemory</code> for mapping and copying the vertex data.
+In this chapter, we’re going to use two new buffer usage flags:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vk::BufferUsageFlagBits::eTransferSrc</code>: Buffer can be used as source in a memory transfer operation.</p>
+</li>
+<li>
+<p><code>vk::BufferUsageFlagBits::eTransferDst</code>: Buffer can be used as destination in a memory transfer operation.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The <code>vertexBuffer</code> is now allocated from a memory type that is device local, which generally means that we’re not able to use <code>vk::raii::DeviceMemory::mapMemory</code>.
+However, we can copy data from the <code>stagingBuffer</code> to the <code>vertexBuffer</code>.
+We have to indicate that we intend to do that by specifying the transfer source flag for the <code>stagingBuffer</code> and the transfer destination flag for the <code>vertexBuffer</code>, along with the vertex buffer usage flag.</p>
+</div>
+<div class="paragraph">
+<p>We’re now going to write a function to copy the contents from one buffer to another, called <code>copyBuffer</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">copyBuffer</span><span class="hljs-params">(vk::raii::Buffer &amp; srcBuffer, vk::raii::Buffer &amp; dstBuffer, vk::DeviceSize size)</span>
+</span>{
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Memory transfer operations are executed using command buffers, just like drawing commands.
+Therefore we must first allocate a temporary command buffer.
+You may wish to create a separate command pool for these kinds of short-lived buffers, because the implementation may be able to apply memory allocation optimizations.
+You should use the <code>vk::CommandPoolCreateFlagBits::eTransient</code> flag during command pool generation in that case.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">copyBuffer</span><span class="hljs-params">(vk::raii::Buffer &amp; srcBuffer, vk::raii::Buffer &amp; dstBuffer, vk::DeviceSize size)</span>
+</span>{
+  vk::CommandBufferAllocateInfo allocInfo{ .commandPool = commandPool, .level = vk::CommandBufferLevel::ePrimary, .commandBufferCount = <span class="hljs-number">1</span> };
+  vk::raii::CommandBuffer commandCopyBuffer = <span class="hljs-built_in">std</span>::move(device.allocateCommandBuffers(allocInfo).front());
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>And immediately start recording the command buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)">commandCopyBuffer.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit});</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>We’re only going to use the command buffer once and wait with returning from the function until the copy operation has finished executing.
+It’s good practice to tell the driver about our intent using <code>vk::CommandBufferUsageFlagBits::eOneTimeSubmit</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)">commandCopyBuffer.copyBuffer(*srcBuffer, *dstBuffer, vk::BufferCopy(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, size));</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Contents of buffers are transferred using the <code>vk::raii::CommandBuffer::copyBuffer</code> command.
+It takes the source and destination buffers as arguments, and an array of regions to copy.
+The regions are defined in <code>vk::BufferCopy</code> structs and consist of a source buffer offset, destination buffer offset and size.
+It is not possible to specify <code>vk::WholeSize</code> here, unlike the <code>vk::raii::DeviceMemory::mapMemory</code> command.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">commandCopyBuffer.end();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>This command buffer only contains the copy command, so we can stop recording right after that.
+Now execute the command buffer to complete the transfer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 9 (scrollable)"><span class="hljs-built_in">queue</span>.submit(vk::SubmitInfo{.commandBufferCount = <span class="hljs-number">1</span>, .pCommandBuffers = &amp;*commandCopyBuffer}, <span class="hljs-literal">nullptr</span>);
+<span class="hljs-built_in">queue</span>.waitIdle();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Unlike the draw commands, there are no events we need to wait on this time.
+We just want to execute the transfer on the buffers immediately.
+There are again two possible ways to wait on this transfer to complete.
+We could use a fence and wait with <code>vk::raii::Device::waitForFences</code>, or simply wait for the transfer queue to become idle with <code>vk::raii::Queue::waitIdle</code>.
+A fence would allow you to schedule multiple transfers simultaneously and wait for all of them complete, instead of executing one at a time.
+That may give the driver more opportunities to optimize.</p>
+</div>
+<div class="paragraph">
+<p>We can now call <code>copyBuffer</code> from the <code>createVertexBuffer</code> function to move the vertex data to the device local buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++">copyBuffer(stagingBuffer, vertexBuffer, bufferSize);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>After copying the data from the staging buffer to the device buffer, the RAII buffer object will clean itself up and free the memory.</p>
+</div>
+<div class="paragraph">
+<p>Run your program to verify that you’re seeing the familiar triangle again.
+The improvement may not be visible right now, but its vertex data is now being loaded from high performance memory.
+This will matter when we’re going to start rendering more complex geometry.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>It should be noted that in a real world application, you’re not supposed to actually call <code>vk::raii::Device::allocateMemory</code> for every individual buffer.
+The maximum number of simultaneous memory allocations is limited by the <code>maxMemoryAllocationCount</code> physical device limit, which may be as low as <code>4096</code> even on high end hardware like an NVIDIA GTX 1080.
+The right way to allocate memory for a large number of objects at the same time is to create a custom allocator that splits up a single allocation among many different objects by using the <code>offset</code> parameters that we’ve seen in many functions.</p>
+</div>
+<div class="paragraph">
+<p>You can either implement such an allocator yourself, or use the <a href="https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator">VulkanMemoryAllocator</a> library provided by the GPUOpen initiative.
+However, for this tutorial, it’s okay to use a separate allocation for every resource, because we won’t come close to hitting any of these limits for now.</p>
+</div>
+<div class="paragraph">
+<p>In the <a href="03_Index_buffer.html" class="xref page">next chapter,</a> we’ll learn about index buffers for vertex reuse.</p>
+</div>
+<div class="paragraph">
+<p><a href="../_attachments/20_staging_buffer.cpp">C++ code</a> /
+<a href="../_attachments/glfw_guard.h">glfw_guard.h</a> /
+<a href="../_attachments/19_shader_vertexbuffer.slang">slang shader</a> /
+<a href="../_attachments/19_shader_vertexbuffer.vert">GLSL Vertex shader</a> /
+<a href="../_attachments/19_shader_vertexbuffer.frag">GLSL Fragment shader</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

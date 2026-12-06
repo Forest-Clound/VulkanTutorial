@@ -1,0 +1,43 @@
+b001 h1       L10    | Skin Once, Use Everywhere
+b002 h2       L12    | The Payoff
+b003 p        L14    | In the previous two sections, we built a compute skinning pipeline that transforms a rest-pose vertex buffer into an animated vertex buffer, and deposits the results into a dedicated output SSBO. Now we collect the payoff from that investment.
+b004 p        L16    | The premise of "Skin Once, Use Everywhere" is that every system that needs animated vertex data should read from the same output buffer. We do not run separate skinning passes for the rasterizer and the ray tracer. We do not approximate the physics collision by using T-pose geometry. We skin once, and everyone gets the same, correct, animated mesh. This section explains how to wire up each of those consumers.
+b005 h2       L18    | Consumer 1: The Rasterizer
+b006 p        L20    | This is the simplest consumer to wire up because the output vertex buffer was already created with the `VK_BUFFER_USAGE_VERTEX_BUFFER_BIT` flag. From Vulkan’s perspective, it is just a vertex buffer. The rasterizer does not know or care that it was written by a compute shader.
+b007 p        L22    | The change is minimal. Instead of binding your rest-pose vertex buffer when issuing a draw call for a skinned mesh, you bind the output vertex buffer:
+b008 code cpp      L25    (15 lines, kept as is)
+b009 p        L42    | One important note: the **index buffer** is unchanged. The topology of the mesh—which vertices form which triangles—doesn’t change when a character animates. Only the vertex positions, normals, and tangents change. The index buffer always references the rest-pose vertex layout, which now maps directly onto our output buffer’s structure since we kept the vertex order identical.
+b010 p        L44    | Your vertex shader for skinned meshes also becomes simpler. It no longer needs to perform any skinning math. It simply reads the already-animated position and normal from the buffer and proceeds to clip-space transformation:
+b011 code slang    L47    (35 lines, kept as is)
+b012 h2       L84    | Consumer 2: The Ray Tracing Acceleration Structure
+b013 p        L86    | Ray tracing in Vulkan requires a two-level hierarchy of acceleration structures. The **Bottom-Level Acceleration Structure (BLAS)** stores the actual geometry—the triangles of a specific mesh. The **Top-Level Acceleration Structure (TLAS)** stores instances of BLASes, each with a transform matrix, and is what the ray tracing shaders actually traverse.
+b014 p        L88    | For static geometry, you build the BLAS once and never touch it again. For animated, skinned geometry, the vertex positions change every frame, which means the BLAS must also be updated every frame.
+b015 p        L90    | Vulkan supports this through **BLAS updates**, also called **BLAS refits**. A refit operation is a fast, in-place update of the acceleration structure that re-triangulates the BVH (Bounding Volume Hierarchy) tree without reconstructing it from scratch. Refits are significantly faster than full rebuilds (typically 5-10x faster), making them suitable for per-frame updates on skinned geometry.
+b016 p        L92    | The key to making this work with our shared buffer is simple: when we specify the geometry for the BLAS, we point it at our compute shader’s output buffer, not the rest-pose buffer.
+b017 code cpp      L95    (16 lines, kept as is)
+b018 p        L113   | Then, every frame—after the compute skinning dispatch and its pipeline barrier—we issue a BLAS refit:
+b019 code cpp      L116   (20 lines, kept as is)
+b020 p        L138   | After the refit completes, the BLAS contains the updated geometry, and any ray tracing queries during this frame will intersect the animated mesh correctly. The character’s shadows, reflections, and ambient occlusion will all respond to their animated pose, not their T-pose.
+b021 p        L140   | One important caveat: BLAS refits work best when the topology doesn’t change and the vertex positions don’t move dramatically between frames. They are optimal for smooth skeletal animation. If your animation involves vertices moving large distances (such as cloth simulation or a very fast action), a full BLAS rebuild may produce better ray traversal performance, at the cost of the additional rebuild time.
+b022 h2       L142   | Consumer 3: Physics System Integration
+b023 p        L144   | The physics system is perhaps the most nuanced consumer of the skinned vertex buffer. Unlike the rasterizer and ray tracer—which can directly address GPU buffers—most physics engines (Bullet, Jolt, PhysX) are CPU-side libraries. They calculate collisions and forces entirely on the CPU and have no direct access to GPU memory.
+b024 p        L146   | This creates a tension: our animated vertex data is on the GPU, but the physics engine needs it on the CPU.
+b025 p        L148   | There are two approaches to resolving this, and the right choice depends on your use case.
+b026 h3       L150   | Approach 1: Bone-Proxy Colliders (Recommended)
+b027 p        L152   | For character ragdolls and most gameplay physics, reading back the full mesh vertex buffer is unnecessary and expensive. Instead, we attach simplified **collision shapes**—capsules, boxes, or spheres—to specific bones in the skeleton. We already established this pattern in the "Physics Syncing" section of the previous chapter.
+b028 p        L154   | In this approach, we never need to read the actual mesh vertices from the GPU. The physics system operates on the bone proxies, which are driven by the skeleton’s joint transforms. Those transforms are already on the CPU (we computed them in the joint matrix calculation step). The mesh skinning on the GPU is purely visual—it makes the character **look** correct.
+b029 p        L156   | This is the right approach for 95% of character physics use cases. It is cheap, robust, and gives artists direct control over the collision geometry.
+b030 h3       L158   | Approach 2: Mesh-Accurate Physics Queries (Advanced)
+b031 p        L160   | Occasionally, you need physics accuracy that bone proxies cannot provide. Examples include:
+b032 li       L162   | **Cloth and soft-body simulation** where the physics engine must know every vertex’s position
+b033 li       L163   | **Mesh-accurate collision** for very detailed objects like a character’s cape interacting with geometry
+b034 li       L164   | **Physics-based sound triggers** that fire when specific mesh regions collide
+b035 p        L166   | In these cases, you need to read back some or all of the output vertex buffer from the GPU to the CPU. This is done using a **staging buffer** and a GPU-to-CPU memory transfer.
+b036 code cpp      L169   (21 lines, kept as is)
+b037 p        L192   | This approach adds latency: you are reading data that was computed **this frame** into physics that will affect **next frame’s** simulation. For most games, this one-frame lag is acceptable and invisible. For very fast gameplay requiring tight timing, you may need to architect around this latency.
+b038 h2       L194   | Putting It Together: The Data Flow
+b039 p        L196   | It is worth pausing to appreciate the data flow we have built:
+b040 code          L199   (20 lines, kept as is)
+b041 p        L221   | Every part of the rendering and simulation stack reads from a single, authoritative source of animated vertex data. If the character’s arm is raised, the shadow, the reflection, the collision, and the rasterized image all show the arm raised. There is no inconsistency, no double-computation, and no T-pose artifacts.
+b042 p        L223   | In the next section, we turn our attention to the quality of the animation itself. We have been assuming linear keyframe interpolation, which is simple but produces robotic, mechanical movement. We will implement cubic spline interpolation for smooth, natural curves, and add the ability to blend between multiple animation clips—including the critical transition from animation to physics-driven ragdoll.
+b043 p        L225   | [Previous: The Compute Skinning Pipeline](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/03_compute_skinning.html) \| [Next: Interpolation & Blending](https://docs.vulkan.org/tutorial/latest/Advanced_glTF/Skeletal_Compute_Skinning/05_interpolation_blending.html)

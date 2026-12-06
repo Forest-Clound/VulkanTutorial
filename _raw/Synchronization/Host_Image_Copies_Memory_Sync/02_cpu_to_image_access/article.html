@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Direct CPU-to-Image Access: Utilizing Host Image Copies :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Direct CPU-to-Image Access: Utilizing Host Image Copies</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_moving_data_directly_on_the_host">Moving Data Directly on the Host</a></li><li data-level="1"><a href="#_implementing_the_host_copy">Implementing the Host Copy</a></li><li data-level="1"><a href="#_use_cases_and_advantages">Use Cases and Advantages</a></li><li data-level="1"><a href="#_potential_in_simple_engine">Potential in Simple Engine</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_moving_data_directly_on_the_host"><a class="anchor" href="#_moving_data_directly_on_the_host"></a>Moving Data Directly on the Host</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>One of the most powerful features in <strong>Vulkan 1.4</strong> is the ability to move data directly on the host (CPU). This is handled by the <code>vk::Device::copyMemoryToImageEXT</code> function (or its equivalent in your RAII wrapper). This function takes raw CPU memory and copies it directly into a GPU-optimal image.</p>
+</div>
+<div class="paragraph">
+<p>This is a major productivity boost. You no longer have to manage staging buffers, command pools, or submission queues for simple, direct image updates. It’s the most direct way to move data from a CPU-side resource, like a dynamic texture or a screenshot buffer, into a GPU-side image.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_host_copy"><a class="anchor" href="#_implementing_the_host_copy"></a>Implementing the Host Copy</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To use this feature, you first need to check for support for the <code>VK_EXT_host_image_copy</code> extension (now part of Vulkan 1.4). Once confirmed, you can perform a copy like this:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// 1. Prepare the copy info</span>
+<span class="hljs-keyword">auto</span> copyInfo = vk::MemoryToImageCopyEXT{
+    .pHostPointer = cpuData,
+    .memoryRowLength = width,
+    .memoryImageHeight = height,
+    .imageSubresource = { .aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = <span class="hljs-number">0</span>, .baseArrayLayer = <span class="hljs-number">0</span>, .layerCount = <span class="hljs-number">1</span> },
+    .imageExtent = { .width = width, .height = height, .depth = <span class="hljs-number">1</span> }
+};
+
+<span class="hljs-keyword">auto</span> hostCopyInfo = vk::CopyMemoryToImageInfoEXT{
+    .dstImage = *gpuImage,
+    .dstImageLayout = vk::ImageLayout::eGeneral,
+    .regionCount = <span class="hljs-number">1</span>,
+    .pRegions = &amp;copyInfo
+};
+
+<span class="hljs-comment">// 2. Perform the copy directly on the CPU</span>
+device.copyMemoryToImageEXT(hostCopyInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_use_cases_and_advantages"><a class="anchor" href="#_use_cases_and_advantages"></a>Use Cases and Advantages</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Host Image Copies are ideal for scenarios where you need to update a small amount of data quickly and don’t want to wait for the GPU’s command processor.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Dynamic Textures</strong>: Updating UI elements, font atlases, or small dynamic textures.</p>
+</li>
+<li>
+<p><strong>Screenshots</strong>: Copying a GPU-optimal image back to the CPU for saving to disk (using the inverse <code>copyImageToMemoryEXT</code>).</p>
+</li>
+<li>
+<p><strong>Debugging</strong>: Quickly inspecting the contents of a GPU-side resource from your CPU code.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The primary advantage is <strong>lower latency</strong>. Because you aren’t recording and submitting a command buffer, you eliminate all the driver and hardware overhead associated with submission. The CPU simply moves the bytes, and they are available on the GPU immediately.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_potential_in_simple_engine"><a class="anchor" href="#_potential_in_simple_engine"></a>Potential in Simple Engine</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we can use Host Image Copies to optimize our <strong>Screenshot</strong> system. Currently, taking a screenshot involves a multi-step process of recording a command buffer to copy the swapchain image to a staging buffer, submitting that command buffer, and then waiting for a fence on the CPU. This is slow and can cause a noticeable hitch in the frame rate.</p>
+</div>
+<div class="paragraph">
+<p>By moving to <code>copyImageToMemoryEXT</code> (available in Vulkan 1.4), we can perform the screenshot copy directly on the CPU. Once the frame is finished and the swapchain image is in the <code>ePresentSrcKHR</code> layout, we can call <code>copyImageToMemoryEXT</code> from our main thread. This moves the pixels directly from the GPU’s memory into our CPU-side screenshot buffer, completely bypassing the command submission and fence-wait cycle. This results in a much smoother user experience and a cleaner, more direct implementation of the screenshot feature in our engine.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll see how to handle the synchronization required to ensure that these bytes are visible to the GPU and that we don’t create any host-device hazards.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_visibility_flushes.html" class="xref page">Visibility &amp; Flushes</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

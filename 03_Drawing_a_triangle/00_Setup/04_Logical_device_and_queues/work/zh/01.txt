@@ -1,0 +1,136 @@
+# Logical device and queues — 逻辑设备与队列（b001–b055）
+
+@@ b001
+逻辑设备与队列
+
+@@ b002
+简介
+
+@@ b003
+选好要使用的物理设备之后，我们需要设置一个**逻辑设备（logical device）**来与它交互。逻辑设备的创建过程与实例的创建过程类似，同样要描述我们想使用的特性。既然已经查询过有哪些可用的队列族（queue family），现在还需要指定要创建哪些队列。如果有不同的需求，你甚至可以从同一个物理设备创建多个逻辑设备。
+
+@@ b004
+首先，添加一个新的类成员，用来存放逻辑设备的句柄（handle）。
+
+@@ b006
+接下来，添加一个 `createLogicalDevice` 函数，由 `initVulkan` 调用它。
+
+@@ b008
+指定要创建的队列
+
+@@ b009
+创建逻辑设备又需要在结构体里指定一堆细节，其中第一个是 `vk::DeviceQueueCreateInfo`。这个结构体描述了我们想为单个队列族创建的队列数量。眼下我们只关心具备图形能力的队列。
+
+@@ b011
+目前可用的驱动程序只会允许你为每个队列族创建少量的队列，而且你实际需要的也不会超过一个。这是因为你可以在多个线程上创建所有命令缓冲区，然后在主线程上用一次开销很低的调用把它们一次性全部提交。
+
+@@ b012
+Vulkan 允许你用 `0.0` 到 `1.0` 之间的浮点数为队列指定优先级，以影响命令缓冲区执行的调度。即使只有一个队列，也必须这样做：
+
+@@ b014
+启用额外的设备特性
+
+@@ b015
+Vulkan 的设计是向后兼容的，这意味着默认情况下，你只能使用 Vulkan 1.0 就已有的那些基本特性。要使用更新的特性，你需要在创建设备时显式地请求它们。
+
+@@ b016
+在 Vulkan 中，特性按照引入的时间或所涉及的功能被组织到不同的结构体里。例如：- 基本特性在 `vk::PhysicalDeviceFeatures` 里 - Vulkan 1.3 的特性在 `vk::PhysicalDeviceVulkan13Features` 里 - 特定于扩展的特性在它们各自的结构体里（比如 `vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT`）
+
+@@ b017
+为了启用多组特性，Vulkan 使用了一个叫“结构体链”（structure chaining）的概念。每个特性结构体都有一个 `pNext` 字段，可以指向另一个结构体，从而形成一条特性请求链。
+
+@@ b018
+C++ 的 Vulkan API 提供了一个名为 `vk::StructureChain` 的辅助模板，让这个过程变得更简单。我们来看看怎么使用它：
+
+@@ b020
+这段代码里发生的事情如下：
+
+@@ b021
+我们创建了一个包含四个不同特性结构体的 `vk::StructureChain`。
+
+@@ b022
+对于链中的每个结构体，我们都提供了一个初始化器：
+
+@@ b023
+第一个结构体（`vk::PhysicalDeviceFeatures2`）用 `{}` 留空
+
+@@ b024
+在第二个结构体里，我们启用来自 Vulkan 1.1 的 `shaderDrawParameters` 特性
+
+@@ b025
+在第三个结构体里，我们启用来自 Vulkan 1.3 的 `dynamicRendering` 特性
+
+@@ b026
+在第四个结构体里，我们启用来自某个扩展的 `extendedDynamicState` 特性
+
+@@ b027
+`vk::StructureChain` 模板会在这些结构体之间设置好 `pNext` 指针，自动把它们连接在一起。这样我们就不必手动把每个结构体链接到下一个了。
+
+@@ b028
+稍后创建逻辑设备时，我们会传入一个指向这条链中第一个结构体的指针，这样 Vulkan 就能看到我们想启用的所有特性。
+
+@@ b029
+指定设备扩展
+
+@@ b030
+为了让应用程序正常工作，我们需要启用一些特定的设备扩展。这些扩展提供了我们在本教程后面会需要的额外功能。
+
+@@ b032
+要把渲染好的图像呈现到窗口，就必须有 `VK_KHR_swapchain` 扩展。其他扩展提供了一些我们会在教程后面的部分用到的额外功能。
+
+@@ b033
+创建逻辑设备
+
+@@ b034
+把所有必要的信息都准备好之后，我们现在就可以创建逻辑设备了。我们需要填写 `vk::DeviceCreateInfo` 结构体，并把特性链连接到它上面：
+
+@@ b036
+回顾一下我们是如何把特性链连接到设备创建过程的：
+
+@@ b037
+`featureChain.get<vk::PhysicalDeviceFeatures2>()` 方法获取对我们链中第一个结构体（即 `vk::PhysicalDeviceFeatures2` 结构体）的引用。
+
+@@ b038
+我们把这个引用赋给 `deviceCreateInfo` 结构体的 `pNext` 字段。
+
+@@ b039
+由于特性链中的所有结构体都已经连接好了（多亏了 `vk::StructureChain`），Vulkan 顺着 `pNext` 指针链走下去，就能看到我们想启用的所有特性。
+
+@@ b040
+这种方式让我们能够以整洁、有条理的方式请求多组特性。Vulkan 会处理链中的每个结构体，并在创建设备时启用所请求的特性。
+
+@@ b041
+其余的信息与 `vk::InstanceCreateInfo` 结构体有几分相似，也需要你指定扩展。区别在于这次的扩展是设备特定的。
+
+@@ b042
+设备特定扩展的一个例子是 `VK_KHR_swapchain`，它允许你把该设备渲染出的图像呈现到窗口上。系统中可能存在不具备这种能力的 Vulkan 设备，例如因为它们只支持计算操作。我们会在交换链（swap chain）一章里再回到这个扩展。
+
+@@ b043
+以前的 Vulkan 实现会区分实例级验证层（validation layer）和设备特定的验证层，但[现在已经不是这样了](https://docs.vulkan.org/spec/latest/chapters/raytracing.html#extendingvulkan-layers-devicelayerdeprecation)。这意味着 `vk::DeviceCreateInfo` 的 `enabledLayerCount` 和 `ppEnabledLayerNames` 字段会被最新的实现忽略。
+
+@@ b044
+填好 `vk::DeviceCreateInfo` 之后，我们现在可以继续创建逻辑设备了。
+
+@@ b046
+传入的参数是要与之交互的物理设备，以及我们刚刚指定的 create info。额外的可选参数包括分配回调的指针，以及一个指定把创建好的逻辑设备句柄存放在哪里的指针。在我们的例子里，函数调用直接返回 `vk::Device` 句柄。与创建实例的函数类似，如果启用了不存在的扩展，或者指定使用不受支持的特性，这个调用也会抛出错误。
+
+@@ b047
+逻辑设备不会直接与实例交互，这就是它没有被作为参数传入的原因。
+
+@@ b048
+获取队列句柄
+
+@@ b049
+队列是随逻辑设备自动创建的，但我们还没有与它们交互的句柄。首先，添加一个类成员来存放图形队列的句柄：
+
+@@ b051
+设备队列会在设备销毁时被隐式清理，所以我们不需要在 `cleanup` 里做任何事情。
+
+@@ b052
+我们可以用 `vk::raii::Queue` 构造函数来获取某个队列族的队列句柄。参数是逻辑设备、队列族索引和队列索引。因为我们在这个族里只创建一个队列，所以直接用队列索引 `0` 就可以了。
+
+@@ b054
+有了逻辑设备和队列句柄，我们现在终于可以真正开始用显卡做些事情了！在[接下来的几章](https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/01_Presentation/00_Window_surface.html)里，我们会搭建把结果呈现给窗口系统所需的资源。
+
+@@ b055
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/04_logical_device.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h)

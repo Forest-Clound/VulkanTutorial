@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Descriptor Indexing and Stable Descriptor Updates :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Descriptor Indexing and Stable Descriptor Updates</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_the_safe_point">The safe point</a></li><li data-level="1"><a href="#_what_we_update">What we update</a></li><li data-level="1"><a href="#_descriptor_indexing_when_to_use_it">Descriptor Indexing: when to use it</a></li><li data-level="1"><a href="#_practical_tips">Practical tips</a></li><li data-level="1"><a href="#_where_to_look_in_the_code">Where to look in the code</a></li><li data-level="1"><a href="#_future_work_ideas">Future work ideas</a></li><li data-level="1"><a href="#_what_to_read_next">What to read next</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan descriptors are powerful, but they’re also one of the easiest places to accidentally violate “frame in flight” lifetime rules.</p>
+</div>
+<div class="paragraph">
+<p>In this engine we use one simple rule:</p>
+</div>
+<div class="paragraph">
+<p><strong>Only update descriptors at a known safe point.</strong></p>
+</div>
+<div class="paragraph">
+<p>That rule keeps streaming stable, keeps validation clean, and (most importantly) keeps the code readable.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_safe_point"><a class="anchor" href="#_the_safe_point"></a>The safe point</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Each frame‑in‑flight has a fence. At the start of a new frame, we wait for that fence. Once it signals, the GPU is done with any work that referenced this frame’s descriptor sets. That’s the safe moment to update this frame’s sets.</p>
+</div>
+<div class="paragraph">
+<p>Why it matters: updating a set that’s still in use leads to invalid writes or so‑called “update‑after‑bind” violations unless you deliberately opt into those behaviors and structure your pipeline around them. The safe point pattern stays portable and clear.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_we_update"><a class="anchor" href="#_what_we_update"></a>What we update</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Material textures that finished streaming.</p>
+</li>
+<li>
+<p>The reflection texture binding (binding 10) for planar reflections.</p>
+</li>
+<li>
+<p>Per‑frame buffers for Forward+ (tile headers/indices, lights SSBO) when resized.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>In Ray Query mode we also refresh the large texture table (the fixed-size sampler array) so that newly streamed textures become visible without rebuilding the pipeline.</p>
+</div>
+<div class="paragraph">
+<p>We refresh only the current frame’s sets at the safe point and leave other frames to update at their own turn. This prevents cross‑frame “flip‑flop” where a texture looks different on alternating frames.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_descriptor_indexing_when_to_use_it"><a class="anchor" href="#_descriptor_indexing_when_to_use_it"></a>Descriptor Indexing: when to use it</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Descriptor Indexing opens features such as variable‑sized arrays and update‑after‑bind. It’s powerful, but it shifts complexity to your synchronization and lifetime rules. In this sample we emphasize clarity:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>We keep descriptor layouts simple and stable.</p>
+</li>
+<li>
+<p>We update at the safe point rather than while a command buffer might still be pending.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>When we do use descriptor indexing features, it’s for one specific reason: large, non-uniformly indexed descriptor arrays (e.g., Ray Query’s texture table). In that case, correctness depends on:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>enabling the descriptor indexing feature bits required by the GPU</p>
+</li>
+<li>
+<p>marking bindings with the correct binding flags (when supported)</p>
+</li>
+<li>
+<p>never caching stale Vulkan image/sampler handles across async streaming</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>If your project needs truly dynamic descriptor arrays or frequent mid‑frame updates, Descriptor Indexing can be the right tool—just document the new invariants carefully.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_practical_tips"><a class="anchor" href="#_practical_tips"></a>Practical tips</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Centralize descriptor updates; don’t scatter writes across the frame.</p>
+</li>
+<li>
+<p>Use default textures for placeholders, then swap once—don’t bounce between real and default.</p>
+</li>
+<li>
+<p>Prefer combined image samplers for samples aimed at teaching; split image/sampler only when you need the flexibility.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_where_to_look_in_the_code"><a class="anchor" href="#_where_to_look_in_the_code"></a>Where to look in the code</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p>Frame safe point + per-frame descriptor refresh:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_rendering.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Descriptor set layouts (including update-after-bind flags when enabled):</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_pipelines.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Device feature enable for descriptor indexing:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_core.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+<li>
+<p>Streaming-safe Ray Query texture table rebuild:</p>
+<div class="ulist">
+<ul>
+<li>
+<p><code>renderer_ray_query.cpp</code></p>
+</li>
+</ul>
+</div>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_future_work_ideas"><a class="anchor" href="#_future_work_ideas"></a>Future work ideas</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>If you want to explore more advanced descriptor patterns:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Move to variable descriptor counts for texture tables (when device support is good enough for your targets).</p>
+</li>
+<li>
+<p>Use separate image/sampler descriptors to share samplers across many textures.</p>
+</li>
+<li>
+<p>Add a “descriptor stress test” mode (development-only) that rapidly streams textures to validate lifetime rules.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_what_to_read_next"><a class="anchor" href="#_what_to_read_next"></a>What to read next</h2>
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="Synchronization_and_Streaming.html" class="xref page">Synchronization and Stremaing</a></p>
+</li>
+<li>
+<p><a href="Separate_Image_Sampler_Descriptors.html" class="xref page">Separate Image Sampler Descriptors</a></p>
+</li>
+<li>
+<p><a href="Ray_Query_Rendering.html" class="xref page">Ray Query Rendering</a></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This conservative approach avoids common pitfalls while keeping the code approachable.</p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

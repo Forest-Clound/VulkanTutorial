@@ -1,0 +1,62 @@
+@@ b001
+分歧审计：识别并重构分支分歧
+
+@@ b002
+GPU 计算中最隐蔽的性能杀手之一就是**分支分歧**（branch divergence）。要理解其中的原因，我们得记住：GPU 是以一组组调用（wavefront 或线程束）为单位工作的，这些调用步调一致地执行同一条指令。当你的代码里出现分支——比如一条 `if-else` 语句——而子组里的一些调用走 `if` 路径、另一些走 `else` 路径时，硬件就被迫把这些路径**串行化**。
+
+@@ b003
+硬件会为所有相关的调用执行 `if` 路径（同时把其他调用屏蔽掉），然后再为剩下的调用执行 `else` 路径（把第一组屏蔽掉）。在这段时间里，处于不活跃状态的调用的 ALU 基本在空转，你实际上把 GPU 的吞吐量砍掉了一半。
+
+@@ b004
+识别分歧
+
+@@ b005
+**分歧审计**（divergence audit）是一套有条理的流程，用来找出这些“分歧”分支出现在哪里，并重构你的代码，把影响降到最低。
+
+@@ b006
+借助工具识别
+
+@@ b007
+在你的性能分析器里留意**活跃 lane 比例**（Active Lane Ratio）或**指令执行效率**（Instruction Execution Efficiency）这类指标。比值低，说明子组里有很多 lane 正被分歧的控制流闲置着。
+
+@@ b008
+比如在 NVIDIA Nsight 里，你可以看 "Warp Execution Efficiency" 这个指标。如果它一直低于 50%，你多半有明显的分歧问题。前面为移动端工作介绍的移动性能分析器（Arm Performance Studio、Qualcomm Snapdragon Profiler）也暴露了同样的概念，只是名字叫 “warp/wave occupancy” 或 “thread divergence” 之类——而且在移动端，分歧的代价**尤其**高：被浪费的 lane 即使闲置着也照样耗电。设备端的性能分析工作流参见[针对移动 GPU 的优化](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/12_Mobile_and_Embedded_Compute/03_mobile_optimization.html)。
+
+@@ b009
+在着色器内可视化
+
+@@ b010
+你也可以用**子组操作**（见第 4 章）在着色器里手动检查分歧。用 `WaveActiveBallot()` 可以生成一个位掩码，标出哪些调用正走某条特定路径。
+
+@@ b012
+重构策略
+
+@@ b013
+找出分歧分支之后，有几种重构方法。
+
+@@ b014
+策略 1：子组级分支
+
+@@ b015
+如果一个分支对子组里所有调用的求值结果都相同，硬件就能毫无代价地执行它。这通常叫做“一致分支”（uniform branching）。
+
+@@ b017
+策略 2：用数据流替换控制流
+
+@@ b018
+更进阶的技巧是**用数据流替换控制流**。不是用 `if` 在两个计算之间做选择，而是两个都算，再用一个数学技巧挑出结果。这样能让执行管线保持“饱和”，避免分支带来的串行化代价。
+
+@@ b019
+`lerp()`、`clamp()` 和 `step()` 这类函数是你最好的朋友。很多时候，多算几条算术运算，比一个分歧分支的代价更划算。
+
+@@ b020
+策略 3：工作排序
+
+@@ b021
+如果你的分歧来自对不同类型数据的处理（例如在光线追踪器里，有些光线命中复杂材质，有些命中简单材质），你可以用一个**排序通道**（sorting pass）把相似的工作负载归到一起。只要保证子组里的所有调用都在处理同一类型的数据，就能彻底消除分歧，代价只是排序本身。
+
+@@ b022
+定期做分歧审计，你就能找出计算内核里那些“隐藏”的成本，把它们重构成更高效、对 SIMD 更友好的模式。“能跑”的代码和真正驾驭了 GPU 架构的代码，差距就在这里。
+
+@@ b023
+[上一页：指令吞吐量分析](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/10_Performance_Optimization/02_instruction_throughput.html) \| [下一页：诊断与改进](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/11_Diagnostics_and_Refinement/01_introduction.html)

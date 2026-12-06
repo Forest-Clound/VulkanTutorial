@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Non-Blocking Data Uploads: Utilizing the Dedicated Transfer Queue :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Non-Blocking Data Uploads: Utilizing the Dedicated Transfer Queue</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_why_use_a_dedicated_queue">Why Use a Dedicated Queue?</a><ul><li data-level="2"><a href="#_identifying_the_transfer_queue">Identifying the Transfer Queue</a></li></ul></li><li data-level="1"><a href="#_implementing_the_transfer">Implementing the Transfer</a></li><li data-level="1"><a href="#_submitting_for_parallel_execution">Submitting for Parallel Execution</a></li><li data-level="1"><a href="#_simple_engine_the_streaming_thread">Simple Engine: The Streaming Thread</a></li><li data-level="1"><a href="#_navigation">Navigation</a></li></ul></div></aside><div class="sect1">
+<h2 id="_why_use_a_dedicated_queue"><a class="anchor" href="#_why_use_a_dedicated_queue"></a>Why Use a Dedicated Queue?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In a simple Vulkan application, we might use the same queue for graphics, compute, and transfer work. This is easy to implement, but it’s not efficient. Every time we submit a large transfer, the graphics queue has to stop what it’s doing and wait for the transfer engine to finish. This creates a "stutter" in our frame rate.</p>
+</div>
+<div class="sect2">
+<h3 id="_identifying_the_transfer_queue"><a class="anchor" href="#_identifying_the_transfer_queue"></a>Identifying the Transfer Queue</h3>
+<div class="paragraph">
+<p>To get a truly asynchronous transfer queue, we look for a queue family that supports <code>vk::QueueFlagBits::eTransfer</code> but ideally does NOT support <code>vk::QueueFlagBits::eGraphics</code> or <code>vk::QueueFlagBits::eCompute</code>. This ensures the hardware has a dedicated DMA engine for memory copies that doesn’t share resources with the main processing units.</p>
+</div>
+<div class="paragraph">
+<p>Here is how we identify these dedicated transfer families:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-keyword">uint32_t</span> transferQueueFamilyIndex = <span class="hljs-built_in">std</span>::numeric_limits&lt;<span class="hljs-keyword">uint32_t</span>&gt;::max();
+<span class="hljs-keyword">auto</span> queueFamilies = physicalDevice.getQueueFamilyProperties();
+
+<span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; queueFamilies.size(); ++i) {
+    <span class="hljs-comment">// Look for a family that is dedicated to transfer</span>
+    <span class="hljs-keyword">if</span> ((queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eTransfer) &amp;&amp;
+        !(queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eGraphics) &amp;&amp;
+        !(queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eCompute)) {
+        transferQueueFamilyIndex = i;
+        <span class="hljs-keyword">break</span>;
+    }
+}
+
+<span class="hljs-comment">// Fallback: use any family that supports transfer</span>
+<span class="hljs-keyword">if</span> (transferQueueFamilyIndex == <span class="hljs-built_in">std</span>::numeric_limits&lt;<span class="hljs-keyword">uint32_t</span>&gt;::max()) {
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; queueFamilies.size(); ++i) {
+        <span class="hljs-keyword">if</span> (queueFamilies[i].queueFlags &amp; vk::QueueFlagBits::eTransfer) {
+            transferQueueFamilyIndex = i;
+            <span class="hljs-keyword">break</span>;
+        }
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>By using a <strong>Dedicated Transfer Queue</strong>, we can perform these uploads in the background. The transfer engine is a specialized piece of hardware that can move data between memory locations without using the GPU’s compute or graphics cores. By offloading these tasks, we can keep our main rendering pipeline running at full speed.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementing_the_transfer"><a class="anchor" href="#_implementing_the_transfer"></a>Implementing the Transfer</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When we use a dedicated transfer queue, we must be careful with how we record and submit our command buffers. We typically use a specialized <strong>Transfer Command Pool</strong> that is tied to our transfer queue family.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// Record a transfer command buffer</span>
+<span class="hljs-keyword">auto</span> cmd = vk::raii::CommandBuffer(device, { .commandPool = *transferPool, .level = vk::CommandBufferLevel::ePrimary });
+cmd.begin({ .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit });
+
+<span class="hljs-comment">// Copy from staging buffer to GPU-optimal image</span>
+<span class="hljs-keyword">auto</span> region = vk::BufferImageCopy{
+    .bufferOffset = <span class="hljs-number">0</span>,
+    .imageSubresource = { .aspectMask = vk::ImageAspectFlagBits::eColor, .mipLevel = <span class="hljs-number">0</span>, .baseArrayLayer = <span class="hljs-number">0</span>, .layerCount = <span class="hljs-number">1</span> },
+    .imageExtent = extent
+};
+cmd.copyBufferToImage(*stagingBuffer, *gpuImage, vk::ImageLayout::eTransferDstOptimal, region);
+
+cmd.end();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_submitting_for_parallel_execution"><a class="anchor" href="#_submitting_for_parallel_execution"></a>Submitting for Parallel Execution</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The key to non-blocking uploads is submitting our transfer work to the transfer queue <strong>independently</strong> of our main graphics loop. We don’t want our CPU to wait for the transfer to finish. Instead, we use a <strong>Timeline Semaphore</strong> to signal when the transfer is complete.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp"><span class="hljs-comment">// On the background thread</span>
+<span class="hljs-keyword">auto</span> signalInfo = vk::SemaphoreSubmitInfo{
+    .semaphore = *transferTimeline,
+    .value = nextTransferValue++,
+    .stageMask = vk::PipelineStageFlagBits2::eAllTransfer
+};
+
+<span class="hljs-keyword">auto</span> submit = vk::SubmitInfo2{
+    .commandBufferInfoCount = <span class="hljs-number">1</span>,
+    .pCommandBufferInfos = &amp;cmdInfo,
+    .signalSemaphoreInfoCount = <span class="hljs-number">1</span>,
+    .pSignalSemaphoreInfos = &amp;signalInfo
+};
+
+transferQueue.submit2(submit);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Because we are using a dedicated queue, the GPU can process this transfer while it is simultaneously rendering frame N or frame N+1 on its graphics queue. There is no contention for the command processor or the shader units.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_simple_engine_the_streaming_thread"><a class="anchor" href="#_simple_engine_the_streaming_thread"></a>Simple Engine: The Streaming Thread</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>Simple Engine</code>, we have a dedicated <code>LoadingThread</code> that handles the background loading and uploading of textures. This thread uses a separate <code>vk::raii::CommandPool</code> and a dedicated <code>transferQueue</code> (if available on the hardware). When a new texture needs to be uploaded, the loading thread records its own transfer commands and submits them to the <code>transferQueue</code> independently of the main rendering loop.</p>
+</div>
+<div class="paragraph">
+<p>This architecture ensures that our frame rates remain smooth even when loading large new areas of the Bistro scene. The main <code>Renderer::Render</code> function is never blocked by the transfer engine. Instead, the renderer only needs to check the status of the <code>transferTimeline</code> before it can start using the new texture. This is a much more scalable and responsive approach than the traditional "stop-the-world" loading screen, and it’s a key part of how <code>Simple Engine</code> achieves high performance on a wide range of hardware.</p>
+</div>
+<div class="paragraph">
+<p>In the next section, we’ll see how to coordinate the synchronization to ensure that the graphics queue waits for the transfer to finish before trying to sample the newly uploaded data.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_navigation"><a class="anchor" href="#_navigation"></a>Navigation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Previous: <a href="01_introduction.html" class="xref page">Introduction</a> | Next: <a href="03_staging_sync.html" class="xref page">Staging Synchronization</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

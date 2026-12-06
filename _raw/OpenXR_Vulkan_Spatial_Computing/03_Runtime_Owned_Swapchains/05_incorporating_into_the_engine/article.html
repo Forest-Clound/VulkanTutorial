@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Incorporating into the Engine :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Incorporating into the Engine</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_adjusting_swapchain_creation">Adjusting Swapchain Creation</a></li><li data-level="1"><a href="#_handling_the_frame_lifecycle">Handling the Frame Lifecycle</a></li><li data-level="1"><a href="#_why_these_changes">Why These Changes?</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Transitioning from a desktop-controlled swapchain to one owned by the OpenXR runtime requires us to intercept the engine’s resource creation and frame acquisition logic in <code>renderer_rendering.cpp</code>. An example of this implementation can be found in <a href="../../../attachments/openxr_engine/xr_context.cpp">xr_context.cpp</a> and <a href="../../../attachments/openxr_engine/renderer_resources.cpp">renderer_resources.cpp</a>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_adjusting_swapchain_creation"><a class="anchor" href="#_adjusting_swapchain_creation"></a>Adjusting Swapchain Creation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In <code>renderer_rendering.cpp</code>, we need to modify <code>Renderer::createSwapChain</code> to bypass the standard Vulkan surface-based swapchain when in XR mode.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">bool</span> <span class="hljs-title">Renderer::createSwapChain</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// NEW: Negotiate with OpenXR instead of the windowing system</span>
+        vk::Extent2D xrExtent = xrContext.getRecommendedExtent();
+        xrContext.createSwapchains(*device, vk::Format::eB8G8R8A8Srgb, xrExtent);
+
+        <span class="hljs-comment">// Use a single swapchain with 2 layers for multiview</span>
+        eyeSwapchainImages[<span class="hljs-number">0</span>] = xrContext.enumerateSwapchainImages();
+        eyeSwapchainImages[<span class="hljs-number">1</span>].clear(); <span class="hljs-comment">// Not used in multiview mode</span>
+
+        swapChainExtent = xrContext.getSwapchainExtent();
+        swapChainImageFormat = xrContext.getSwapchainFormat();
+
+        <span class="hljs-keyword">return</span> createImageViews();
+    }
+
+    <span class="hljs-comment">// ... original desktop vk::raii::SwapchainKHR logic ...</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_handling_the_frame_lifecycle"><a class="anchor" href="#_handling_the_frame_lifecycle"></a>Handling the Frame Lifecycle</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The "Wait-Acquire-Release" rhythm happens every frame. We must update <code>Renderer::Render</code> to synchronize with the XR compositor instead of the desktop window.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-comment">// renderer_rendering.cpp</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">Renderer::Render</span><span class="hljs-params">(...)</span> </span>{
+    <span class="hljs-comment">// ...</span>
+    <span class="hljs-keyword">uint32_t</span> imageIndex;
+
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// 1. ACQUIRE: Get the index of the next available XR image from the runtime</span>
+        imageIndex = xrContext.acquireSwapchainImage();
+
+        <span class="hljs-comment">// 2. WAIT: Block until the image is safe to be written to</span>
+        xrContext.waitSwapchainImage();
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Standard desktop acquisition</span>
+        <span class="hljs-keyword">auto</span> result = swapChain.acquireNextImage(UINT64_MAX, *imageAvailableSemaphores[currentFrame]);
+        imageIndex = result.second;
+    }
+
+    <span class="hljs-comment">// ... record and submit command buffers ...</span>
+
+    <span class="hljs-keyword">if</span> (xrMode) {
+        <span class="hljs-comment">// 3. RELEASE: Hand the image back to the compositor for display</span>
+        xrContext.releaseSwapchainImage();
+    } <span class="hljs-keyword">else</span> {
+        <span class="hljs-comment">// Standard desktop present</span>
+        presentQueue.presentKHR(presentInfo);
+    }
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_why_these_changes"><a class="anchor" href="#_why_these_changes"></a>Why These Changes?</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>By injecting these calls into <code>createSwapChain</code> and <code>Render</code>, we maintain the engine’s high-level abstractions (like <code>vk::raii::Image</code>) while relinquishing control of the <strong>lifecycle</strong> to the XR runtime. The <code>xrContext</code> serves as a bridge, ensuring that the engine never tries to draw into an image that the compositor is currently reading to project onto the headset’s lenses.</p>
+</div>
+<div class="paragraph">
+<p><a href="04_memory_ownership_lifecycle.html" class="xref page">Previous</a> | <a href="../04_Dynamic_Rendering/01_introduction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

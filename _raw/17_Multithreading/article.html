@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Multithreading with Vulkan :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Multithreading with Vulkan</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_overview">Overview</a></li><li data-level="1"><a href="#_implementation">Implementation</a><ul><li data-level="2"><a href="#_thread_safe_resource_management">Thread-Safe Resource Management</a></li><li data-level="2"><a href="#_worker_thread_implementation">Worker Thread Implementation</a></li><li data-level="2"><a href="#_modifying_the_compute_shader">Modifying the Compute Shader</a></li><li data-level="2"><a href="#_updating_the_main_loop">Updating the Main Loop</a></li></ul></li><li data-level="1"><a href="#_advanced_multithreading_techniques">Advanced Multithreading Techniques</a><ul><li data-level="2"><a href="#_secondary_command_buffers">Secondary Command Buffers</a></li><li data-level="2"><a href="#_thread_pool_for_dynamic_work_distribution">Thread Pool for Dynamic Work Distribution</a></li><li data-level="2"><a href="#_asynchronous_resource_loading">Asynchronous Resource Loading</a></li></ul></li><li data-level="1"><a href="#_performance_considerations">Performance Considerations</a></li><li data-level="1"><a href="#_debugging_multithreaded_vulkan_applications">Debugging Multithreaded Vulkan Applications</a></li><li data-level="1"><a href="#_conclusion">Conclusion</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ll explore how to leverage multithreading with Vulkan to improve performance in your applications. Modern CPUs have multiple cores, and efficiently utilizing these cores can significantly enhance your application’s performance, especially for computationally intensive tasks. Vulkan’s explicit design makes it well-suited for multithreaded architectures, allowing for fine-grained control over synchronization and resource access.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_overview"><a class="anchor" href="#_overview"></a>Overview</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Vulkan was designed with multithreading in mind, offering several advantages over older APIs:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Thread-safe command buffer recording</strong>: Multiple threads can record commands to different command buffers simultaneously.</p>
+</li>
+<li>
+<p><strong>Explicit synchronization</strong>: Vulkan requires explicit synchronization, giving you precise control over resource access across threads.</p>
+</li>
+<li>
+<p><strong>Queue-based architecture</strong>: Different operations can be submitted to different queues, potentially executing in parallel.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>However, multithreading in Vulkan requires careful consideration of:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Resource sharing</strong>: Ensuring safe access to shared resources across threads.</p>
+</li>
+<li>
+<p><strong>Synchronization</strong>: Properly synchronizing operations between threads.</p>
+</li>
+<li>
+<p><strong>Work distribution</strong>: Effectively distributing work to maximize parallelism.</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>In this chapter, we’ll implement a multithreaded rendering system that builds upon our previous work with compute shaders. We’ll create a particle system where:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>One thread handles window events and presentation</p>
+</li>
+<li>
+<p>Multiple worker threads record command buffers for different particle groups</p>
+</li>
+<li>
+<p>A dedicated thread submits work to the GPU</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_implementation"><a class="anchor" href="#_implementation"></a>Implementation</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Let’s walk through the key components needed to implement multithreading in our Vulkan application:</p>
+</div>
+<div class="sect2">
+<h3 id="_thread_safe_resource_management"><a class="anchor" href="#_thread_safe_resource_management"></a>Thread-Safe Resource Management</h3>
+<div class="paragraph">
+<p>First, we need to ensure our resources are accessed safely across threads. We’ll use a combination of techniques:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Thread-safe resource manager</span>
+<span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ThreadSafeResourceManager</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::mutex resourceMutex;
+    <span class="hljs-comment">// Resources that need thread-safe access</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::CommandPool&gt; commandPools;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::raii::CommandBuffer&gt; commandBuffers;
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-comment">// Create a command pool for each worker thread</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">createThreadCommandPools</span><span class="hljs-params">(vk::raii::Device&amp; device, <span class="hljs-keyword">uint32_t</span> queueFamilyIndex, <span class="hljs-keyword">uint32_t</span> threadCount)</span> </span>{
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(resourceMutex)</span></span>;
+
+        commandPools.clear();
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            vk::CommandPoolCreateInfo poolInfo{
+                .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer,
+                .queueFamilyIndex = queueFamilyIndex
+            };
+            commandPools.emplace_back(device, poolInfo);
+        }
+    }
+
+    <span class="hljs-comment">// Get a command pool for a specific thread</span>
+    vk::<span class="hljs-function">raii::CommandPool&amp; <span class="hljs-title">getCommandPool</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> threadIndex)</span> </span>{
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(resourceMutex)</span></span>;
+        <span class="hljs-keyword">return</span> commandPools[threadIndex];
+    }
+
+    <span class="hljs-comment">// Allocate command buffers for each thread</span>
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">allocateCommandBuffers</span><span class="hljs-params">(vk::raii::Device&amp; device, <span class="hljs-keyword">uint32_t</span> threadCount, <span class="hljs-keyword">uint32_t</span> buffersPerThread)</span> </span>{
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(resourceMutex)</span></span>;
+
+        commandBuffers.clear();
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            vk::CommandBufferAllocateInfo allocInfo{
+                .commandPool = *commandPools[i],
+                .level = vk::CommandBufferLevel::ePrimary,
+                .commandBufferCount = buffersPerThread
+            };
+            <span class="hljs-keyword">auto</span> threadBuffers = device.allocateCommandBuffers(allocInfo);
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; buffer : threadBuffers) {
+                commandBuffers.emplace_back(<span class="hljs-built_in">std</span>::move(buffer));
+            }
+        }
+    }
+
+    <span class="hljs-comment">// Get a command buffer</span>
+    vk::<span class="hljs-function">raii::CommandBuffer&amp; <span class="hljs-title">getCommandBuffer</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> index)</span> </span>{
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(resourceMutex)</span></span>;
+        <span class="hljs-keyword">return</span> commandBuffers[index];
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_worker_thread_implementation"><a class="anchor" href="#_worker_thread_implementation"></a>Worker Thread Implementation</h3>
+<div class="paragraph">
+<p>Next, we’ll implement worker threads that record command buffers for different particle groups:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">MultithreadedApplication</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-comment">// Thread-related members</span>
+    <span class="hljs-keyword">uint32_t</span> threadCount;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::thread&gt; workerThreads;
+    <span class="hljs-built_in">std</span>::atomic&lt;<span class="hljs-keyword">bool</span>&gt; shouldExit{<span class="hljs-literal">false</span>};
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::atomic&lt;<span class="hljs-keyword">bool</span>&gt;&gt; threadWorkReady;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::atomic&lt;<span class="hljs-keyword">bool</span>&gt;&gt; threadWorkDone;
+
+    <span class="hljs-comment">// Synchronization primitives</span>
+    <span class="hljs-built_in">std</span>::mutex queueSubmitMutex;
+    <span class="hljs-built_in">std</span>::condition_variable workCompleteCv;
+
+    <span class="hljs-comment">// Resource manager</span>
+    ThreadSafeResourceManager resourceManager;
+
+    <span class="hljs-comment">// Particle system data</span>
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">ParticleGroup</span> {</span>
+        <span class="hljs-keyword">uint32_t</span> startIndex;
+        <span class="hljs-keyword">uint32_t</span> count;
+    };
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;ParticleGroup&gt; particleGroups;
+
+    <span class="hljs-comment">// ... other Vulkan resources ...</span>
+
+<span class="hljs-keyword">public</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">initThreads</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Determine the number of threads to use (leave one core for the main thread)</span>
+        threadCount = <span class="hljs-built_in">std</span>::max(<span class="hljs-number">1u</span>, <span class="hljs-built_in">std</span>::thread::hardware_concurrency() - <span class="hljs-number">1</span>);
+
+        <span class="hljs-comment">// Initialize synchronization primitives</span>
+        threadWorkReady.resize(threadCount);
+        threadWorkDone.resize(threadCount);
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            threadWorkReady[i] = <span class="hljs-literal">false</span>;
+            threadWorkDone[i] = <span class="hljs-literal">true</span>;
+        }
+
+        <span class="hljs-comment">// Create command pools for each thread</span>
+        resourceManager.createThreadCommandPools(device, graphicsQueueFamilyIndex, threadCount);
+
+        <span class="hljs-comment">// Divide particles into groups, one for each thread</span>
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">uint32_t</span> particlesPerThread = PARTICLE_COUNT / threadCount;
+        particleGroups.resize(threadCount);
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            particleGroups[i].startIndex = i * particlesPerThread;
+            particleGroups[i].count = (i == threadCount - <span class="hljs-number">1</span>) ?
+                (PARTICLE_COUNT - i * particlesPerThread) : particlesPerThread;
+        }
+
+        <span class="hljs-comment">// Start worker threads</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            workerThreads.emplace_back(&amp;MultithreadedApplication::workerThreadFunc, <span class="hljs-keyword">this</span>, i);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">workerThreadFunc</span><span class="hljs-params">(<span class="hljs-keyword">uint32_t</span> threadIndex)</span> </span>{
+        <span class="hljs-keyword">while</span> (!shouldExit) {
+            <span class="hljs-comment">// Wait for work to be ready</span>
+            <span class="hljs-keyword">if</span> (!threadWorkReady[threadIndex]) {
+                <span class="hljs-built_in">std</span>::this_thread::yield();
+                <span class="hljs-keyword">continue</span>;
+            }
+
+            <span class="hljs-comment">// Get the particle group for this thread</span>
+            <span class="hljs-keyword">const</span> ParticleGroup&amp; group = particleGroups[threadIndex];
+
+            <span class="hljs-comment">// Get the command buffer for this thread</span>
+            vk::raii::CommandBuffer&amp; cmdBuffer = resourceManager.getCommandBuffer(threadIndex);
+
+            <span class="hljs-comment">// Record commands for this particle group</span>
+            recordComputeCommandBuffer(cmdBuffer, group.startIndex, group.count);
+
+            <span class="hljs-comment">// Mark work as done</span>
+            threadWorkDone[threadIndex] = <span class="hljs-literal">true</span>;
+            threadWorkReady[threadIndex] = <span class="hljs-literal">false</span>;
+
+            <span class="hljs-comment">// Notify main thread</span>
+            workCompleteCv.notify_one();
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">recordComputeCommandBuffer</span><span class="hljs-params">(vk::raii::CommandBuffer&amp; cmdBuffer, <span class="hljs-keyword">uint32_t</span> startIndex, <span class="hljs-keyword">uint32_t</span> count)</span> </span>{
+        cmdBuffer.reset();
+        cmdBuffer.begin({});
+
+        <span class="hljs-comment">// Bind compute pipeline and descriptor sets</span>
+        cmdBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, *computePipeline);
+        cmdBuffer.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *computePipelineLayout, <span class="hljs-number">0</span>, {*computeDescriptorSets[frameIndex]}, {});
+
+        <span class="hljs-comment">// Add a push constant to specify the particle range for this thread</span>
+        <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PushConstants</span> {</span>
+            <span class="hljs-keyword">uint32_t</span> startIndex;
+            <span class="hljs-keyword">uint32_t</span> count;
+        } pushConstants{startIndex, count};
+
+        cmdBuffer.pushConstants&lt;PushConstants&gt;(*computePipelineLayout, vk::ShaderStageFlagBits::eCompute, <span class="hljs-number">0</span>, pushConstants);
+
+        <span class="hljs-comment">// Dispatch compute work</span>
+        <span class="hljs-keyword">uint32_t</span> groupCount = (count + <span class="hljs-number">255</span>) / <span class="hljs-number">256</span>;
+        cmdBuffer.dispatch(groupCount, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>);
+
+        cmdBuffer.end();
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">signalThreadsToWork</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Signal all threads to start working</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+            threadWorkDone[i] = <span class="hljs-literal">false</span>;
+            threadWorkReady[i] = <span class="hljs-literal">true</span>;
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">waitForThreadsToComplete</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Wait for all threads to complete their work</span>
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::unique_lock&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueSubmitMutex)</span></span>;
+        workCompleteCv.wait(lock, [<span class="hljs-keyword">this</span>]() {
+            <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+                <span class="hljs-keyword">if</span> (!threadWorkDone[i]) {
+                    <span class="hljs-keyword">return</span> <span class="hljs-literal">false</span>;
+                }
+            }
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">true</span>;
+        });
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">cleanup</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-comment">// Signal threads to exit and join them</span>
+        shouldExit = <span class="hljs-literal">true</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">auto</span>&amp; thread : workerThreads) {
+            <span class="hljs-keyword">if</span> (thread.joinable()) {
+                thread.join();
+            }
+        }
+
+        <span class="hljs-comment">// ... cleanup other resources ...</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_modifying_the_compute_shader"><a class="anchor" href="#_modifying_the_compute_shader"></a>Modifying the Compute Shader</h3>
+<div class="paragraph">
+<p>We need to modify our compute shader to work with particle ranges specified by push constants:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-comment">// In the compute shader (31_shader_compute.slang)</span>
+[[vk::push_constant]]
+<span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">PushConstants</span> {</span>
+    uint startIndex;
+    uint count;
+};
+
+[[vk::binding(<span class="hljs-number">0</span>, <span class="hljs-number">0</span>)]] ConstantBuffer&lt;UniformBufferObject&gt; ubo;
+[[vk::binding(<span class="hljs-number">1</span>, <span class="hljs-number">0</span>)]] RWStructuredBuffer&lt;Particle&gt; particlesIn;
+[[vk::binding(<span class="hljs-number">2</span>, <span class="hljs-number">0</span>)]] RWStructuredBuffer&lt;Particle&gt; particlesOut;
+PushConstants pushConstants;
+
+[numthreads(<span class="hljs-number">256</span>,<span class="hljs-number">1</span>,<span class="hljs-number">1</span>)]
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">compMain</span><span class="hljs-params">(uint3 threadId : SV_DispatchThreadID)</span>
+</span>{
+    uint index = threadId.x;
+
+    <span class="hljs-comment">// Only process particles within our assigned range</span>
+    <span class="hljs-keyword">if</span> (index &gt;= pushConstants.count) {
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Adjust index to start from our assigned start index</span>
+    uint globalIndex = pushConstants.startIndex + index;
+
+    <span class="hljs-comment">// Process the particle</span>
+    Particle particle = particlesIn[globalIndex];
+
+    <span class="hljs-comment">// Update particle position based on velocity and delta time</span>
+    particle.position += particle.velocity * ubo.deltaTime;
+
+    <span class="hljs-comment">// Simple boundary check with velocity inversion</span>
+    <span class="hljs-keyword">if</span> (<span class="hljs-built_in">abs</span>(particle.position.x) &gt; <span class="hljs-number">1.0</span>) {
+        particle.velocity.x *= <span class="hljs-number">-1.0</span>;
+    }
+    <span class="hljs-keyword">if</span> (<span class="hljs-built_in">abs</span>(particle.position.y) &gt; <span class="hljs-number">1.0</span>) {
+        particle.velocity.y *= <span class="hljs-number">-1.0</span>;
+    }
+
+    <span class="hljs-comment">// Write the updated particle to the output buffer</span>
+    particlesOut[globalIndex] = particle;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_updating_the_main_loop"><a class="anchor" href="#_updating_the_main_loop"></a>Updating the Main Loop</h3>
+<div class="paragraph">
+<p>Finally, we’ll update our main loop to coordinate the worker threads:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">drawFrame</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Wait for the previous frame to finish</span>
+    <span class="hljs-keyword">auto</span> fenceResult = device.waitForFences(*inFlightFences[frameIndex], vk::True, UINT64_MAX);
+    <span class="hljs-keyword">if</span> (fenceResult != vk::Result::eSuccess)
+    {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"failed to wait for fence!"</span>);
+    }
+
+    <span class="hljs-comment">// Acquire the next image</span>
+    <span class="hljs-keyword">auto</span> [result, imageIndex] = swapChain.acquireNextImage(UINT64_MAX, *imageAvailableSemaphores[frameIndex], <span class="hljs-literal">nullptr</span>);
+
+    <span class="hljs-keyword">if</span> (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || framebufferResized) {
+        framebufferResized = <span class="hljs-literal">false</span>;
+        recreateSwapChain();
+        <span class="hljs-keyword">return</span>;
+    }
+
+    <span class="hljs-comment">// Update uniform buffers</span>
+    updateUniformBuffer(frameIndex);
+
+    <span class="hljs-comment">// Signal worker threads to start recording compute command buffers</span>
+    signalThreadsToWork();
+
+    <span class="hljs-comment">// While worker threads are busy, record the graphics command buffer on the main thread</span>
+    recordGraphicsCommandBuffer(imageIndex);
+
+    <span class="hljs-comment">// Wait for all worker threads to complete</span>
+    waitForThreadsToComplete();
+
+    <span class="hljs-comment">// Collect command buffers from all threads</span>
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;vk::CommandBuffer&gt; computeCmdBuffers;
+    <span class="hljs-keyword">for</span> (<span class="hljs-keyword">uint32_t</span> i = <span class="hljs-number">0</span>; i &lt; threadCount; i++) {
+        computeCmdBuffers.push_back(*resourceManager.getCommandBuffer(i));
+    }
+
+    <span class="hljs-comment">// Submit compute work</span>
+    vk::SubmitInfo computeSubmitInfo{
+        .commandBufferCount = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-keyword">uint32_t</span>&gt;(computeCmdBuffers.size()),
+        .pCommandBuffers = computeCmdBuffers.data()
+    };
+
+    {
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueSubmitMutex)</span></span>;
+        computeQueue.submit(computeSubmitInfo, <span class="hljs-literal">nullptr</span>);
+    }
+
+    <span class="hljs-comment">// Wait for compute to finish before graphics</span>
+    vk::PipelineStageFlags waitStages[] = {vk::PipelineStageFlagBits::eVertexInput};
+
+    <span class="hljs-comment">// Submit graphics work</span>
+    vk::SubmitInfo graphisSubmitInfo{.waitSemaphoreCount   = <span class="hljs-number">1</span>,
+                                      .pWaitSemaphores      = &amp;*imageAvailableSemaphores[frameIndex],
+                                      .pWaitDstStageMask    = &amp;waitDestinationStageMask,
+                                      .commandBufferCount   = <span class="hljs-number">1</span>,
+                                      .pCommandBuffers      = &amp;*graphicsCommandBuffers[frameIndex],
+                                      .signalSemaphoreCount = <span class="hljs-number">1</span>,
+                                      .pSignalSemaphores    = &amp;*renderFinishedSemaphores[imageIndex]};
+
+    {
+        <span class="hljs-function"><span class="hljs-built_in">std</span>::lock_guard&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueSubmitMutex)</span></span>;
+        device.resetFences(*inFlightFences[frameIndex]);
+        graphicsQueue.submit(graphicsSubmitInfo, *inFlightFences[frameIndex]);
+    }
+
+    <span class="hljs-comment">// Present the image</span>
+    vk::PresentInfoKHR presentInfo{
+        .waitSemaphoreCount = <span class="hljs-number">1</span>,
+        .pWaitSemaphores = &amp;*renderFinishedSemaphores[frameIndex],
+        .swapchainCount = <span class="hljs-number">1</span>,
+        .pSwapchains = &amp;*swapChain,
+        .pImageIndices = &amp;imageIndex
+    };
+
+    result = presentQueue.presentKHR(presentInfo);
+
+    <span class="hljs-keyword">if</span> (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR || framebufferResized) {
+        framebufferResized = <span class="hljs-literal">false</span>;
+        recreateSwapChain();
+    } <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (result != vk::Result::eSuccess) {
+        <span class="hljs-keyword">throw</span> <span class="hljs-built_in">std</span>::runtime_error(<span class="hljs-string">"failed to present swap chain image!"</span>);
+    }
+
+    frameIndex = (frameIndex + <span class="hljs-number">1</span>) % MAX_FRAMES_IN_FLIGHT;
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_multithreading_techniques"><a class="anchor" href="#_advanced_multithreading_techniques"></a>Advanced Multithreading Techniques</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Beyond the basic implementation above, there are several advanced techniques you can use to further optimize your multithreaded Vulkan application:</p>
+</div>
+<div class="sect2">
+<h3 id="_secondary_command_buffers"><a class="anchor" href="#_secondary_command_buffers"></a>Secondary Command Buffers</h3>
+<div class="paragraph">
+<p>Secondary command buffers can be recorded in parallel and then executed by a primary command buffer:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-comment">// In worker thread:</span>
+
+<span class="hljs-comment">// Dynamic rendering setup</span>
+vk::CommandBufferInheritanceRenderingInfo inheritanceRenderingInfo{
+    .colorAttachmentCount = <span class="hljs-number">1</span>,
+    ...
+};
+
+vk::CommandBufferInheritanceInfo inheritanceInfo{
+    <span class="hljs-comment">// Instead of using a renderpass, we pass the dynamic rendering setup</span>
+    .pNext = &amp;inheritanceRenderingInfo
+};
+
+vk::CommandBufferBeginInfo beginInfo{
+    .flags = vk::CommandBufferUsageFlagBits::eRenderPassContinue,
+    .pInheritanceInfo = &amp;inheritanceInfo
+};
+
+secondaryCommandBuffer.begin(beginInfo);
+<span class="hljs-comment">// Record rendering commands...</span>
+secondaryCommandBuffer.end();
+
+<span class="hljs-comment">// In main thread:</span>
+primaryCommandBuffer.begin({});
+primaryCommandBuffer.beginRendering(...);
+primaryCommandBuffer.executeCommands(secondaryCommandBuffers);
+primaryCommandBuffer.endRendering();
+primaryCommandBuffer.end();</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_thread_pool_for_dynamic_work_distribution"><a class="anchor" href="#_thread_pool_for_dynamic_work_distribution"></a>Thread Pool for Dynamic Work Distribution</h3>
+<div class="paragraph">
+<p>Instead of assigning fixed work to each thread, you can use a thread pool to dynamically distribute work:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ThreadPool</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-built_in">std</span>::thread&gt; workers;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">queue</span>&lt;<span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>()&gt;&gt; tasks;
+    <span class="hljs-built_in">std</span>::mutex queueMutex;
+    <span class="hljs-built_in">std</span>::condition_variable condition;
+    <span class="hljs-keyword">bool</span> stop;
+
+<span class="hljs-keyword">public</span>:
+    ThreadPool(<span class="hljs-keyword">size_t</span> threads) : stop(<span class="hljs-literal">false</span>) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">size_t</span> i = <span class="hljs-number">0</span>; i &lt; threads; ++i) {
+            workers.emplace_back([<span class="hljs-keyword">this</span>] {
+                <span class="hljs-keyword">while</span> (<span class="hljs-literal">true</span>) {
+                    <span class="hljs-built_in">std</span>::function&lt;<span class="hljs-keyword">void</span>()&gt; task;
+                    {
+                        <span class="hljs-built_in">std</span>::unique_lock&lt;<span class="hljs-built_in">std</span>::mutex&gt; lock(queueMutex);
+                        condition.wait(lock, [<span class="hljs-keyword">this</span>] { <span class="hljs-keyword">return</span> stop || !tasks.empty(); });
+                        <span class="hljs-keyword">if</span> (stop &amp;&amp; tasks.empty()) {
+                            <span class="hljs-keyword">return</span>;
+                        }
+                        task = <span class="hljs-built_in">std</span>::move(tasks.front());
+                        tasks.pop();
+                    }
+                    task();
+                }
+            });
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">template</span>&lt;class F&gt;
+    <span class="hljs-keyword">void</span> <span class="hljs-title">enqueue</span><span class="hljs-params">(F&amp;&amp; f)</span> </span>{
+        {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::unique_lock&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+            tasks.emplace(<span class="hljs-built_in">std</span>::forward&lt;F&gt;(f));
+        }
+        condition.notify_one();
+    }
+
+    ~ThreadPool() {
+        {
+            <span class="hljs-function"><span class="hljs-built_in">std</span>::unique_lock&lt;<span class="hljs-built_in">std</span>::mutex&gt; <span class="hljs-title">lock</span><span class="hljs-params">(queueMutex)</span></span>;
+            stop = <span class="hljs-literal">true</span>;
+        }
+        condition.notify_all();
+        <span class="hljs-keyword">for</span> (<span class="hljs-built_in">std</span>::thread&amp; worker : workers) {
+            worker.join();
+        }
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_asynchronous_resource_loading"><a class="anchor" href="#_asynchronous_resource_loading"></a>Asynchronous Resource Loading</h3>
+<div class="paragraph">
+<p>You can use multithreading to load resources asynchronously:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-c++ hljs cpp" data-lang="c++" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">future</span>&lt;TextureData&gt; <span class="hljs-title">loadTextureAsync</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; filename)</span> </span>{
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::async(<span class="hljs-built_in">std</span>::launch::async, [filename]() {
+        TextureData data;
+        <span class="hljs-comment">// Load texture data from file</span>
+        <span class="hljs-keyword">return</span> data;
+    });
+}
+
+<span class="hljs-comment">// Later in your code:</span>
+<span class="hljs-keyword">auto</span> textureDataFuture = loadTextureAsync(<span class="hljs-string">"texture.ktx"</span>);
+<span class="hljs-comment">// Do other work...</span>
+TextureData textureData = textureDataFuture.get(); <span class="hljs-comment">// Wait for completion if needed</span>
+<span class="hljs-comment">// Create Vulkan texture from the loaded data</span></code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">c++</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy C++ code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_performance_considerations"><a class="anchor" href="#_performance_considerations"></a>Performance Considerations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When implementing multithreading in Vulkan, keep these performance considerations in mind:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Thread Creation Overhead</strong>: Creating threads has overhead, so create them once at startup rather than per-frame.</p>
+</li>
+<li>
+<p><strong>Work Granularity</strong>: Ensure each thread has enough work to justify the threading overhead.</p>
+</li>
+<li>
+<p><strong>False Sharing</strong>: Be aware of cache line contention when multiple threads access adjacent memory.</p>
+</li>
+<li>
+<p><strong>Queue Submissions</strong>: Queue submissions should be synchronized to avoid race conditions.</p>
+</li>
+<li>
+<p><strong>Memory Barriers</strong>: Use memory barriers correctly to ensure visibility of memory operations across threads.</p>
+</li>
+<li>
+<p><strong>Command Pool Per Thread</strong>: Each thread should have its own command pool to avoid synchronization overhead.</p>
+</li>
+<li>
+<p><strong>Measure Performance</strong>: Always measure to ensure your multithreading actually improves performance.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_debugging_multithreaded_vulkan_applications"><a class="anchor" href="#_debugging_multithreaded_vulkan_applications"></a>Debugging Multithreaded Vulkan Applications</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Debugging multithreaded applications can be challenging. Here are some tips:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Validation Layers</strong>: Enable Vulkan validation layers to catch synchronization issues.</p>
+</li>
+<li>
+<p><strong>Thread Sanitizers</strong>: Use tools like ThreadSanitizer to detect data races.</p>
+</li>
+<li>
+<p><strong>Logging</strong>: Implement thread-safe logging to track execution flow.</p>
+</li>
+<li>
+<p><strong>Simplify</strong>: Start with a simpler threading model and gradually add complexity.</p>
+</li>
+<li>
+<p><strong>Atomic Operations</strong>: Use atomic operations for thread-safe counters and flags.</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_conclusion"><a class="anchor" href="#_conclusion"></a>Conclusion</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>In this chapter, we’ve explored how to leverage multithreading with Vulkan to improve performance. We’ve implemented a multithreaded particle system where:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Multiple worker threads record command buffers in parallel</p>
+</li>
+<li>
+<p>The main thread coordinates work and handles presentation</p>
+</li>
+<li>
+<p>Proper synchronization ensures thread safety</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>By distributing work across multiple CPU cores, we can significantly improve performance, especially for computationally intensive applications. Vulkan’s explicit design makes it well-suited for multithreaded architectures, allowing for fine-grained control over synchronization and resource access.</p>
+</div>
+<div class="paragraph">
+<p>As you continue to develop your Vulkan applications, consider how multithreading can help you leverage the full power of modern CPUs, and remember to always measure performance to ensure your threading model is actually beneficial for your specific use case.</p>
+</div>
+<div class="paragraph">
+<p><a href="_attachments/37_multithreading.cpp">C++ code</a> /
+<a href="_attachments/glfw_guard.h">glfw_guard.h</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

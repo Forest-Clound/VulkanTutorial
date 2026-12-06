@@ -1,0 +1,101 @@
+@@ b001
+以模型格式作为输入
+
+@@ b002
+我们一直在手动构建图——调用 addTensor、addOperation，手工把一切连接起来。这让我们明白了图是什么、如何工作。但这并不实用。真实的模型有上百个运算。我们需要从文件里加载它们。
+
+@@ b003
+业界已经用标准的模型格式解决了这个问题。我们不必自己发明，直接用现成的：ONNX、TensorFlow Lite 和 NNEF。
+
+@@ b004
+为什么用标准格式？
+
+@@ b005
+你完全可以自己设计一套定制的二进制或 JSON 模型描述。但问题会在你试图加载来自不同训练栈的模型时立刻出现：每个框架都得有自己的导出器。今天是 PyTorch，明天是 TensorFlow，下周又来个 JAX。这是回报甚微的重复劳动。
+
+@@ b006
+业界已经统一在几种通用格式上，这样我们只需要写一个加载器，就能导入任何地方训练出来的模型。PyTorch 和 TensorFlow 可以导出为 ONNX 或 TFLite，Khronos 的工具可以生成 NNEF 或转换成 NNEF。磁盘上有了标准格式，我们的工作就简化为：把一个定义良好的图转换成我们的 `ComputationGraph`，然后运行它。
+
+@@ b007
+ONNX：功能全面的格式
+
+@@ b008
+ONNX（Open Neural Network Exchange，开放神经网络交换格式）是为互操作性（interoperability）而设计的。它支持数百个算子、多种数据类型和复杂的图结构。如果你的目标是桌面或服务器，ONNX 多半就是你的选择。
+
+@@ b009
+ONNX 用 Protocol Buffers 做序列化（serialization）——一种由模式（schema）定义的二进制格式。schema 为模型、图、节点、张量和属性定义了消息类型。解析 ONNX 文件时，你做的就是把这些 protobuf 消息反序列化（deserialize）出来。
+
+@@ b010
+在 ONNX 文件里，你会看到：一个模型头，带有版本和生产者信息；一张图，列出了运算以及连接它们的张量；一组初始化器（initializer），把训练得到的参数保存为常量张量；还有值信息（value info），承载形状和数据类型，用于帮助校验和优化图。所有这些都以 Protocol Buffer 消息的形式序列化。
+
+@@ b011
+读取 ONNX 文件要用 ONNX 的 C++ 库：
+
+@@ b013
+这样你就拿到了解析好的 protobuf。接下来提取你需要的东西：
+
+@@ b015
+关键在于：ONNX 给你的信息，和我们现在手工创建的完全一样——运算类型、张量形状、连接关系、训练得到的权重。我们只需提取出来，构建自己的 ComputationGraph。
+
+@@ b016
+TensorFlow Lite：为移动端优化的格式
+
+@@ b017
+TFLite 是为移动和嵌入式设备设计的。它用 FlatBuffers 做序列化——这种格式为零拷贝（zero-copy）访问和最小的解析开销做了优化。你可以只读取模型的一部分，而不必把所有内容都反序列化。
+
+@@ b018
+它的结构在思路上与 ONNX 类似，但为小型设备做了优化。有一个模型对象，可能包含多个子图（subgraph）。算子对应节点，但使用 TFLite 的内置枚举。临时数据和参数都有显式的张量，权重的原始字节放在单独的缓冲区里，由张量的元数据（metadata）引用。由于使用 FlatBuffers，你可以直接从内存访问字段，不需要完整的反序列化步骤。
+
+@@ b019
+读取 TFLite 需要 TFLite 的 schema：
+
+@@ b021
+FlatBuffers 给你直接指向内存映射文件的指针——不需要反序列化：
+
+@@ b023
+零拷贝的特性意味着你是在直接读文件。速度快，内存占用也小。
+
+@@ b024
+NNEF：Khronos 的交换格式（直接原生使用）
+
+@@ b025
+NNEF（Neural Network Exchange Format，神经网络交换格式）是 Khronos 的标准，它把训练好的模型存成一份可读的文本图，张量数据则放在单独的二进制文件里。它的设计定位是工具、编译器和运行时之间的交换格式（interchange format）。如果你看重模型的精确性和可检查性，以及向自己的 IR（中间表示）的干净交接，NNEF 是个不错的选择。
+
+@@ b026
+一个 NNEF 包通常是一个目录。`graph.nnef` 文件以文本形式记录算子、张量、形状、数据类型和属性；图中引用到的参数则放在一个或多个配套的二进制文件里。在本教程中，如果你的起点是 ONNX、又想统一用 NNEF，就把 ONNX→NNEF 这一步当作获取模型的过程。执行时，用 NNEF-Tools 里 Khronos 官方的 C++ 解析器（parser）直接加载 NNEF，而不是转换回 ONNX。
+
+@@ b028
+有几个习惯能让这条路走得很顺。把解析和执行分开，这样一个薄薄的 NNEF→IR 适配层就能喂给同一个 Vulkan 代码——也就是你为 ONNX 和 TFLite 已经写好的那些。遇到不支持的算子时，要大声失败，并给出有用的信息：算子名、期望的秩（rank）和数据类型，以及接下来该实现什么。再打印一份简短的导入摘要——输入和输出、参数总量、一个快速的算子直方图——让学生能确认自己加载的模型确实是想加载的那个。
+
+@@ b029
+导入之后，执行过程与 ONNX/TFLite 完全一样：规划缓冲区、绑定描述符、分发 Vulkan 计算。想简要了解 NNEF 的目标以及官方规范和工具的链接，见[NNEF 简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html)。
+
+@@ b030
+ONNX、TFLite 还是 NNEF：什么时候用哪个？
+
+@@ b031
+如果你在构建桌面或服务器应用，想要广泛的互操作性，ONNX 是个务实的选择，生态成熟，代价是要提前解析完整的 protobuf。如果你的目标是手机或小型嵌入式系统，TFLite 的 FlatBuffers 以及围绕 delegate 和量化构建的生态让它成为自然之选。如果你想要一个文本的、可检查的交换格式，算子语义精确，又能简单接入你自己的 IR，那就用 NNEF 并原生加载它。在本教程里，我们把 ONNX 保留为桌面场景下方便的即插即用方案，把 NNEF 作为通过官方解析器走的一等公民路径。三者最终都到达同一个地方：一个可以执行的 `ComputationGraph`。
+
+@@ b032
+从格式到图
+
+@@ b033
+无论读的是哪种格式，向我们的 IR 转换的过程都是同一条弧线。首先，打开容器——ONNX 就反序列化 protobuf，TFLite 就映射 FlatBuffer——然后开始遍历图。遇到张量，就在引擎里创建对应的张量；访问节点时，创建带属性的运算，并把它们接到正确的输入和输出上；看到常量，就把它们的数据取出来，以便上传到 GPU 内存。最后，记录哪些张量是模型正式的输入和输出。完成之后，你手里的 `ComputationGraph` 和我们手工构建的那个等价，只是它来自一个训练好的文件，而不是我们自己对 `addTensor` 和 `addOperation` 的调用。
+
+@@ b034
+完整的图景
+
+@@ b035
+从训练到结果，路径很直接。PyTorch 或 TensorFlow 这样的框架定义并训练一个模型，然后把它导出为标准格式。我们的引擎加载这个文件、构建 `ComputationGraph`、分配必要的 GPU 缓冲区、上传训练得到的参数。推理时，我们把输入拷贝到设备，按依赖顺序分发各个运算，再把预测结果读回来。文件格式就是训练网络的世界和执行网络的运行时之间的桥梁。
+
+@@ b036
+实现说明
+
+@@ b037
+生产级的解析器要处理很多算子、数据类型和棘手的边角情况，很快就会超出入门教程该有的篇幅。支撑本章的可运行代码在 [ml_inference](https://docs.vulkan.org/tutorial/latest/_attachments/ml_inference/) 里。它覆盖了这里用到的核心算子——Dense、Conv2D、ReLU、MaxPool——同样的模式可以推广到其余算子：读取节点、取参数、接张量。我们鼓励你脱离代码、独立学习本教程背后的概念；展示这些概念的示例实现就附在本章，等你准备好看示例实现时再去翻。
+
+@@ b038
+下一章：NNEF 简介。
+
+@@ b039
+[上一页：模型的表示](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/04_model_representation.html) \| [下一页：NNEF 简介](https://docs.vulkan.org/tutorial/latest/ML_Inference/Building_the_Inference_Engine/06_nnef_introduction.html)

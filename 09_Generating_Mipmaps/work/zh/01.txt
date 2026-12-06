@@ -1,0 +1,97 @@
+# 09 Generating Mipmaps :: 生成 Mipmap — 第 1 部分（b001–b051）
+
+@@ b001
+生成 Mipmap
+
+@@ b002
+简介
+
+@@ b003
+我们的程序现在可以加载并渲染 3D 模型了。本章我们将再增加一个特性——Mipmap 生成。Mipmap 在游戏和渲染软件中应用广泛，而 Vulkan 让我们可以完全掌控它们的生成方式。
+
+@@ b004
+Mipmap 是图像预先计算好的缩小版本，每一级新图像的宽和高都是上一级的一半。Mipmap 被用作一种*细节层级*（Level of Detail）或 *LOD* 的形式。远离相机的物体会从更小的 mip 图像里采样纹理。使用更小的图像可以提高渲染速度，还能避免[摩尔纹](https://en.wikipedia.org/wiki/Moir%C3%A9_pattern)这类伪影。Mipmap 的外观示例如下：
+
+@@ b005
+Mipmap 示例
+
+@@ b006
+创建图像
+
+@@ b007
+在 Vulkan 中，每一张 mip 图像都存储在 `vk::Image` 的不同 *mip 级别*（mip level）里。mip 级别 0 是原始图像，级别 0 之后的各个 mip 级别通常被称为 *mip 链*（mip chain）。
+
+@@ b008
+mip 级别的数量在创建 `vk::Image` 时指定。到目前为止，我们一直把这个值设为 1。现在我们需要根据图像的尺寸来计算 mip 级别的数量。首先，添加一个类成员来存储这个数量：
+
+@@ b010
+`mipLevels` 的值可以在 `createTextureImage` 里加载完纹理之后求得：
+
+@@ b012
+这一行算出 mip 链中的级别数。`max` 函数选出最大的维度，`log2` 函数算出这个维度可以连续除以 2 多少次，`floor` 函数处理最大维度不是 2 的幂的情况。再加上 `1`，让原始图像自己也占有一个 mip 级别。
+
+@@ b013
+要使用这个值，我们需要修改 `createImage`、`createImageView` 和 `transitionImageLayout` 这几个函数，让它们允许我们指定 mip 级别的数量。给这些函数添加一个 `mipLevels` 参数：
+
+@@ b017
+更新对这些函数的所有调用，使用正确的值：
+
+@@ b020
+在上一章中，`createTextureImage` 分三次单独调用 `beginSingleTimeCommands` 和 `endSingleTimeCommands`：一次围绕布局转换，一次围绕缓冲区到图像的复制，还有一次围绕最终的着色器读取布局转换。生成 Mipmap 会给每个 mip 级别增加一次 blit 和两次额外的布局转换，为其中每一次都打开一个新的命令缓冲区就太浪费了。所以，`createTextureImage` 会在开头调用一次 `beginSingleTimeCommands`，把布局转换、复制以及整个 `generateMipmaps` 都录制到同一个命令缓冲区里，并且只在最末尾调用一次 `endSingleTimeCommands`。`beginSingleTimeCommands` 和 `endSingleTimeCommands` 本身并没有变化——只是我们调用它们的次数变少了：
+
+@@ b022
+生成 Mipmap
+
+@@ b023
+我们的纹理图像现在有多个 mip 级别了，但暂存缓冲区只能用来填充 mip 级别 0，其他级别还处于未定义状态。要填充这些级别，我们需要从已有的这一个级别生成数据。我们将使用 `vk::raii::CommandBuffer::blitImage` 命令。这个命令执行复制、缩放和过滤操作。我们会多次调用它，把数据*blit*到纹理图像的每一级。
+
+@@ b024
+`vk::raii::CommandBuffer::blitImage` 被视为一种传输操作，所以我们必须告知 Vulkan：我们打算把纹理图像同时用作传输的源和目标。在 `createTextureImage` 中，给纹理图像的用法标志（usage flags）加上 `vk::ImageUsageFlagBits::eTransferSrc`：
+
+@@ b026
+和其他图像操作一样，`vk::raii::CommandBuffer::blitImage` 依赖于它所操作图像的布局。我们可以把整张图像转换到 `vk::ImageLayout::eGeneral`，但这样多半会很慢。为了获得最佳性能，源图像应当处于 `vk::ImageLayout::eTransferSrcOptimal`，目标图像应当处于 `vk::ImageLayout::eTransferDstOptimal`。Vulkan 允许我们独立地转换图像的每一个 mip 级别。每次 blit 只会同时涉及两个 mip 级别，所以我们可以在各次 blit 命令之间把每个级别转换到最优布局。
+
+@@ b027
+`transitionImageLayout` 只对整张图像执行布局转换，所以我们需要再多编写几条管线屏障命令。删掉 `createTextureImage` 中现有的到 `vk::ImageLayout::eShaderReadOnlyOptimal` 的转换：
+
+@@ b029
+这样一来，纹理图像的每一级都会处于 `vk::ImageLayout::eTransferDstOptimal`。当读取某个级别的 blit 命令完成之后，该级别会被转换到 `vk::ImageLayout::eShaderReadOnlyOptimal`。
+
+@@ b030
+现在我们来编写生成 Mipmap 的函数：
+
+@@ b032
+我们要进行多次转换，所以会复用这个 `vk::ImageMemoryBarrier`。上面设置的那些字段在所有屏障中保持不变，而 `subresourceRange.miplevel`、`oldLayout`、`newLayout`、`srcAccessMask` 和 `dstAccessMask` 则会在每次转换时被修改。
+
+@@ b034
+这个循环会录制每一个 `vk::raii::CommandBuffer::blitImage` 命令。注意循环变量从 1 开始，而不是 0。
+
+@@ b036
+首先，我们把级别 `i - 1` 转换到 `vk::ImageLayout::eTransferSrcOptimal`。这次转换会等待级别 `i - 1` 被填充完毕——数据要么来自前一次 blit 命令，要么来自 `vk::raii::CommandBuffer::copyBufferToImage`。当前的 blit 命令则会等待这次转换。
+
+@@ b038
+接下来，我们指定 blit 操作要用到的区域。源 mip 级别是 `i - 1`，目标 mip 级别是 `i`。`srcOffsets` 数组的两个元素确定了数据将被 blit 出来的 3D 区域，`dstOffsets` 确定数据将被 blit 进去的区域。由于每个 mip 级别的大小都是上一级的一半，`dstOffsets[1]` 的 X、Y 维度要除以 2。`srcOffsets[1]` 和 `dstOffsets[1]` 的 Z 维度必须是 1，因为 2D 图像的深度为 1。
+
+@@ b040
+现在，我们录制 blit 命令。注意 `image` 同时用作 `srcImage` 和 `dstImage` 两个参数，因为我们是在同一张图像的不同级别之间做 blit。源 mip 级别刚被转换到 `vk::ImageLayout::eTransferSrcOptimal`，而目标级别仍处于 `createTextureImage` 设置的 `vk::ImageLayout::eTransferDstOptimal`。
+
+@@ b041
+如果你正在使用专用的传输队列（正如[顶点缓冲区](https://docs.vulkan.org/tutorial/latest/04_Vertex_buffers/02_Staging_buffer.html)一章所建议的），就要当心：`vk::raii::CommandBuffer::blitImage` 必须提交到具有图形能力的队列上。
+
+@@ b042
+最后一个参数让我们可以为 blit 指定要使用的 `vk::Filter`。这里的过滤选项和创建 `vk::raii::Sampler` 时的一样。我们使用 `vk::Filter::eLinear` 来启用插值。
+
+@@ b044
+这个屏障把 mip 级别 `i - 1` 转换到 `vk::ImageLayout::eShaderReadOnlyOptimal`。这次转换会等待当前的 blit 命令完成，而所有采样操作都会等待这次转换完成。
+
+@@ b046
+在循环的最后，我们把当前的 mip 尺寸除以 2。除法之前会检查每个维度，确保这个维度永远不会变成 0。这处理了图像不是正方形的情况，因为其中一个 mip 维度会比另一个维度先到达 1。一旦发生这种情况，该维度在剩下的所有级别里都应当保持为 1。
+
+@@ b048
+最后，我们再插入一个管线屏障。这个屏障把最后一个 mip 级别从 `vk::ImageLayout::eTransferDstOptimal` 转换到 `vk::ImageLayout::eShaderReadOnlyOptimal`。循环没有处理这一步，因为最后一个 mip 级别从来不会被当作 blit 的源。
+
+@@ b049
+最后，在 `createTextureImage` 中添加对 `generateMipmaps` 的调用，并结束我们在本章开头打开的那条一次性命令缓冲区——现在所有操作都已经录制进去了：
+
+@@ b051
+至此，我们纹理图像的 Mipmap 就填充好了。

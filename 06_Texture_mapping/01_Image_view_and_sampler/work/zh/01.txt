@@ -1,0 +1,142 @@
+# 06_Texture_mapping/01_Image_view_and_sampler 译文
+
+@@ b001
+图像视图与采样器
+
+@@ b002
+本章中，我们将创建另外两个资源，图形管线需要它们来对图像进行采样。第一个资源我们之前处理交换链图像时已经见过了，第二个则是新的——它关系着着色器将如何从图像中读取纹素。
+
+@@ b003
+纹理图像视图
+
+@@ b004
+之前在处理交换链图像和帧缓冲区时我们已经看到，图像是通过图像视图来访问的，而不是直接访问。我们同样需要为纹理图像创建这样一个图像视图。
+
+@@ b005
+添加一个类成员，为纹理图像保存一个 `vk::raii::ImageView`，并创建一个新函数 `createTextureImageView`，我们将在这个函数里创建它：
+
+@@ b007
+这个函数的代码可以直接基于 `createImageViews`。你只需要改动两处：`format` 和 `image`：
+
+@@ b009
+我省略了 `viewInfo.components` 的显式初始化，因为它无论如何都会被默认初始化为 `vk::ComponentSwizzle::eIdentity`。调用 `vk::raii::ImageView` 构造函数来完成图像视图的创建：
+
+@@ b011
+由于其中大量逻辑都与 `createImageViews` 重复，你可能希望把这些逻辑抽象成一个新的 `createImageView` 函数：
+
+@@ b013
+`createTextureImageView` 函数现在可以简化为：
+
+@@ b015
+而 `createImageViews` 可以简化为：
+
+@@ b017
+采样器
+
+@@ b018
+着色器是可以直接从图像读取纹素的，但当图像被用作纹理时，这种做法并不常见。纹理通常通过采样器来访问，采样器会应用过滤和变换，计算出最终读取到的颜色。
+
+@@ b019
+这些过滤有助于解决过采样（oversampling）之类的问题。设想一个纹理被映射到片元数量多于纹素数量的几何体上。如果只是简单地取每个片元中纹理坐标处最接近的纹素，就会得到第一张图那样的结果：
+
+@@ b020
+纹理过滤
+
+@@ b021
+如果把最接近的 4 个纹素通过线性插值结合起来，就会得到更平滑的结果，如右图所示。当然，你的应用程序可能有更贴合左边那种风格的艺术风格要求（想想 Minecraft），但在常规的图形应用中，右边的更受青睐。采样器对象会在从纹理读取颜色时自动为你应用这种过滤。
+
+@@ b022
+欠采样（undersampling）则是相反的问题：纹素数量多于片元数量。以很锐利的角度采样棋盘格纹理这类高频图案时，会产生伪影：
+
+@@ b023
+各向异性过滤
+
+@@ b024
+如左图所示，纹理在远处变成了一团模糊。解决方案是[各向异性过滤](https://en.wikipedia.org/wiki/Anisotropic_filtering)，采样器同样可以自动应用它。
+
+@@ b025
+除了这些过滤之外，采样器还能处理变换。它通过*寻址模式*（addressing mode）决定当你尝试读取图像之外的纹素时会发生什么。下图展示了几种可能性：
+
+@@ b026
+纹理寻址
+
+@@ b027
+现在我们来创建一个函数 `createTextureSampler`，用来设置这样一个采样器对象。之后我们会在着色器里用这个采样器从纹理读取颜色。
+
+@@ b029
+采样器通过 `vk::SamplerCreateInfo` 结构体来配置，这个结构体指定了采样器应当应用的所有过滤和变换。
+
+@@ b031
+`magFilter` 和 `minFilter` 字段指定如何对被放大或缩小的纹素进行插值。放大对应的是上文所说的过采样问题，缩小对应的则是欠采样。可选值是 `vk::Filter::eNearest` 和 `vk::Filter::eLinear`，对应上面图片中演示的两种模式。
+
+@@ b033
+寻址模式可以通过 `addressMode` 字段按坐标轴分别指定。可用取值在下面列出，其中大多数已在上面的图片中演示过。注意这些轴叫作 U、V、W 而不是 X、Y、Z——这是纹理空间坐标的惯例。
+
+@@ b034
+`vk::SamplerAddressMode::eRepeat`：超出图像尺寸时重复该纹理。
+
+@@ b035
+`vk::SamplerAddressMode::eMirroredRepeat`：与重复类似，但超出图像尺寸时会反转坐标，形成镜像。
+
+@@ b036
+`vk::SamplerAddressMode::eClampToEdge`：取与超出图像尺寸的坐标最接近的边缘上的颜色。
+
+@@ b037
+`vk::SamplerAddressMode::eMirrorClampToEdge`：与钳制到边缘（clamp to edge）类似，但取的是与最近边缘相对的那条边缘。
+
+@@ b038
+`vk::SamplerAddressMode::eClampToBorder`：在超出图像尺寸的地方采样时返回一个纯色。
+
+@@ b039
+在本教程中我们不会在图像之外采样，所以这里用哪种寻址模式其实无所谓。不过，重复模式可能是最常见的模式，因为它可以用来平铺地板、墙壁之类的纹理。
+
+@@ b041
+`anisotropyEnable` 字段指定是否使用各向异性过滤。除非性能是需要考虑的因素，否则没有理由不用它。`maxAnisotropy` 字段限制可用于计算最终颜色的纹素样本数量。取值越低，性能越好，但结果质量越差。为了弄清楚我们可以用哪个值，需要像下面这样获取物理设备的属性：
+
+@@ b043
+如果你查看 `vk::PhysicalDeviceProperties` 结构体的文档，会看到它包含一个名为 `limits` 的 `vk::PhysicalDeviceLimits` 成员。这个结构体又有一个叫作 `maxSamplerAnisotropy` 的成员，这就是我们能给 `maxAnisotropy` 指定的最大值。如果想要最高质量，我们可以直接使用这个值。你可以在程序开头查询属性并传递给需要的函数，也可以在 `createTextureSampler` 函数里直接查询。
+
+@@ b046
+`borderColor` 字段指定以钳制到边界（clamp to border）寻址模式在图像之外采样时返回的颜色。可以返回黑色、白色或透明色，各有浮点和整数两种格式。你不能指定任意颜色。
+
+@@ b048
+`unnormalizedCoordinates` 字段指定你想用哪种坐标系来寻址图像中的纹素。如果这个字段为 `vk::True`，那么可以直接使用 `[0, texWidth)` 和 `[0, texHeight)` 范围内的坐标。如果为 `vk::False`，那么纹素在所有轴上都用 `[0, 1)` 范围来寻址。实际应用几乎总是使用归一化坐标，因为这样不同分辨率的纹理可以使用完全相同的坐标。
+
+@@ b050
+如果启用了比较函数，纹素会先与一个值进行比较，比较的结果再用于过滤操作。这主要用于阴影贴图上的[百分比邻近过滤](https://developer.nvidia.com/gpugems/GPUGems/gpugems_ch11.html)。我们会在以后的章节中讨论它。
+
+@@ b052
+这些字段都作用于 Mipmap。我们会在[后面的章节](https://docs.vulkan.org/Generating_Mipmaps)中讨论 Mipmap，但基本上它就是另一种可以应用的过滤方式。
+
+@@ b053
+至此采样器的行为已经完全定义好了。添加一个类成员来保存采样器对象的句柄，并用 `vkCreateSampler` 创建采样器{{tn|原文说用 `vkCreateSampler` 创建，但下面的代码实际使用 `vk::raii::Sampler` 构造函数。}}：
+
+@@ b055
+注意，采样器在任何地方都没有引用 `vk::Image`。采样器是一个独立的对象，提供了从纹理提取颜色的接口。它可以应用于任何你想要的图像，无论是一维、二维还是三维。这与许多较老的 API 不同——那些 API 把纹理图像和过滤组合成单一的状态。
+
+@@ b056
+各向异性设备特性
+
+@@ b057
+如果现在就运行程序，你会看到一条类似这样的验证层消息：
+
+@@ b058
+验证层消息：各向异性
+
+@@ b059
+这是因为各向异性过滤实际上是一个可选的设备特性。我们需要更新 `createLogicalDevice` 函数来请求它：
+
+@@ b061
+尽管现代显卡不支持它的可能性非常小，我们还是应该更新 `isDeviceSuitable` 来检查它是否可用：
+
+@@ b063
+`vk::raii::PhysicalDevice::getFeatures2` 让 `vk::PhysicalDeviceFeatures` 结构体另作他用：其中的布尔值被设置用来指示哪些特性受支持，而不是用来请求特性。
+
+@@ b064
+也可以不强求各向异性过滤可用，而是通过条件设置干脆不使用它：
+
+@@ b066
+在[下一章](https://docs.vulkan.org/tutorial/latest/06_Texture_mapping/02_Combined_image_sampler.html)中，我们会把图像和采样器对象暴露给着色器，把纹理绘制到正方形上。
+
+@@ b067
+[C++ 代码](https://docs.vulkan.org/tutorial/latest/_attachments/25_sampler.cpp) / [glfw_guard.h](https://docs.vulkan.org/tutorial/latest/_attachments/glfw_guard.h) / [Slang 着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.slang) / [GLSL 顶点着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.vert) / [GLSL 片元着色器](https://docs.vulkan.org/tutorial/latest/_attachments/22_shader_ubo.frag)

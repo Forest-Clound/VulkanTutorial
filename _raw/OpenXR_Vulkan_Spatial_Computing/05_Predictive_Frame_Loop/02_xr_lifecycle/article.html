@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The XR Lifecycle :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">The XR Lifecycle</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_ecosystem_perspective">Ecosystem Perspective</a></li><li data-level="1"><a href="#_the_temporal_paradox_rendering_the_future">The Temporal Paradox: Rendering the Future</a></li><li data-level="1"><a href="#_1_xrwaitframe_the_pacing_heartbeat">1. xrWaitFrame: The Pacing Heartbeat</a></li><li data-level="1"><a href="#_2_xrbeginframe_opening_the_window">2. xrBeginFrame: Opening the Window</a></li><li data-level="1"><a href="#_3_xrendframe_submitting_to_the_compositor">3. xrEndFrame: Submitting to the Compositor</a></li><li data-level="1"><a href="#_advanced_sub_frame_workloads_and_latency_monitoring">Advanced: Sub-Frame Workloads and Latency Monitoring</a></li><li data-level="1"><a href="#_the_engine_loop_summary">The Engine Loop Summary</a></li></ul></div></aside><div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Transitioning our engine’s main loop to the OpenXR lifecycle involves three primary functions: <code>xrWaitFrame</code>, <code>xrBeginFrame</code>, and <code>xrEndFrame</code>. These functions act as the "heartbeat" of our spatial application, replacing the standard unthrottled loop or legacy <code>glfwPollEvents</code> based pacing.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_ecosystem_perspective"><a class="anchor" href="#_ecosystem_perspective"></a>Ecosystem Perspective</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>This chapter falls under the category: <strong>Using Vulkan with an OpenXR Runtime</strong>.</p>
+</div>
+<div class="paragraph">
+<p>Synchronizing your engine’s main loop with the OpenXR lifecycle is mandatory for photons-to-motion alignment. You must use the predicted display time provided by the runtime to ensure a smooth, stable experience.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_temporal_paradox_rendering_the_future"><a class="anchor" href="#_the_temporal_paradox_rendering_the_future"></a>The Temporal Paradox: Rendering the Future</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>To understand the XR lifecycle, you must first accept a fundamental truth: <strong>You are always rendering a future that hasn’t happened yet.</strong></p>
+</div>
+<div class="paragraph">
+<p>In a desktop game, you render what is happening "now." In XR, because of the time it takes to record commands, submit them to the GPU, and actually light up the pixels on the display, "now" is already in the past by the time the user sees it. If we rendered the "current" head pose, the world would appear to "swim" or lag behind the user’s head movements.</p>
+</div>
+<div class="paragraph">
+<p>The XR lifecycle is designed to solve this by providing a <strong>Predicted Display Time</strong>.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_1_xrwaitframe_the_pacing_heartbeat"><a class="anchor" href="#_1_xrwaitframe_the_pacing_heartbeat"></a>1. <code>xrWaitFrame</code>: The Pacing Heartbeat</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>xrWaitFrame</code> function is our engine’s primary synchronization point. When we call this, the runtime may block our execution to keep us synced with the headset’s refresh rate (e.g., 90Hz).</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-comment">// Sync with the runtime heartbeat and retrieve the predicted display time</span>
+XrFrameState frameState{XR_TYPE_FRAME_STATE};
+XrFrameWaitInfo frameWaitInfo{
+    .type = XR_TYPE_FRAME_WAIT_INFO
+};
+xrWaitFrame(xrSession, &amp;frameWaitInfo, &amp;frameState);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Prediction</strong>: The <code>frameState</code> contains the <code>predictedDisplayTime</code>. This is the exact nanosecond when the pixels we are about to render will actually be shown on the headset’s display.</p>
+</li>
+<li>
+<p><strong>Should We Render?</strong>: <code>frameState.shouldRender</code> tells us if the runtime actually wants a frame. If the headset is off or the user is in a system menu, we might still "wait" but skip the "render" work to save power.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_2_xrbeginframe_opening_the_window"><a class="anchor" href="#_2_xrbeginframe_opening_the_window"></a>2. <code>xrBeginFrame</code>: Opening the Window</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Once the wait is satisfied, we call <code>xrBeginFrame</code>. This signals the start of our frame’s GPU work.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">XrFrameBeginInfo frameBeginInfo{
+    .type = XR_TYPE_FRAME_BEGIN_INFO
+};
+xrBeginFrame(xrSession, &amp;frameBeginInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>It is important to keep the time between <code>xrWaitFrame</code> and <code>xrBeginFrame</code> as short as possible, as this is when we perform our simulation updates and view predictions.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_3_xrendframe_submitting_to_the_compositor"><a class="anchor" href="#_3_xrendframe_submitting_to_the_compositor"></a>3. <code>xrEndFrame</code>: Submitting to the Compositor</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>The final step is <code>xrEndFrame</code>, the spatial counterpart to <code>vkQueuePresentKHR</code>.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp">XrFrameEndInfo frameEndInfo{
+    .type = XR_TYPE_FRAME_END_INFO,
+    .displayTime = frameState.predictedDisplayTime,
+    .environmentBlendMode = chosenBlendMode,
+    .layerCount = <span class="hljs-number">1</span>,
+    .layers = &amp;layerPtr
+};
+xrEndFrame(xrSession, &amp;frameEndInfo);</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Instead of just "presenting" a single image, <code>xrEndFrame</code> takes an array of <strong>Composition Layers</strong>. The runtime’s compositor will stack these together at the very last microsecond, and can even perform <strong>Late-Stage Reprojection (LSR)</strong> to "tweak" your final image if the user’s head moved after you finished rendering.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_advanced_sub_frame_workloads_and_latency_monitoring"><a class="anchor" href="#_advanced_sub_frame_workloads_and_latency_monitoring"></a>Advanced: Sub-Frame Workloads and Latency Monitoring</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>While OpenXR handles the frame pacing, Vulkan allows you to implement more granular control:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Coordinating Sub-Frame Workloads</strong>: You can use Vulkan’s <strong>Timeline Semaphores</strong> to implement workloads that run asynchronously from the main XR lifecycle. For example, you can kick off a complex visibility or light-baking compute pass before calling <code>xrWaitFrame</code>, ensuring the GPU is busy while the CPU waits for the heartbeat.</p>
+</li>
+<li>
+<p><strong>Predicting GPU-side Latency</strong>: The runtime provides the display time, but you can use Vulkan <strong>Query Pools</strong> to measure your own GPU-side latency. This data allows you to dynamically adjust your engine’s internal prediction offset, providing a tighter alignment than generic runtime prediction.</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_the_engine_loop_summary"><a class="anchor" href="#_the_engine_loop_summary"></a>The Engine Loop Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our engine’s main loop now follows this precise rhythm:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Poll Events</strong>: Check for system messages (like "Headset Connected").</p>
+</li>
+<li>
+<p><strong>Wait</strong>: Sync with the runtime heartbeat and get the future <code>displayTime</code>.</p>
+</li>
+<li>
+<p><strong>Begin</strong>: Start the frame work.</p>
+</li>
+<li>
+<p><strong>Render</strong>: Use the future time to predict poses, record Vulkan commands, and submit them.</p>
+</li>
+<li>
+<p><strong>End</strong>: Hand the finished (or queued) layers back to the runtime for display.</p>
+</li>
+</ol>
+</div>
+<div class="admonitionblock tip">
+<table role="presentation">
+<tbody><tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+For more details, consult the official <a href="https://registry.khronos.org/OpenXR/specs/1.1/html/xpspec.html#xrWaitFrame">OpenXR Specification</a>, the <a href="https://docs.vulkan.org/guide/latest/index.html">Vulkan Guide</a>, and our <a href="00_introduction.adoc">main tutorial series</a>.
+</td>
+</tr>
+</tbody></table>
+</div>
+<div class="paragraph">
+<p><a href="01_introduction.html" class="xref page">Previous</a> | <a href="03_display_time_prediction.html" class="xref page">Next</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>

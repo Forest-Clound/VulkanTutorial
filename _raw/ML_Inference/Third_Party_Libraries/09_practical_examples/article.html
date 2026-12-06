@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Practical Examples :: Vulkan Documentation Project</title>
+</head>
+<body>
+<article class="doc">
+<h1 class="page">Practical Examples</h1>
+<aside class="toc embedded"><div class="toc-menu" role="navigation" aria-label="Contents"><h2>Contents</h2><ul><li data-level="1"><a href="#_introduction">Introduction</a></li><li data-level="1"><a href="#_example_1_desktop_object_detection_with_onnx_runtime">Example 1: Desktop Object Detection with ONNX Runtime</a><ul><li data-level="2"><a href="#_the_scenario">The Scenario</a></li><li data-level="2"><a href="#_architecture_overview">Architecture Overview</a></li><li data-level="2"><a href="#_step_1_setting_up_shared_memory">Step 1: Setting Up Shared Memory</a></li><li data-level="2"><a href="#_step_2_importing_into_opencl">Step 2: Importing into OpenCL</a></li><li data-level="2"><a href="#_step_3_setting_up_synchronization">Step 3: Setting Up Synchronization</a></li><li data-level="2"><a href="#_step_4_running_inference">Step 4: Running Inference</a></li><li data-level="2"><a href="#_step_5_the_main_loop">Step 5: The Main Loop</a></li><li data-level="2"><a href="#_key_takeaways">Key Takeaways</a></li></ul></li><li data-level="1"><a href="#_example_2_mobile_image_classification_with_tensorflow_lite">Example 2: Mobile Image Classification with TensorFlow Lite</a><ul><li data-level="2"><a href="#_the_scenario_2">The Scenario</a></li><li data-level="2"><a href="#_architecture_overview_2">Architecture Overview</a></li><li data-level="2"><a href="#_step_1_setting_up_ahardwarebuffer">Step 1: Setting Up AHardwareBuffer</a></li><li data-level="2"><a href="#_step_2_tensorflow_lite_integration">Step 2: TensorFlow Lite Integration</a></li><li data-level="2"><a href="#_step_3_the_android_main_loop">Step 3: The Android Main Loop</a></li><li data-level="2"><a href="#_key_takeaways_2">Key Takeaways</a></li></ul></li><li data-level="1"><a href="#_example_3_real_time_inference_pipeline">Example 3: Real-Time Inference Pipeline</a><ul><li data-level="2"><a href="#_the_challenge">The Challenge</a></li><li data-level="2"><a href="#_architecture">Architecture</a></li><li data-level="2"><a href="#_implementation">Implementation</a></li><li data-level="2"><a href="#_key_takeaways_3">Key Takeaways</a></li></ul></li><li data-level="1"><a href="#_common_pitfalls_and_solutions">Common Pitfalls and Solutions</a><ul><li data-level="2"><a href="#_pitfall_1_synchronization_bugs">Pitfall 1: Synchronization Bugs</a></li><li data-level="2"><a href="#_pitfall_2_format_mismatches">Pitfall 2: Format Mismatches</a></li><li data-level="2"><a href="#_pitfall_3_memory_leaks">Pitfall 3: Memory Leaks</a></li><li data-level="2"><a href="#_pitfall_4_platform_specific_issues">Pitfall 4: Platform-Specific Issues</a></li></ul></li><li data-level="1"><a href="#_summary">Summary</a></li></ul></div></aside><div class="sect1">
+<h2 id="_introduction"><a class="anchor" href="#_introduction"></a>Introduction</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Theory and concepts are essential, but nothing beats working code. You’ve learned about GPU resource sharing, data transfer optimization, and integration patterns. Now it’s time to see how these concepts come together in real applications.</p>
+</div>
+<div class="paragraph">
+<p>This chapter provides complete, working examples of integrating ML inference libraries with Vulkan applications. We’ll build three practical examples: a desktop application using ONNX Runtime with shared GPU memory, a mobile application using TensorFlow Lite on Android, and a real-time inference pipeline that processes frames at 60 FPS. Each example includes full code, detailed explanations, and practical guidance on common pitfalls and solutions.</p>
+</div>
+<div class="paragraph">
+<p>These aren’t toy examples—they’re production-ready patterns you can adapt to your own applications. The code is complete enough to compile and run, but focused enough to understand. Let’s dive in.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_example_1_desktop_object_detection_with_onnx_runtime"><a class="anchor" href="#_example_1_desktop_object_detection_with_onnx_runtime"></a>Example 1: Desktop Object Detection with ONNX Runtime</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our first example demonstrates the most common desktop scenario: running object detection on rendered frames using ONNX Runtime with OpenCL execution provider, sharing GPU memory between Vulkan and OpenCL.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_scenario"><a class="anchor" href="#_the_scenario"></a>The Scenario</h3>
+<div class="paragraph">
+<p>You’re building a game or graphics application that renders a 3D scene. You want to run object detection on each frame to identify objects in the scene—maybe for gameplay mechanics, analytics, or debugging. The naive approach (render, read back to CPU, upload to ML library, run inference, read back results) is too slow. Instead, we’ll share GPU memory directly.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_architecture_overview"><a class="anchor" href="#_architecture_overview"></a>Architecture Overview</h3>
+<div class="paragraph">
+<p>Before we dive into code, let’s understand how the pieces fit together. Think of this as a relay race where Vulkan and OpenCL pass the baton (GPU memory) back and forth, but instead of runners physically handing off a baton, they use semaphores to signal "I’m done, you can go now."</p>
+</div>
+<div class="paragraph">
+<p>Here’s the flow:</p>
+</div>
+<div class="paragraph">
+<p>Vulkan renders your 3D scene to a special texture—one that’s allocated with external memory support so OpenCL can access it. When rendering finishes, Vulkan signals a semaphore. OpenCL, which has been waiting on that semaphore, wakes up and tells ONNX Runtime "the data is ready." ONNX Runtime runs inference directly on that shared texture—no copying to CPU, no uploading back to GPU. When inference completes, OpenCL signals another semaphore. Vulkan waits on that semaphore before using the results.</p>
+</div>
+<div class="paragraph">
+<p>The beauty of this approach? Everything stays on the GPU. Zero CPU roundtrips. The data never leaves GPU memory, and the CPU is only involved in coordinating the work, not moving data around.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_1_setting_up_shared_memory"><a class="anchor" href="#_step_1_setting_up_shared_memory"></a>Step 1: Setting Up Shared Memory</h3>
+<div class="paragraph">
+<p>The foundation of this entire approach is creating a Vulkan image that OpenCL can access. This isn’t your typical Vulkan image—it needs special flags that tell Vulkan "other APIs will need to access this memory." On Windows, we’ll export a Win32 handle; on Linux, we’ll export a file descriptor. Both serve the same purpose: giving OpenCL a way to reference the same physical GPU memory.</p>
+</div>
+<div class="paragraph">
+<p>Here’s how we set it up:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 1 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">SharedRenderTarget</span> {</span>
+<span class="hljs-keyword">public</span>:
+    vk::raii::Image image = <span class="hljs-literal">nullptr</span>;
+    vk::raii::DeviceMemory memory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::ImageView imageView = <span class="hljs-literal">nullptr</span>;
+
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _WIN32</span>
+    HANDLE memoryHandle;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+    <span class="hljs-keyword">int</span> memoryFd;
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::Device&amp; device, <span class="hljs-keyword">const</span> vk::raii::PhysicalDevice&amp; physicalDevice,
+                <span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height)</span> </span>{
+        <span class="hljs-comment">// Create image with external memory support</span>
+        vk::ExternalMemoryImageCreateInfo externalInfo{
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _WIN32</span>
+            .handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueWin32
+#<span class="hljs-keyword">else</span>
+            .handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd
+#endif
+        };
+
+        vk::ImageCreateInfo imageInfo{
+            .pNext = &amp;externalInfo,
+            .imageType = vk::ImageType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .extent = {width, height, <span class="hljs-number">1</span>},
+            .mipLevels = <span class="hljs-number">1</span>,
+            .arrayLayers = <span class="hljs-number">1</span>,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eColorAttachment |
+                     vk::ImageUsageFlagBits::eSampled,
+            .sharingMode = vk::SharingMode::eExclusive,
+            .initialLayout = vk::ImageLayout::eUndefined
+        };
+
+        image = vk::raii::Image(device, imageInfo);
+
+        <span class="hljs-comment">// Allocate memory with export support</span>
+        vk::MemoryRequirements memReqs = image.getMemoryRequirements();
+
+        vk::ExportMemoryAllocateInfo exportAllocInfo{
+            .handleTypes = externalInfo.handleTypes
+        };
+
+        vk::MemoryAllocateInfo allocInfo{
+            .pNext = &amp;exportAllocInfo,
+            .allocationSize = memReqs.size,
+            .memoryTypeIndex = findMemoryType(physicalDevice, memReqs.memoryTypeBits,
+                                             vk::MemoryPropertyFlagBits::eDeviceLocal)
+        };
+
+        memory = vk::raii::DeviceMemory(device, allocInfo);
+        image.bindMemory(*memory, <span class="hljs-number">0</span>);
+
+        <span class="hljs-comment">// Export memory handle</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _WIN32</span>
+        vk::MemoryGetWin32HandleInfoKHR handleInfo{
+            .memory = *memory,
+            .handleType = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueWin32
+        };
+        memoryHandle = device.getMemoryWin32HandleKHR(handleInfo);
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+        vk::MemoryGetFdInfoKHR fdInfo{
+            .memory = *memory,
+            .handleType = vk::ExternalMemoryHandleTypeFlagBits::eOpaqueFd
+        };
+        memoryFd = device.getMemoryFdKHR(fdInfo);
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+        <span class="hljs-comment">// Create image view</span>
+        vk::ImageViewCreateInfo viewInfo{
+            .image = *image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = vk::Format::eR8G8B8A8Unorm,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>}
+        };
+
+        imageView = vk::raii::ImageView(device, viewInfo);
+        <span class="hljs-comment">// RAII handles cleanup automatically</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_importing_into_opencl"><a class="anchor" href="#_step_2_importing_into_opencl"></a>Step 2: Importing into OpenCL</h3>
+<div class="paragraph">
+<p>Now that we have a Vulkan image with an exported handle, we need to tell OpenCL about it. OpenCL has its own way of thinking about memory—it uses "external memory" objects that wrap handles from other APIs. We’ll import the handle and create an OpenCL image object that references the same physical GPU memory.</p>
+</div>
+<div class="paragraph">
+<p>Think of this step as translating between Vulkan’s language and OpenCL’s language. Both are talking about the same physical memory, but they use different vocabulary to describe it.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 2 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">OpenCLSharedMemory</span> {</span>
+<span class="hljs-keyword">public</span>:
+    cl_mem clImage;
+    cl_context clContext;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">importFromVulkan</span><span class="hljs-params">(<span class="hljs-keyword">const</span> SharedRenderTarget&amp; vulkanTarget,
+                         <span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height,
+                         cl_context context)</span> </span>{
+        clContext = context;
+
+        <span class="hljs-comment">// Import external memory using cl_khr_external_memory</span>
+        cl_mem_properties_khr props[] = {
+#ifdef _WIN32
+            CL_EXTERNAL_MEMORY_HANDLE_OPAQUE_WIN32_KHR,
+            (cl_mem_properties_khr)vulkanTarget.memoryHandle,
+#<span class="hljs-keyword">else</span>
+            CL_EXTERNAL_MEMORY_HANDLE_OPAQUE_FD_KHR,
+            (cl_mem_properties_khr)vulkanTarget.memoryFd,
+#endif
+            <span class="hljs-number">0</span>
+        };
+
+        <span class="hljs-comment">// Create OpenCL image descriptor</span>
+        cl_image_format format;
+        format.image_channel_order = CL_RGBA;
+        format.image_channel_data_type = CL_UNORM_INT8;
+
+        cl_image_desc desc = {};
+        desc.image_type = CL_MEM_OBJECT_IMAGE2D;
+        desc.image_width = width;
+        desc.image_height = height;
+        desc.image_depth = <span class="hljs-number">1</span>;
+        desc.image_array_size = <span class="hljs-number">1</span>;
+        desc.image_row_pitch = <span class="hljs-number">0</span>;
+        desc.image_slice_pitch = <span class="hljs-number">0</span>;
+        desc.num_mip_levels = <span class="hljs-number">0</span>;
+        desc.num_samples = <span class="hljs-number">0</span>;
+
+        cl_int err;
+        clImage = clCreateImageWithProperties(
+            clContext, props, CL_MEM_READ_WRITE, &amp;format, &amp;desc, <span class="hljs-literal">nullptr</span>, &amp;err);
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_3_setting_up_synchronization"><a class="anchor" href="#_step_3_setting_up_synchronization"></a>Step 3: Setting Up Synchronization</h3>
+<div class="paragraph">
+<p>Sharing memory is only half the battle. We also need to coordinate timing—Vulkan can’t start rendering to the texture while OpenCL is reading from it, and OpenCL can’t start inference until Vulkan finishes rendering. This is where semaphores come in.</p>
+</div>
+<div class="paragraph">
+<p>Just like we exported memory handles, we’ll export semaphore handles that both Vulkan and OpenCL can use. Vulkan signals a semaphore when it’s done rendering, OpenCL waits on that semaphore before starting inference, then OpenCL signals another semaphore when inference completes, and Vulkan waits on that before using the results. It’s a carefully choreographed dance that keeps both APIs from stepping on each other’s toes.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 3 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ExternalSemaphore</span> {</span>
+<span class="hljs-keyword">public</span>:
+    vk::raii::Semaphore vkSemaphore = <span class="hljs-literal">nullptr</span>;
+    cl_semaphore_khr clSemaphore;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::Device&amp; device, cl_context clContext)</span> </span>{
+        <span class="hljs-comment">// Create Vulkan semaphore with export support</span>
+        vk::ExportSemaphoreCreateInfo exportInfo{
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _WIN32</span>
+            .handleTypes = vk::ExternalSemaphoreHandleTypeFlagBits::eOpaqueWin32
+#<span class="hljs-keyword">else</span>
+            .handleTypes = vk::ExternalSemaphoreHandleTypeFlagBits::eOpaqueFd
+#endif
+        };
+
+        vk::SemaphoreCreateInfo semInfo{
+            .pNext = &amp;exportInfo
+        };
+
+        vkSemaphore = vk::raii::Semaphore(device, semInfo);
+
+        <span class="hljs-comment">// Export and import into OpenCL</span>
+<span class="hljs-meta">#<span class="hljs-meta-keyword">ifdef</span> _WIN32</span>
+        vk::SemaphoreGetWin32HandleInfoKHR handleInfo{
+            .semaphore = *vkSemaphore,
+            .handleType = vk::ExternalSemaphoreHandleTypeFlagBits::eOpaqueWin32
+        };
+
+        HANDLE semHandle = device.getSemaphoreWin32HandleKHR(handleInfo);
+
+        cl_semaphore_properties_khr props[] = {
+            CL_SEMAPHORE_EXPORT_HANDLE_TYPES_KHR,
+            CL_SEMAPHORE_HANDLE_OPAQUE_WIN32_KHR,
+            (cl_semaphore_properties_khr)semHandle,
+            <span class="hljs-number">0</span>
+        };
+<span class="hljs-meta">#<span class="hljs-meta-keyword">else</span></span>
+        vk::SemaphoreGetFdInfoKHR fdInfo{
+            .semaphore = *vkSemaphore,
+            .handleType = vk::ExternalSemaphoreHandleTypeFlagBits::eOpaqueFd
+        };
+
+        <span class="hljs-keyword">int</span> semFd = device.getSemaphoreFdKHR(fdInfo);
+
+        cl_semaphore_properties_khr props[] = {
+            CL_SEMAPHORE_EXPORT_HANDLE_TYPES_KHR,
+            CL_SEMAPHORE_HANDLE_OPAQUE_FD_KHR,
+            (cl_semaphore_properties_khr)semFd,
+            <span class="hljs-number">0</span>
+        };
+<span class="hljs-meta">#<span class="hljs-meta-keyword">endif</span></span>
+
+        cl_int err;
+        clSemaphore = clCreateSemaphoreWithPropertiesKHR(clContext, props, &amp;err);
+        <span class="hljs-comment">// RAII handles Vulkan semaphore cleanup automatically</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_4_running_inference"><a class="anchor" href="#_step_4_running_inference"></a>Step 4: Running Inference</h3>
+<div class="paragraph">
+<p>With shared memory and synchronization in place, we’re ready for the main event: running inference. ONNX Runtime needs to be configured to use OpenCL as its execution provider, and we need to tell it to use our shared memory for input. The key insight here is that ONNX Runtime can create tensors directly from OpenCL memory—we don’t need to copy data into ONNX Runtime’s own buffers.</p>
+</div>
+<div class="paragraph">
+<p>Here’s how we wire it all together:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 4 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">ObjectDetector</span> {</span>
+<span class="hljs-keyword">private</span>:
+    Ort::Env env;
+    Ort::Session session;
+    Ort::SessionOptions sessionOptions;
+    cl_command_queue clQueue;
+
+<span class="hljs-keyword">public</span>:
+    ObjectDetector(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; modelPath, cl_command_queue <span class="hljs-built_in">queue</span>)
+        : env(ORT_LOGGING_LEVEL_WARNING, <span class="hljs-string">"ObjectDetector"</span>), clQueue(<span class="hljs-built_in">queue</span>) {
+
+        <span class="hljs-comment">// Configure ONNX Runtime to use OpenCL</span>
+        <span class="hljs-comment">// Note: ONNX Runtime OpenCL provider configuration</span>
+        sessionOptions.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+
+        <span class="hljs-comment">// Load model</span>
+        session = Ort::Session(env, modelPath.c_str(), sessionOptions);
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">runInference</span><span class="hljs-params">(<span class="hljs-keyword">const</span> OpenCLSharedMemory&amp; sharedMem,
+                     <span class="hljs-keyword">const</span> ExternalSemaphore&amp; renderComplete,
+                     <span class="hljs-keyword">const</span> ExternalSemaphore&amp; inferenceComplete,
+                     <span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height)</span> </span>{
+
+        <span class="hljs-comment">// Wait for Vulkan rendering to complete</span>
+        clEnqueueWaitSemaphoresKHR(clQueue, <span class="hljs-number">1</span>, &amp;renderComplete.clSemaphore,
+                                   <span class="hljs-literal">nullptr</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Prepare input tensor from shared memory</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">int64_t</span>&gt; inputShape = {<span class="hljs-number">1</span>, <span class="hljs-number">3</span>, height, width};
+        <span class="hljs-function">Ort::MemoryInfo <span class="hljs-title">memInfo</span><span class="hljs-params">(<span class="hljs-string">"OpenCL"</span>, OrtDeviceAllocator, <span class="hljs-number">0</span>, OrtMemTypeDefault)</span></span>;
+
+        <span class="hljs-comment">// Note: In practice, you'd convert the RGBA image to the format</span>
+        <span class="hljs-comment">// your model expects (e.g., RGB, normalized). This might involve</span>
+        <span class="hljs-comment">// an OpenCL kernel to preprocess the data.</span>
+
+        <span class="hljs-comment">// Run inference (simplified - actual code would handle preprocessing)</span>
+        <span class="hljs-keyword">auto</span> inputTensor = Ort::Value::CreateTensor(memInfo,
+            <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-keyword">float</span>*&gt;(sharedMem.clImage),
+            width * height * <span class="hljs-number">3</span>,
+            inputShape.data(), inputShape.size(),
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
+
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* inputNames[] = {<span class="hljs-string">"input"</span>};
+        <span class="hljs-keyword">const</span> <span class="hljs-keyword">char</span>* outputNames[] = {<span class="hljs-string">"output"</span>};
+
+        <span class="hljs-keyword">auto</span> outputs = session.Run(Ort::RunOptions{<span class="hljs-literal">nullptr</span>},
+                                  inputNames, &amp;inputTensor, <span class="hljs-number">1</span>,
+                                  outputNames, <span class="hljs-number">1</span>);
+
+        <span class="hljs-comment">// Signal inference complete</span>
+        clEnqueueSignalSemaphoresKHR(clQueue, <span class="hljs-number">1</span>, &amp;inferenceComplete.clSemaphore,
+                                     <span class="hljs-literal">nullptr</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">nullptr</span>, <span class="hljs-literal">nullptr</span>);
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_5_the_main_loop"><a class="anchor" href="#_step_5_the_main_loop"></a>Step 5: The Main Loop</h3>
+<div class="paragraph">
+<p>Now let’s see how all these pieces work together in a real render loop. Each frame, we’ll render with Vulkan, signal that rendering is complete, let OpenCL run inference on the shared texture, wait for inference to complete, and then use the results. The beauty of this approach is that once everything is set up, the per-frame overhead is minimal—just signaling and waiting on semaphores, which are GPU-side operations.</p>
+</div>
+<div class="paragraph">
+<p>Here’s the complete loop:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 5 (scrollable)"><span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderLoop</span><span class="hljs-params">()</span> </span>{
+    SharedRenderTarget renderTarget;
+    renderTarget.create(device, physicalDevice, <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+
+    OpenCLSharedMemory clMemory;
+    clMemory.importFromVulkan(renderTarget, <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>, clContext);
+
+    ExternalSemaphore renderComplete, inferenceComplete;
+    renderComplete.create(device);
+    inferenceComplete.create(device);
+
+    <span class="hljs-function">ObjectDetector <span class="hljs-title">detector</span><span class="hljs-params">(<span class="hljs-string">"yolov5.onnx"</span>)</span></span>;
+
+    <span class="hljs-keyword">while</span> (!shouldClose()) {
+        <span class="hljs-comment">// Vulkan: Render scene</span>
+        vk::raii::CommandBuffer cmd = beginFrame();
+        renderScene(*cmd, *renderTarget.imageView);
+        endFrame(*cmd, *renderComplete.vkSemaphore);
+
+        <span class="hljs-comment">// OpenCL/ONNX: Run inference (async)</span>
+        detector.runInference(clMemory, renderComplete, inferenceComplete,
+                            <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+
+        <span class="hljs-comment">// Vulkan: Use results (waits for inference)</span>
+        vk::raii::CommandBuffer postCmd = beginCommandBuffer();
+        <span class="hljs-comment">// ... use inference results for visualization, gameplay, etc ...</span>
+        submitWithWait(*postCmd, *inferenceComplete.vkSemaphore);
+
+        present();
+    }
+    <span class="hljs-comment">// RAII handles cleanup of all Vulkan resources automatically</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_key_takeaways"><a class="anchor" href="#_key_takeaways"></a>Key Takeaways</h3>
+<div class="paragraph">
+<p>Let’s step back and appreciate what we’ve built here. We started with a fundamental problem: running ML inference on rendered frames is too slow if you’re constantly copying data between CPU and GPU. The solution required coordinating two different GPU APIs—Vulkan and OpenCL—to work with the same physical memory.</p>
+</div>
+<div class="paragraph">
+<p>We allocated Vulkan memory with special flags that let us export handles to other APIs. Those handles (Win32 handles on Windows, file descriptors on Linux) gave OpenCL a way to reference the same memory. We created external semaphores using the same export-and-import pattern, giving both APIs a way to coordinate timing without CPU involvement.</p>
+</div>
+<div class="paragraph">
+<p>The payoff? Zero-copy inference that runs entirely on the GPU. Vulkan renders, signals a semaphore, OpenCL runs inference on the shared texture, signals completion, and Vulkan continues. No data ever touches CPU memory. The CPU is just orchestrating the work, not moving data around. For real-time applications, this makes the difference between feasible and infeasible.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_example_2_mobile_image_classification_with_tensorflow_lite"><a class="anchor" href="#_example_2_mobile_image_classification_with_tensorflow_lite"></a>Example 2: Mobile Image Classification with TensorFlow Lite</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our second example targets Android, using TensorFlow Lite with GPU delegate to classify images from the camera or rendered frames.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_scenario_2"><a class="anchor" href="#_the_scenario_2"></a>The Scenario</h3>
+<div class="paragraph">
+<p>You’re building an Android app that needs real-time image classification—maybe an AR application, a visual search tool, or a game with computer vision features. You’re using Vulkan for rendering and want to integrate ML inference efficiently.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_architecture_overview_2"><a class="anchor" href="#_architecture_overview_2"></a>Architecture Overview</h3>
+<div class="paragraph">
+<p>Android provides its own mechanism for sharing GPU memory between different APIs: AHardwareBuffer. Think of it as Android’s answer to the external memory problem we solved on desktop with Win32 handles and file descriptors. AHardwareBuffer is a system-level abstraction that any Android API can use—Vulkan, OpenGL ES, the camera system, the media codecs, and yes, TensorFlow Lite’s GPU delegate.</p>
+</div>
+<div class="paragraph">
+<p>The flow is simpler than the desktop example because Android designed AHardwareBuffer specifically for this kind of sharing. Vulkan renders to an image backed by an AHardwareBuffer, TensorFlow Lite’s GPU delegate accesses that same AHardwareBuffer for inference, and the results are ready for the next frame. No manual handle exporting, no platform-specific code paths—Android handles the complexity for us.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_1_setting_up_ahardwarebuffer"><a class="anchor" href="#_step_1_setting_up_ahardwarebuffer"></a>Step 1: Setting Up AHardwareBuffer</h3>
+<div class="paragraph">
+<p>The first step is creating an AHardwareBuffer and importing it into Vulkan. We allocate the AHardwareBuffer with usage flags that tell Android we’ll use it for GPU rendering and as a data buffer (for TensorFlow Lite to read). Then we query Vulkan for the properties of this buffer—what format it actually uses, how much memory it needs—and create a Vulkan image that wraps it.</p>
+</div>
+<div class="paragraph">
+<p>This is more straightforward than the desktop approach because Android’s APIs are designed to work together. The platform handles the complexity of making sure different APIs can access the same memory safely.</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 6 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">AndroidSharedImage</span> {</span>
+<span class="hljs-keyword">public</span>:
+    AHardwareBuffer* hardwareBuffer;
+    vk::raii::Image image = <span class="hljs-literal">nullptr</span>;
+    vk::raii::DeviceMemory memory = <span class="hljs-literal">nullptr</span>;
+    vk::raii::ImageView imageView = <span class="hljs-literal">nullptr</span>;
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">create</span><span class="hljs-params">(<span class="hljs-keyword">const</span> vk::raii::Device&amp; device, <span class="hljs-keyword">uint32_t</span> width, <span class="hljs-keyword">uint32_t</span> height)</span> </span>{
+        <span class="hljs-comment">// Create AHardwareBuffer</span>
+        AHardwareBuffer_Desc bufferDesc = {};
+        bufferDesc.width = width;
+        bufferDesc.height = height;
+        bufferDesc.layers = <span class="hljs-number">1</span>;
+        bufferDesc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+        bufferDesc.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                          AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
+                          AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER;
+
+        AHardwareBuffer_allocate(&amp;bufferDesc, &amp;hardwareBuffer);
+
+        <span class="hljs-comment">// Import into Vulkan</span>
+        vk::AndroidHardwareBufferFormatPropertiesANDROID formatInfo{};
+
+        vk::AndroidHardwareBufferPropertiesANDROID properties{
+            .pNext = &amp;formatInfo
+        };
+
+        properties = device.getAndroidHardwareBufferPropertiesANDROID(hardwareBuffer);
+
+        <span class="hljs-comment">// Create Vulkan image</span>
+        vk::ExternalMemoryImageCreateInfo externalInfo{
+            .handleTypes = vk::ExternalMemoryHandleTypeFlagBits::eAndroidHardwareBufferANDROID
+        };
+
+        vk::ImageCreateInfo imageInfo{
+            .pNext = &amp;externalInfo,
+            .imageType = vk::ImageType::e2D,
+            .format = formatInfo.format,
+            .extent = {width, height, <span class="hljs-number">1</span>},
+            .mipLevels = <span class="hljs-number">1</span>,
+            .arrayLayers = <span class="hljs-number">1</span>,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eColorAttachment |
+                     vk::ImageUsageFlagBits::eSampled
+        };
+
+        image = vk::raii::Image(device, imageInfo);
+
+        <span class="hljs-comment">// Allocate and bind memory</span>
+        vk::ImportAndroidHardwareBufferInfoANDROID importInfo{
+            .buffer = hardwareBuffer
+        };
+
+        vk::MemoryAllocateInfo allocInfo{
+            .pNext = &amp;importInfo,
+            .allocationSize = properties.allocationSize,
+            .memoryTypeIndex = findMemoryType(properties.memoryTypeBits,
+                                             vk::MemoryPropertyFlagBits::eDeviceLocal)
+        };
+
+        memory = vk::raii::DeviceMemory(device, allocInfo);
+        image.bindMemory(*memory, <span class="hljs-number">0</span>);
+
+        <span class="hljs-comment">// Create image view</span>
+        vk::ImageViewCreateInfo viewInfo{
+            .image = *image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = formatInfo.format,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>}
+        };
+
+        imageView = vk::raii::ImageView(device, viewInfo);
+        <span class="hljs-comment">// RAII handles Vulkan cleanup automatically</span>
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_2_tensorflow_lite_integration"><a class="anchor" href="#_step_2_tensorflow_lite_integration"></a>Step 2: TensorFlow Lite Integration</h3>
+<div class="paragraph">
+<p>Set up TensorFlow Lite with GPU delegate:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 7 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">TFLiteClassifier</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;tflite::FlatBufferModel&gt; model;
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">unique_ptr</span>&lt;tflite::Interpreter&gt; interpreter;
+    TfLiteDelegate* gpuDelegate;
+
+<span class="hljs-keyword">public</span>:
+    TFLiteClassifier(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; modelPath) {
+        <span class="hljs-comment">// Load model</span>
+        model = tflite::FlatBufferModel::BuildFromFile(modelPath.c_str());
+
+        <span class="hljs-comment">// Create interpreter</span>
+        tflite::ops::builtin::BuiltinOpResolver resolver;
+        <span class="hljs-function">tflite::InterpreterBuilder <span class="hljs-title">builder</span><span class="hljs-params">(*model, resolver)</span></span>;
+        builder(&amp;interpreter);
+
+        <span class="hljs-comment">// Create GPU delegate</span>
+        TfLiteGpuDelegateOptionsV2 options = TfLiteGpuDelegateOptionsV2Default();
+        options.inference_priority1 = TFLITE_GPU_INFERENCE_PRIORITY_MIN_LATENCY;
+        options.inference_priority2 = TFLITE_GPU_INFERENCE_PRIORITY_MIN_MEMORY_USAGE;
+
+        gpuDelegate = TfLiteGpuDelegateV2Create(&amp;options);
+        interpreter-&gt;ModifyGraphWithDelegate(gpuDelegate);
+
+        <span class="hljs-comment">// Allocate tensors</span>
+        interpreter-&gt;AllocateTensors();
+    }
+
+    <span class="hljs-function"><span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt; <span class="hljs-title">classify</span><span class="hljs-params">(AHardwareBuffer* inputBuffer)</span> </span>{
+        <span class="hljs-comment">// Get input tensor</span>
+        <span class="hljs-keyword">int</span> input = interpreter-&gt;inputs()[<span class="hljs-number">0</span>];
+        TfLiteTensor* inputTensor = interpreter-&gt;tensor(input);
+
+        <span class="hljs-comment">// Copy from AHardwareBuffer to input tensor</span>
+        <span class="hljs-comment">// (In practice, TFLite GPU delegate can work directly with AHardwareBuffer</span>
+        <span class="hljs-comment">//  for zero-copy operation, but the API is more complex)</span>
+        <span class="hljs-keyword">void</span>* inputData = inputTensor-&gt;data.raw;
+
+        <span class="hljs-comment">// Lock AHardwareBuffer for reading</span>
+        <span class="hljs-keyword">void</span>* bufferData;
+        AHardwareBuffer_lock(inputBuffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN,
+                            <span class="hljs-number">-1</span>, <span class="hljs-literal">nullptr</span>, &amp;bufferData);
+
+        <span class="hljs-comment">// Copy data (or better: use GPU delegate's direct buffer access)</span>
+        <span class="hljs-built_in">memcpy</span>(inputData, bufferData, inputTensor-&gt;bytes);
+
+        AHardwareBuffer_unlock(inputBuffer, <span class="hljs-literal">nullptr</span>);
+
+        <span class="hljs-comment">// Run inference</span>
+        interpreter-&gt;Invoke();
+
+        <span class="hljs-comment">// Get output</span>
+        <span class="hljs-keyword">int</span> output = interpreter-&gt;outputs()[<span class="hljs-number">0</span>];
+        TfLiteTensor* outputTensor = interpreter-&gt;tensor(output);
+        <span class="hljs-keyword">float</span>* outputData = outputTensor-&gt;data.f;
+
+        <span class="hljs-keyword">return</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt;(outputData,
+                                 outputData + outputTensor-&gt;bytes / <span class="hljs-keyword">sizeof</span>(<span class="hljs-keyword">float</span>));
+    }
+
+    ~TFLiteClassifier() {
+        TfLiteGpuDelegateV2Delete(gpuDelegate);
+    }
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_step_3_the_android_main_loop"><a class="anchor" href="#_step_3_the_android_main_loop"></a>Step 3: The Android Main Loop</h3>
+<div class="paragraph">
+<p>Integrate with Android activity:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 8 (scrollable)"><span class="hljs-comment">// In your Android native activity</span>
+<span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">renderAndClassify</span><span class="hljs-params">()</span> </span>{
+    AndroidSharedImage sharedImage;
+    sharedImage.create(device, <span class="hljs-number">224</span>, <span class="hljs-number">224</span>); <span class="hljs-comment">// Model input size</span>
+
+    <span class="hljs-function">TFLiteClassifier <span class="hljs-title">classifier</span><span class="hljs-params">(<span class="hljs-string">"mobilenet_v2.tflite"</span>)</span></span>;
+
+    <span class="hljs-keyword">while</span> (running) {
+        <span class="hljs-comment">// Render to shared image</span>
+        vk::raii::CommandBuffer cmd = beginFrame();
+        renderToTexture(*cmd, *sharedImage.imageView);
+        endFrame(*cmd);
+
+        <span class="hljs-comment">// Wait for rendering to complete</span>
+        graphicsQueue.waitIdle();
+
+        <span class="hljs-comment">// Run classification</span>
+        <span class="hljs-keyword">auto</span> results = classifier.classify(sharedImage.hardwareBuffer);
+
+        <span class="hljs-comment">// Process results</span>
+        <span class="hljs-keyword">int</span> topClass = <span class="hljs-built_in">std</span>::max_element(results.begin(), results.end()) - results.begin();
+        <span class="hljs-keyword">float</span> confidence = results[topClass];
+
+        <span class="hljs-comment">// Update UI or game logic based on classification</span>
+        updateGameLogic(topClass, confidence);
+
+        present();
+    }
+    <span class="hljs-comment">// RAII handles cleanup of Vulkan resources automatically</span>
+}</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_key_takeaways_2"><a class="anchor" href="#_key_takeaways_2"></a>Key Takeaways</h3>
+<div class="paragraph">
+<p>This example demonstrates:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Using AHardwareBuffer for memory sharing on Android</p>
+</li>
+<li>
+<p>Importing AHardwareBuffer into Vulkan</p>
+</li>
+<li>
+<p>Setting up TensorFlow Lite with GPU delegate</p>
+</li>
+<li>
+<p>Running inference on shared memory</p>
+</li>
+<li>
+<p>Integrating with Android’s native activity lifecycle</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The pattern is similar to desktop but uses Android-specific APIs for memory sharing.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_example_3_real_time_inference_pipeline"><a class="anchor" href="#_example_3_real_time_inference_pipeline"></a>Example 3: Real-Time Inference Pipeline</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Our final example shows how to build a high-performance pipeline that processes frames at 60 FPS, using pipelining and async execution to hide latency.</p>
+</div>
+<div class="sect2">
+<h3 id="_the_challenge"><a class="anchor" href="#_the_challenge"></a>The Challenge</h3>
+<div class="paragraph">
+<p>Running ML inference every frame at 60 FPS means you have 16.67ms per frame. If inference takes 10ms, you can’t do it synchronously—you’d miss your frame budget. The solution: pipeline multiple frames, so inference for frame N runs while you’re rendering frame N+1.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_architecture"><a class="anchor" href="#_architecture"></a>Architecture</h3>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-none hljs">Frame 0: Render → Transfer → Inference
+Frame 1:          Render → Transfer → Inference
+Frame 2:                   Render → Transfer → Inference</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+<div class="paragraph">
+<p>Each stage runs in parallel with other stages of other frames.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_implementation"><a class="anchor" href="#_implementation"></a>Implementation</h3>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-cpp hljs" data-lang="cpp" tabindex="0" role="region" aria-label="Code sample 10 (scrollable)"><span class="hljs-class"><span class="hljs-keyword">class</span> <span class="hljs-title">PipelinedInference</span> {</span>
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-keyword">static</span> <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">int</span> FRAMES_IN_FLIGHT = <span class="hljs-number">3</span>;
+
+    <span class="hljs-class"><span class="hljs-keyword">struct</span> <span class="hljs-title">FrameResources</span> {</span>
+        SharedRenderTarget renderTarget;
+        OpenCLSharedMemory clMemory;
+        ExternalSemaphore renderComplete;
+        ExternalSemaphore inferenceComplete;
+        vk::raii::Fence frameFence = <span class="hljs-literal">nullptr</span>;
+
+        <span class="hljs-comment">// Inference results (read asynchronously)</span>
+        <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt; results;
+        <span class="hljs-built_in">std</span>::atomic&lt;<span class="hljs-keyword">bool</span>&gt; resultsReady{<span class="hljs-literal">false</span>};
+    };
+
+    <span class="hljs-built_in">std</span>::<span class="hljs-built_in">array</span>&lt;FrameResources, FRAMES_IN_FLIGHT&gt; frames;
+    <span class="hljs-keyword">int</span> currentFrame = <span class="hljs-number">0</span>;
+    ObjectDetector detector;
+
+<span class="hljs-keyword">public</span>:
+    PipelinedInference(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">string</span>&amp; modelPath)
+        : detector(modelPath) {
+
+        <span class="hljs-comment">// Initialize all frame resources</span>
+        <span class="hljs-keyword">for</span> (<span class="hljs-keyword">int</span> i = <span class="hljs-number">0</span>; i &lt; FRAMES_IN_FLIGHT; i++) {
+            frames[i].renderTarget.create(device, physicalDevice, <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+            frames[i].clMemory.importFromVulkan(frames[i].renderTarget, <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+            frames[i].renderComplete.create(device);
+            frames[i].inferenceComplete.create(device);
+
+            vk::FenceCreateInfo fenceInfo{
+                .flags = vk::FenceCreateFlagBits::eSignaled  <span class="hljs-comment">// Start signaled</span>
+            };
+            frames[i].frameFence = vk::raii::Fence(device, fenceInfo);
+        }
+    }
+
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">processFrame</span><span class="hljs-params">()</span> </span>{
+        <span class="hljs-keyword">auto</span>&amp; frame = frames[currentFrame];
+
+        <span class="hljs-comment">// Wait for this frame's resources to be available</span>
+        vk::Result result = device.waitForFences(*frame.frameFence, VK_TRUE, UINT64_MAX);
+        device.resetFences(*frame.frameFence);
+
+        <span class="hljs-comment">// Check if previous inference results are ready</span>
+        <span class="hljs-keyword">if</span> (frame.resultsReady.load()) {
+            <span class="hljs-comment">// Use results from 3 frames ago</span>
+            processInferenceResults(frame.results);
+            frame.resultsReady.store(<span class="hljs-literal">false</span>);
+        }
+
+        <span class="hljs-comment">// Render current frame</span>
+        vk::raii::CommandBuffer cmd = beginFrame();
+        renderScene(*cmd, *frame.renderTarget.imageView);
+        endFrame(*cmd, *frame.renderComplete.vkSemaphore);
+
+        <span class="hljs-comment">// Launch inference asynchronously</span>
+        <span class="hljs-built_in">std</span>::thread([<span class="hljs-keyword">this</span>, &amp;frame]() {
+            detector.runInference(frame.clMemory,
+                                frame.renderComplete,
+                                frame.inferenceComplete,
+                                <span class="hljs-number">1920</span>, <span class="hljs-number">1080</span>);
+
+            <span class="hljs-comment">// Read results (this blocks until inference completes)</span>
+            frame.results = detector.getResults();
+            frame.resultsReady.store(<span class="hljs-literal">true</span>);
+        }).detach();
+
+        <span class="hljs-comment">// Signal fence when inference completes</span>
+        <span class="hljs-comment">// (In practice, you'd use a callback or poll the semaphore)</span>
+        vk::Semaphore waitSemaphore = *frame.inferenceComplete.vkSemaphore;
+        vk::PipelineStageFlags waitStage = vk::PipelineStageFlagBits::eAllCommands;
+
+        vk::SubmitInfo submitInfo{
+            .waitSemaphoreCount = <span class="hljs-number">1</span>,
+            .pWaitSemaphores = &amp;waitSemaphore,
+            .pWaitDstStageMask = &amp;waitStage
+        };
+
+        graphicsQueue.submit(submitInfo, *frame.frameFence);
+
+        <span class="hljs-comment">// Move to next frame</span>
+        currentFrame = (currentFrame + <span class="hljs-number">1</span>) % FRAMES_IN_FLIGHT;
+
+        present();
+    }
+
+<span class="hljs-keyword">private</span>:
+    <span class="hljs-function"><span class="hljs-keyword">void</span> <span class="hljs-title">processInferenceResults</span><span class="hljs-params">(<span class="hljs-keyword">const</span> <span class="hljs-built_in">std</span>::<span class="hljs-built_in">vector</span>&lt;<span class="hljs-keyword">float</span>&gt;&amp; results)</span> </span>{
+        <span class="hljs-comment">// Use results for gameplay, visualization, etc.</span>
+        <span class="hljs-comment">// Note: These are results from 3 frames ago due to pipelining</span>
+    }
+    <span class="hljs-comment">// RAII handles cleanup of all frame resources automatically when object is destroyed</span>
+};</code></pre>
+<div class="source-toolbox"><span class="sr-only" role="status"></span><span class="source-lang">cpp</span><button class="copy-button" type="button" title="Copy to clipboard" aria-label="Copy CPP code to clipboard"><svg class="copy-icon" viewBox="0 0 16 16" aria-hidden="true"><path fill-rule="evenodd" d="M5.75 1a.75.75 0 00-.75.75v3c0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75v-3a.75.75 0 00-.75-.75h-4.5zm.75 3V2.5h3V4h-3zm-2.874-.467a.75.75 0 00-.752-1.298A1.75 1.75 0 002 3.75v9.5c0 .966.784 1.75 1.75 1.75h8.5A1.75 1.75 0 0014 13.25v-9.5a1.75 1.75 0 00-.874-1.515.75.75 0 10-.752 1.298.25.25 0 01.126.217v9.5a.25.25 0 01-.25.25h-8.5a.25.25 0 01-.25-.25v-9.5a.25.25 0 01.126-.217z"></path></svg><span class="copy-toast" aria-hidden="true">Copied!</span></button></div></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_key_takeaways_3"><a class="anchor" href="#_key_takeaways_3"></a>Key Takeaways</h3>
+<div class="paragraph">
+<p>This example demonstrates:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Pipelining multiple frames to hide inference latency</p>
+</li>
+<li>
+<p>Using per-frame resources to avoid conflicts</p>
+</li>
+<li>
+<p>Asynchronous result processing</p>
+</li>
+<li>
+<p>Maintaining 60 FPS while running expensive inference</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>The tradeoff: results are delayed by a few frames. For many applications (analytics, non-critical gameplay features), this latency is acceptable.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_common_pitfalls_and_solutions"><a class="anchor" href="#_common_pitfalls_and_solutions"></a>Common Pitfalls and Solutions</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>Based on real-world experience, here are common issues and how to solve them:</p>
+</div>
+<div class="sect2">
+<h3 id="_pitfall_1_synchronization_bugs"><a class="anchor" href="#_pitfall_1_synchronization_bugs"></a>Pitfall 1: Synchronization Bugs</h3>
+<div class="paragraph">
+<p><strong>Symptom</strong>: Flickering, corruption, or crashes.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cause</strong>: Missing or incorrect synchronization—reading data before it’s written, or writing data that’s still being read.</p>
+</div>
+<div class="paragraph">
+<p><strong>Solution</strong>: Use validation layers aggressively. Enable Vulkan validation layers and OpenCL error checking. Insert explicit synchronization (fences, clFinish) during debugging to isolate timing issues.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_pitfall_2_format_mismatches"><a class="anchor" href="#_pitfall_2_format_mismatches"></a>Pitfall 2: Format Mismatches</h3>
+<div class="paragraph">
+<p><strong>Symptom</strong>: Inference produces garbage results despite correct synchronization.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cause</strong>: Vulkan renders in BGRA, but ML model expects RGB. Or model expects normalized [0,1] values but receives [0,255].</p>
+</div>
+<div class="paragraph">
+<p><strong>Solution</strong>: Add explicit format conversion and normalization steps. Use compute shaders to convert formats on the GPU before inference.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_pitfall_3_memory_leaks"><a class="anchor" href="#_pitfall_3_memory_leaks"></a>Pitfall 3: Memory Leaks</h3>
+<div class="paragraph">
+<p><strong>Symptom</strong>: Application memory usage grows over time, eventually crashing.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cause</strong>: Not properly releasing external memory handles, semaphores, or OpenCL resources.</p>
+</div>
+<div class="paragraph">
+<p><strong>Solution</strong>: Use RAII wrappers. Ensure every create/allocate has a corresponding destroy/free. Use memory debugging tools (Valgrind, AddressSanitizer) to catch leaks.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_pitfall_4_platform_specific_issues"><a class="anchor" href="#_pitfall_4_platform_specific_issues"></a>Pitfall 4: Platform-Specific Issues</h3>
+<div class="paragraph">
+<p><strong>Symptom</strong>: Code works on one platform but fails on another.</p>
+</div>
+<div class="paragraph">
+<p><strong>Cause</strong>: Different platforms have different capabilities and quirks. Not all drivers support all features.</p>
+</div>
+<div class="paragraph">
+<p><strong>Solution</strong>: Check capabilities at runtime. Implement fallback paths. Test on target hardware early and often.</p>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_summary"><a class="anchor" href="#_summary"></a>Summary</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>These practical examples demonstrate real-world integration patterns for ML inference with Vulkan. The desktop example shows ONNX Runtime with OpenCL and external memory sharing. The mobile example shows TensorFlow Lite on Android with AHardwareBuffer. The pipelined example shows how to achieve real-time performance through parallelism.</p>
+</div>
+<div class="paragraph">
+<p>The key principles across all examples: share memory to avoid copies, synchronize correctly to avoid race conditions, and pipeline operations to hide latency. With these patterns, you can build high-performance ML-integrated graphics applications that run efficiently on diverse hardware.</p>
+</div>
+<div class="paragraph">
+<p><a href="08_data_transfer_optimization.html" class="xref page">Previous: Data Transfer Optimization</a> | <a href="10_choosing_library.html" class="xref page">Next: Choosing the Right Library</a></p>
+</div>
+</div>
+</div>
+</article>
+</body>
+</html>
